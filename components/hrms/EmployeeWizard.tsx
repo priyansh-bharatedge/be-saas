@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -118,6 +118,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
       drivingLicenseNumber: "",
       salaryEntity: "BSPL",
       pfApplicable: true,
+      pfNumber: "",
       esicNumber: "",
       uanNumber: "",
       medicalInsuranceNumber: "",
@@ -156,65 +157,50 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
     photo: watch("passportPhotoUrl"),
   };
 
-  // Step-specific field validation before advancing
+  const watchedPfApplicable = watch("pfApplicable");
+
+  // When PF Applicable is unchecked (false): completely clear pfNumber value
+  useEffect(() => {
+    if (!watchedPfApplicable) {
+      setValue("pfNumber", "");
+    }
+  }, [watchedPfApplicable, setValue]);
+
+  // Step-specific field validation before advancing (Only Name, Work Email, Employee ID mandatory)
   const validateStep = async (step: number) => {
     let fieldsToValidate: (keyof EmployeeFormData)[] = [];
     let stepSchema: any = null;
 
     switch (step) {
       case 1:
+        // Only First Name and Last Name are mandatory in Step 1
         fieldsToValidate = [
           "firstName",
           "lastName",
-          "dateOfBirth",
-          "gender",
-          "nationality",
-          "maritalStatus",
-          "contactNumber",
-          "personalEmail",
-          "permanentAddress",
-          "currentAddress",
         ];
         stepSchema = step1PersonalSchema;
         break;
       case 2:
-        fieldsToValidate = [
-          "educationQualification",
-          "languagesKnown",
-        ];
+        // All fields optional in Step 2
+        fieldsToValidate = [];
         stepSchema = step2EducationSchema;
         break;
       case 3:
-        fieldsToValidate = [
-          "emergencyFirstName",
-          "emergencyLastName",
-          "emergencyNumber",
-          "emergencyRelationship",
-        ];
+        // All fields optional in Step 3
+        fieldsToValidate = [];
         stepSchema = step3EmergencySchema;
         break;
       case 4:
+        // Only Employee ID and Work Email are mandatory in Step 4
         fieldsToValidate = [
           "employeeId",
-          "dateOfJoining",
-          "department",
-          "designation",
           "workEmail",
-          "employmentType",
-          "branch",
-          "systemRole",
         ];
         stepSchema = step4DepartmentSchema;
         break;
       case 5:
-        fieldsToValidate = [
-          "bankAccountNumber",
-          "bankName",
-          "ifscCode",
-          "panNumber",
-          "aadhaarNumber",
-          "salaryEntity",
-        ];
+        // All fields optional in Step 5
+        fieldsToValidate = [];
         stepSchema = step5BankSchema;
         break;
       case 6:
@@ -281,9 +267,14 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
       console.warn("Blocked submission on non-final step:", currentStep);
       return;
     }
+    // Omit / clear PF Number if PF is not applicable
+    const payload: EmployeeFormData = {
+      ...data,
+      pfNumber: data.pfApplicable && data.pfNumber?.trim() ? data.pfNumber.trim() : null,
+    };
     setIsSubmitting(true);
     try {
-      const res = await createEmployeeAction(data);
+      const res = await createEmployeeAction(payload);
       if (res.success) {
         toast.success(`Employee ${res.data?.name} (${res.data?.employeeId}) registered successfully!`);
         router.push("/hrms/directory");
@@ -291,7 +282,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
       } else {
         toast.error(res.error || "Failed to create employee.");
       }
-    } catch (err) {
+    } catch {
       toast.error("An unexpected error occurred while saving the record.");
     } finally {
       setIsSubmitting(false);
@@ -543,7 +534,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Date of Birth <span className="text-rose-500">*</span>
+                      Date of Birth
                     </label>
                     <input
                       type="date"
@@ -557,7 +548,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Gender <span className="text-rose-500">*</span>
+                      Gender
                     </label>
                     <select
                       {...register("gender")}
@@ -573,7 +564,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Contact Number <span className="text-rose-500">*</span>
+                      Contact Number
                     </label>
                     <div className="relative">
                       <span className="absolute left-3.5 top-2.5 text-xs text-slate-400 font-mono">+91</span>
@@ -590,7 +581,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Personal Email <span className="text-rose-500">*</span>
+                      Personal Email
                     </label>
                     <input
                       type="email"
@@ -634,7 +625,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Current Address <span className="text-rose-500">*</span>
+                    Current Address
                   </label>
                   <textarea
                     rows={2}
@@ -649,7 +640,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Permanent Address <span className="text-rose-500">*</span>
+                    Permanent Address
                   </label>
                   <textarea
                     rows={2}
@@ -676,7 +667,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
               >
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Highest Education Qualification <span className="text-rose-500">*</span>
+                    Highest Education Qualification
                   </label>
                   <input
                     {...register("educationQualification")}
@@ -712,7 +703,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-2">
-                    Languages Known <span className="text-rose-500">*</span>
+                    Languages Known
                   </label>
                   <div className="flex flex-wrap gap-2.5">
                     {(["Hindi", "English", "Gujarati"] as const).map((lang) => {
@@ -760,7 +751,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Emergency Contact First Name <span className="text-rose-500">*</span>
+                      Emergency Contact First Name
                     </label>
                     <input
                       {...register("emergencyFirstName")}
@@ -774,7 +765,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Emergency Contact Last Name <span className="text-rose-500">*</span>
+                      Emergency Contact Last Name
                     </label>
                     <input
                       {...register("emergencyLastName")}
@@ -790,7 +781,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Relationship <span className="text-rose-500">*</span>
+                      Relationship
                     </label>
                     <input
                       {...register("emergencyRelationship")}
@@ -804,7 +795,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Emergency Contact Number <span className="text-rose-500">*</span>
+                      Emergency Contact Number
                     </label>
                     <div className="relative">
                       <span className="absolute left-3.5 top-2.5 text-xs text-slate-400 font-mono">+91</span>
@@ -849,7 +840,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Date of Joining <span className="text-rose-500">*</span>
+                      Date of Joining
                     </label>
                     <input
                       type="date"
@@ -865,7 +856,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Department <span className="text-rose-500">*</span>
+                      Department
                     </label>
                     <select
                       {...register("department")}
@@ -883,7 +874,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Designation / Job Title <span className="text-rose-500">*</span>
+                      Designation / Job Title
                     </label>
                     <input
                       {...register("designation")}
@@ -914,7 +905,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      System Role <span className="text-rose-500">*</span>
+                      System Role
                     </label>
                     <select
                       {...register("systemRole")}
@@ -1044,6 +1035,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                       setValue("aadhaarNumber", "890123456794", { shouldValidate: true });
                       setValue("salaryEntity", "BSPL", { shouldValidate: true });
                       setValue("pfApplicable", true, { shouldValidate: true });
+                      setValue("pfNumber", "MH/BAN/0012345/000/0000123", { shouldValidate: true });
                       setValue("uanNumber", "100987654321", { shouldValidate: true });
                       toast.success("Sample bank & statutory details filled.");
                     }}
@@ -1057,7 +1049,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Bank Name <span className="text-rose-500">*</span>
+                      Bank Name
                     </label>
                     <input
                       {...register("bankName")}
@@ -1075,7 +1067,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Bank Account Number <span className="text-rose-500">*</span>
+                      Bank Account Number
                     </label>
                     <input
                       {...register("bankAccountNumber")}
@@ -1099,7 +1091,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      IFSC Code <span className="text-rose-500">*</span>
+                      IFSC Code
                     </label>
                     <input
                       {...register("ifscCode")}
@@ -1122,7 +1114,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      PAN Number <span className="text-rose-500">*</span>
+                      PAN Number
                     </label>
                     <input
                       {...register("panNumber")}
@@ -1145,7 +1137,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Aadhaar Number <span className="text-rose-500">*</span>
+                      Aadhaar Number
                     </label>
                     <input
                       {...register("aadhaarNumber")}
@@ -1169,7 +1161,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Salary Disbursing Entity <span className="text-rose-500">*</span>
+                      Salary Disbursing Entity
                     </label>
                     <select
                       {...register("salaryEntity")}
@@ -1180,16 +1172,43 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                     </select>
                   </div>
 
-                  <div className="flex items-center gap-3 pt-6">
-                    <input
-                      type="checkbox"
-                      id="pfCheck"
-                      {...register("pfApplicable")}
-                      className="h-4 w-4 rounded text-slate-900 focus:ring-[#F0944D] cursor-pointer"
-                    />
-                    <label htmlFor="pfCheck" className="text-xs font-semibold text-slate-800 cursor-pointer">
-                      PF Applicable (Provident Fund Deduction Enabled)
-                    </label>
+                  <div>
+                    <div className="flex items-center gap-3 pt-6">
+                      <input
+                        type="checkbox"
+                        id="pfCheck"
+                        {...register("pfApplicable")}
+                        className="h-4 w-4 rounded text-slate-900 focus:ring-[#F0944D] cursor-pointer"
+                      />
+                      <label htmlFor="pfCheck" className="text-xs font-semibold text-slate-800 cursor-pointer">
+                        PF Applicable (Provident Fund Deduction Enabled)
+                      </label>
+                    </div>
+
+                    {/* Conditional PF Number Field */}
+                    <AnimatePresence>
+                      {watchedPfApplicable && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0, marginTop: 0 }}
+                          animate={{ opacity: 1, height: "auto", marginTop: 12 }}
+                          exit={{ opacity: 0, height: 0, marginTop: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="overflow-hidden"
+                        >
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            PF Number / Member ID
+                          </label>
+                          <input
+                            {...register("pfNumber")}
+                            placeholder="e.g. MH/BAN/0012345/000/0000123"
+                            className="w-full px-4 py-2.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 text-xs font-mono text-slate-900 focus:bg-white focus:border-[#F0944D] focus:ring-2 focus:ring-[#F0944D]/20 transition-all outline-none"
+                          />
+                          <p className="text-[10px] text-slate-400 mt-1">
+                            Provident Fund Member ID for regional EPFO compliance.
+                          </p>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </div>
 

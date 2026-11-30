@@ -24,97 +24,90 @@ export const EmployeeStatusEnum = z.enum([
   "TERMINATED",
 ]);
 
-// Step 1: Personal Details Schema
+// Step 1: Personal Details Schema (Only First Name and Last Name are mandatory)
 export const step1PersonalSchema = z.object({
-  firstName: z.string().trim().min(2, "First name is required (at least 2 characters)"),
-  middleName: z.string().trim().optional(),
-  lastName: z.string().trim().min(2, "Last name is required"),
-  dateOfBirth: z.string().min(1, "Date of birth is required"),
-  gender: z.string().min(1, "Please select gender"),
-  nationality: z.string().default("Indian"),
-  maritalStatus: z.string().default("Single"),
-  contactNumber: z.string().regex(PHONE_REGEX, "Enter a valid 10-digit mobile number"),
-  personalEmail: z.string().email("Enter a valid personal email address"),
-  permanentAddress: z.string().min(5, "Permanent address must be at least 5 characters"),
-  currentAddress: z.string().min(5, "Current address must be at least 5 characters"),
+  firstName: z.string().trim().min(1, "First name is required"),
+  middleName: z.string().trim().optional().nullable(),
+  lastName: z.string().trim().min(1, "Last name is required"),
+  dateOfBirth: z.string().trim().optional(),
+  gender: z.string().trim().optional().default("Male"),
+  nationality: z.string().trim().optional().default("Indian"),
+  maritalStatus: z.string().trim().optional().default("Single"),
+  contactNumber: z
+    .string()
+    .trim()
+    .optional()
+    .refine((val) => !val || PHONE_REGEX.test(val), {
+      message: "Enter a valid 10-digit mobile number",
+    }),
+  personalEmail: z
+    .string()
+    .trim()
+    .optional()
+    .refine((val) => !val || z.string().email().safeParse(val).success, {
+      message: "Enter a valid personal email address",
+    }),
+  permanentAddress: z.string().trim().optional(),
+  currentAddress: z.string().trim().optional(),
 });
 
-// Step 2: Education & Skills Schema
+// Step 2: Education & Skills Schema (All Optional)
 export const step2EducationSchema = z.object({
-  educationQualification: z.string().min(2, "Highest qualification is required"),
-  professionalCertifications: z.string().optional(),
-  keySkills: z.string().optional(),
-  languagesKnown: z.array(LanguageEnum).min(1, "Select at least one language"),
+  educationQualification: z.string().trim().optional(),
+  professionalCertifications: z.string().trim().optional(),
+  keySkills: z.string().trim().optional(),
+  languagesKnown: z.array(LanguageEnum).optional().default(["Hindi", "English"]),
 });
 
-// Step 3: Emergency & Family Schema
+// Step 3: Emergency & Family Schema (All Optional)
 export const step3EmergencySchema = z.object({
-  emergencyFirstName: z.string().min(2, "Emergency contact first name is required"),
-  emergencyLastName: z.string().min(2, "Emergency contact last name is required"),
-  emergencyNumber: z.string().regex(PHONE_REGEX, "Enter a valid emergency contact number"),
-  emergencyRelationship: z.string().min(2, "Specify relationship (e.g. Parent, Spouse, Sibling)"),
+  emergencyFirstName: z.string().trim().optional(),
+  emergencyLastName: z.string().trim().optional(),
+  emergencyNumber: z
+    .string()
+    .trim()
+    .optional()
+    .refine((val) => !val || PHONE_REGEX.test(val), {
+      message: "Enter a valid emergency contact number",
+    }),
+  emergencyRelationship: z.string().trim().optional(),
 });
 
-// Step 4: Department & Access Hierarchy Schema
+// Step 4: Department & Access Hierarchy Schema (Work Email and Employee ID are mandatory)
 export const step4DepartmentSchema = z.object({
-  employeeId: z.string().min(3, "Employee ID is required (e.g. BE-EMP-001)"),
-  dateOfJoining: z.string().min(1, "Date of joining is required"),
-  department: z.enum(DEPARTMENTS, {
-    message: "Please select a valid official department",
-  }),
-  designation: z.string().min(2, "Designation / Job Title is required"),
-  workEmail: z.string().email("Enter a valid company work email"),
-  employmentType: z.string().default("Full-Time"),
-  previousEmployer: z.string().optional(),
-  totalExperience: z.string().optional(),
-  branch: z.string().default("Headquarters - Ahmedabad"),
-  systemRole: SystemRoleEnum.default("TEAM_MEMBER"),
+  employeeId: z.string().trim().min(1, "Employee ID is required (e.g. BE-EMP-001)"),
+  dateOfJoining: z.string().trim().optional(),
+  department: z.string().trim().optional().default("Sales"),
+  designation: z.string().trim().optional(),
+  workEmail: z.string().trim().email("Enter a valid company work email"),
+  employmentType: z.string().trim().optional().default("Full-Time"),
+  previousEmployer: z.string().trim().optional(),
+  totalExperience: z.string().trim().optional(),
+  branch: z.string().trim().optional().default("Headquarters - Ahmedabad"),
+  systemRole: SystemRoleEnum.optional().default("TEAM_MEMBER"),
   teamLeaderId: z.string().optional().nullable(),
   reportingManagerId: z.string().optional().nullable(),
   monthlyTarget: z.coerce.number().optional().nullable(),
 });
 
-// Step 5: Bank & Statutory Details Schema
+// Step 5: Bank & Statutory Details Schema (All Optional, with conditional PF number)
 export const step5BankSchema = z.object({
-  bankAccountNumber: z
-    .string()
-    .trim()
-    .transform((val) => val.replace(/[\s-]/g, ""))
-    .refine((val) => /^\d{9,18}$/.test(val), {
-      message: "Bank account number must be 9 to 18 digits",
-    }),
-  bankName: z.string().trim().min(2, "Bank name is required"),
-  ifscCode: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .refine((val) => /^[A-Z]{4}0[A-Z0-9]{6}$/.test(val), {
-      message: "Enter valid 11-character IFSC (e.g. HDFC0000006)",
-    }),
-  panNumber: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .refine((val) => /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(val), {
-      message: "Enter valid 10-character PAN (e.g. ABCDE1234F)",
-    }),
-  aadhaarNumber: z
-    .string()
-    .trim()
-    .transform((val) => val.replace(/[\s-]/g, ""))
-    .refine((val) => /^\d{12}$/.test(val), {
-      message: "Aadhaar number must be exactly 12 digits",
-    }),
+  bankAccountNumber: z.string().trim().optional(),
+  bankName: z.string().trim().optional(),
+  ifscCode: z.string().trim().toUpperCase().optional(),
+  panNumber: z.string().trim().toUpperCase().optional(),
+  aadhaarNumber: z.string().trim().optional(),
   passportNumber: z.string().trim().optional(),
   drivingLicenseNumber: z.string().trim().optional(),
-  salaryEntity: SalaryEntityEnum.default("BSPL"),
+  salaryEntity: SalaryEntityEnum.optional().default("BSPL"),
   pfApplicable: z.boolean().default(true),
+  pfNumber: z.string().trim().optional().nullable(),
   esicNumber: z.string().trim().optional(),
   uanNumber: z.string().trim().optional(),
   medicalInsuranceNumber: z.string().trim().optional(),
 });
 
-// Step 6: Documents Schema
+// Step 6: Documents Schema (All Optional)
 export const step6DocumentsSchema = z.object({
   passbookChequeUrl: z.string().optional(),
   secondaryEduProofUrl: z.string().optional(),

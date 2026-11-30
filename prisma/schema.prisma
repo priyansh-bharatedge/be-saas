@@ -1033,6 +1033,7 @@ model Employee {
   drivingLicenseNumber   String?
   salaryEntity           SalaryEntity @default(BSPL)
   pfApplicable           Boolean      @default(true)
+  pfNumber               String?
   esicNumber             String?
   uanNumber              String?
   medicalInsuranceNumber String?

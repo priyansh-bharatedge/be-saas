@@ -380,6 +380,12 @@ export function EmployeeDetailDrawer({
                     <span className="text-[10px] uppercase font-semibold text-slate-400 block">Aadhaar Number</span>
                     <span className="text-slate-800 font-mono font-medium">{employee.aadhaarNumber}</span>
                   </div>
+                  {(employee as any).pfNumber && (
+                    <div>
+                      <span className="text-[10px] uppercase font-semibold text-slate-400 block">PF Number</span>
+                      <span className="text-slate-800 font-mono font-medium">{(employee as any).pfNumber}</span>
+                    </div>
+                  )}
                   {employee.uanNumber && (
                     <div>
                       <span className="text-[10px] uppercase font-semibold text-slate-400 block">UAN Number</span>

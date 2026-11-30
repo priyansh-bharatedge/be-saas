@@ -69,9 +69,13 @@ export async function createEmployeeAction(
       };
     }
 
-    // Format dates properly for PostgreSQL
-    const dob = new Date(data.dateOfBirth);
-    const doj = new Date(data.dateOfJoining);
+    // Format dates properly for PostgreSQL with safe fallbacks
+    const dob = data.dateOfBirth && !isNaN(new Date(data.dateOfBirth).getTime())
+      ? new Date(data.dateOfBirth)
+      : new Date("2000-01-01");
+    const doj = data.dateOfJoining && !isNaN(new Date(data.dateOfJoining).getTime())
+      ? new Date(data.dateOfJoining)
+      : new Date();
 
     // Derive gateway access role based on department or hierarchy
     let systemAuthRole: Role = Role.HRMS;
@@ -102,59 +106,60 @@ export async function createEmployeeAction(
         isPasswordSet: false,
         encryptedPassword: null,
         role: systemAuthRole,
-        phone: data.contactNumber.trim(),
-        jobTitle: data.designation.trim(),
+        phone: data.contactNumber?.trim() || null,
+        jobTitle: data.designation?.trim() || "Associate",
 
         // Personal Details
         firstName: data.firstName.trim(),
         middleName: data.middleName?.trim() || null,
         lastName: data.lastName.trim(),
         dateOfBirth: dob,
-        gender: data.gender,
+        gender: data.gender || "Male",
         nationality: data.nationality || "Indian",
         maritalStatus: data.maritalStatus || "Single",
-        contactNumber: data.contactNumber.trim(),
-        personalEmail: data.personalEmail.trim().toLowerCase(),
-        permanentAddress: data.permanentAddress.trim(),
-        currentAddress: data.currentAddress.trim(),
+        contactNumber: data.contactNumber?.trim() || "",
+        personalEmail: data.personalEmail?.trim()?.toLowerCase() || "",
+        permanentAddress: data.permanentAddress?.trim() || "",
+        currentAddress: data.currentAddress?.trim() || "",
 
         // Education & Skills
-        educationQualification: data.educationQualification.trim(),
+        educationQualification: data.educationQualification?.trim() || "",
         professionalCertifications: data.professionalCertifications?.trim() || null,
         keySkills: data.keySkills?.trim() || null,
-        languagesKnown: data.languagesKnown as Language[],
+        languagesKnown: (data.languagesKnown || ["Hindi", "English"]) as Language[],
 
         // Emergency & Family Details
-        emergencyFirstName: data.emergencyFirstName.trim(),
-        emergencyLastName: data.emergencyLastName.trim(),
-        emergencyNumber: data.emergencyNumber.trim(),
-        emergencyRelationship: data.emergencyRelationship.trim(),
+        emergencyFirstName: data.emergencyFirstName?.trim() || "",
+        emergencyLastName: data.emergencyLastName?.trim() || "",
+        emergencyNumber: data.emergencyNumber?.trim() || "",
+        emergencyRelationship: data.emergencyRelationship?.trim() || "",
 
         // Department & Hierarchy
         employeeId: data.employeeId.trim(),
         dateOfJoining: doj,
-        department: data.department.trim(),
-        designation: data.designation.trim(),
+        department: data.department?.trim() || "Sales",
+        designation: data.designation?.trim() || "Associate",
         workEmail: data.workEmail.trim().toLowerCase(),
         employmentType: data.employmentType || "Full-Time",
         previousEmployer: data.previousEmployer?.trim() || null,
         totalExperience: data.totalExperience?.trim() || null,
         branch: data.branch || "Headquarters - Ahmedabad",
-        systemRole: data.systemRole as SystemRole,
+        systemRole: (data.systemRole as SystemRole) || SystemRole.TEAM_MEMBER,
         teamLeaderId: data.teamLeaderId || null,
         reportingManagerId: data.reportingManagerId || null,
         monthlyTarget: data.monthlyTarget ? Number(data.monthlyTarget) : null,
 
         // Bank & Statutory
-        bankAccountNumber: data.bankAccountNumber.trim(),
-        bankName: data.bankName.trim(),
-        ifscCode: data.ifscCode.trim().toUpperCase(),
-        panNumber: data.panNumber.trim().toUpperCase(),
-        aadhaarNumber: data.aadhaarNumber.trim(),
+        bankAccountNumber: data.bankAccountNumber?.trim() || "",
+        bankName: data.bankName?.trim() || "",
+        ifscCode: data.ifscCode?.trim()?.toUpperCase() || "",
+        panNumber: data.panNumber?.trim()?.toUpperCase() || "",
+        aadhaarNumber: data.aadhaarNumber?.trim() || "",
         passportNumber: data.passportNumber?.trim() || null,
         drivingLicenseNumber: data.drivingLicenseNumber?.trim() || null,
         salaryEntity: (data.salaryEntity || "BSPL") as SalaryEntity,
         pfApplicable: data.pfApplicable ?? true,
+        pfNumber: data.pfApplicable && data.pfNumber?.trim() ? data.pfNumber.trim() : null,
         esicNumber: data.esicNumber?.trim() || null,
         uanNumber: data.uanNumber?.trim() || null,
         medicalInsuranceNumber: data.medicalInsuranceNumber?.trim() || null,
@@ -511,8 +516,12 @@ export async function updateEmployeeAction(
       }
     }
 
-    const dob = new Date(data.dateOfBirth);
-    const doj = new Date(data.dateOfJoining);
+    const dob = data.dateOfBirth && !isNaN(new Date(data.dateOfBirth).getTime())
+      ? new Date(data.dateOfBirth)
+      : existing.dateOfBirth;
+    const doj = data.dateOfJoining && !isNaN(new Date(data.dateOfJoining).getTime())
+      ? new Date(data.dateOfJoining)
+      : existing.dateOfJoining;
 
     let updatedRole: Role = existing.role;
     if (data.systemRole === SystemRole.SUPER_ADMIN) {
@@ -537,55 +546,56 @@ export async function updateEmployeeAction(
       where: { id },
       data: {
         role: updatedRole,
-        phone: data.contactNumber.trim(),
-        jobTitle: data.designation.trim(),
+        phone: data.contactNumber?.trim() || existing.phone,
+        jobTitle: data.designation?.trim() || existing.jobTitle,
 
         firstName: data.firstName.trim(),
         middleName: data.middleName?.trim() || null,
         lastName: data.lastName.trim(),
         dateOfBirth: dob,
-        gender: data.gender,
-        nationality: data.nationality,
-        maritalStatus: data.maritalStatus,
-        contactNumber: data.contactNumber.trim(),
-        personalEmail: data.personalEmail.trim().toLowerCase(),
-        permanentAddress: data.permanentAddress.trim(),
-        currentAddress: data.currentAddress.trim(),
+        gender: data.gender || existing.gender,
+        nationality: data.nationality || existing.nationality,
+        maritalStatus: data.maritalStatus || existing.maritalStatus,
+        contactNumber: data.contactNumber?.trim() || "",
+        personalEmail: data.personalEmail?.trim()?.toLowerCase() || "",
+        permanentAddress: data.permanentAddress?.trim() || "",
+        currentAddress: data.currentAddress?.trim() || "",
 
-        educationQualification: data.educationQualification.trim(),
+        educationQualification: data.educationQualification?.trim() || "",
         professionalCertifications: data.professionalCertifications?.trim() || null,
         keySkills: data.keySkills?.trim() || null,
-        languagesKnown: data.languagesKnown as Language[],
+        languagesKnown: (data.languagesKnown || existing.languagesKnown) as Language[],
 
-        emergencyFirstName: data.emergencyFirstName.trim(),
-        emergencyLastName: data.emergencyLastName.trim(),
-        emergencyNumber: data.emergencyNumber.trim(),
-        emergencyRelationship: data.emergencyRelationship.trim(),
+        emergencyFirstName: data.emergencyFirstName?.trim() || "",
+        emergencyLastName: data.emergencyLastName?.trim() || "",
+        emergencyNumber: data.emergencyNumber?.trim() || "",
+        emergencyRelationship: data.emergencyRelationship?.trim() || "",
 
         employeeId: data.employeeId.trim(),
         dateOfJoining: doj,
-        department: data.department.trim(),
-        designation: data.designation.trim(),
+        department: data.department?.trim() || existing.department,
+        designation: data.designation?.trim() || existing.designation,
         workEmail: data.workEmail.trim().toLowerCase(),
-        employmentType: data.employmentType || "Full-Time",
+        employmentType: data.employmentType || existing.employmentType,
         previousEmployer: data.previousEmployer?.trim() || null,
         totalExperience: data.totalExperience?.trim() || null,
-        branch: data.branch || "Headquarters - Ahmedabad",
-        systemRole: data.systemRole as SystemRole,
+        branch: data.branch || existing.branch,
+        systemRole: (data.systemRole as SystemRole) || existing.systemRole,
         monthlyTarget: data.monthlyTarget ? Number(data.monthlyTarget) : null,
 
         teamLeaderId: data.teamLeaderId || null,
         reportingManagerId: data.reportingManagerId || null,
 
-        bankAccountNumber: data.bankAccountNumber.trim(),
-        bankName: data.bankName.trim(),
-        ifscCode: data.ifscCode.trim(),
-        panNumber: data.panNumber.trim().toUpperCase(),
-        aadhaarNumber: data.aadhaarNumber.trim(),
+        bankAccountNumber: data.bankAccountNumber?.trim() || "",
+        bankName: data.bankName?.trim() || "",
+        ifscCode: data.ifscCode?.trim()?.toUpperCase() || "",
+        panNumber: data.panNumber?.trim()?.toUpperCase() || "",
+        aadhaarNumber: data.aadhaarNumber?.trim() || "",
         passportNumber: data.passportNumber?.trim() || null,
         drivingLicenseNumber: data.drivingLicenseNumber?.trim() || null,
-        salaryEntity: (data.salaryEntity || "BSPL") as SalaryEntity,
-        pfApplicable: data.pfApplicable ?? true,
+        salaryEntity: (data.salaryEntity || existing.salaryEntity) as SalaryEntity,
+        pfApplicable: data.pfApplicable ?? existing.pfApplicable,
+        pfNumber: data.pfApplicable && data.pfNumber?.trim() ? data.pfNumber.trim() : null,
         esicNumber: data.esicNumber?.trim() || null,
         uanNumber: data.uanNumber?.trim() || null,
         medicalInsuranceNumber: data.medicalInsuranceNumber?.trim() || null,

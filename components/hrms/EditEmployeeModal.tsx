@@ -148,6 +148,7 @@ export default function EditEmployeeModal({
         drivingLicenseNumber: employee?.drivingLicenseNumber || undefined,
         salaryEntity,
         pfApplicable: employee?.pfApplicable ?? true,
+        pfNumber: (employee as any)?.pfNumber || undefined,
         esicNumber: employee?.esicNumber || undefined,
         uanNumber: employee?.uanNumber || undefined,
         medicalInsuranceNumber: employee?.medicalInsuranceNumber || undefined,
