@@ -17,10 +17,16 @@ function parseCleanNumber(val: any): number | null {
 function parseCleanDate(val: any): Date | null {
   if (!val) return null;
   if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
-  // If Excel numeric serial date (e.g. 45200)
-  if (typeof val === "number") {
+  // If Excel numeric serial date (e.g. 45200 or string "45200")
+  const numVal =
+    typeof val === "number"
+      ? val
+      : typeof val === "string" && /^\d{5}$/.test(val.trim())
+      ? Number(val.trim())
+      : null;
+  if (numVal !== null) {
     // Excel base date Dec 30 1899
-    const utcDays = val - 25569;
+    const utcDays = numVal - 25569;
     const utcValue = utcDays * 86400;
     const dateInfo = new Date(utcValue * 1000);
     return isNaN(dateInfo.getTime()) ? null : dateInfo;
@@ -116,7 +122,15 @@ export async function POST(
         let val = rawRow[field.key];
 
         // Check required
-        if (field.required && (val === undefined || val === null || String(val).trim() === "")) {
+        let isFieldRequired = field.required;
+        if (moduleKey === "employees") {
+          // In employees, name is checked separately (either name OR firstName is valid)
+          if (field.key === "name" || field.key === "firstName" || field.key === "lastName") {
+            isFieldRequired = false;
+          }
+        }
+
+        if (isFieldRequired && (val === undefined || val === null || String(val).trim() === "")) {
           validationErrors.push({
             rowNumber: rowNum,
             field: field.label,
@@ -177,6 +191,42 @@ export async function POST(
         } else {
           cleanRow[field.key] = null;
         }
+      }
+
+      // Special validation and name auto-splitting for workforce directory (employees)
+      if (moduleKey === "employees") {
+        const fullNameVal =
+          rawRow.name !== undefined && rawRow.name !== null ? String(rawRow.name).trim() : "";
+        const firstNameVal =
+          rawRow.firstName !== undefined && rawRow.firstName !== null ? String(rawRow.firstName).trim() : "";
+
+        if (!fullNameVal && !firstNameVal) {
+          validationErrors.push({
+            rowNumber: rowNum,
+            field: "Name",
+            message: "Employee Name (Full Name or First Name) is required.",
+            rawValue: rawRow.name || rawRow.firstName,
+          });
+          hasRowError = true;
+        }
+
+        // Auto-split Name into firstName and lastName
+        let fName = cleanRow.firstName ? String(cleanRow.firstName).trim() : "";
+        let lName = cleanRow.lastName ? String(cleanRow.lastName).trim() : "";
+
+        if (!fName && fullNameVal) {
+          const parts = fullNameVal.split(/\s+/);
+          fName = parts[0] || "";
+          lName = parts.slice(1).join(" ") || "";
+        } else if (fName && !lName && fullNameVal) {
+          const parts = fullNameVal.split(/\s+/);
+          if (parts.length > 1) {
+            lName = parts.slice(1).join(" ");
+          }
+        }
+
+        cleanRow.firstName = fName;
+        cleanRow.lastName = lName;
       }
 
       // Relational checks
@@ -579,32 +629,34 @@ export async function POST(
           try {
             const employee = await db.employee.create({
               data: {
-                employeeId: r.employeeId,
-                firstName: r.firstName,
-                lastName: r.lastName,
-                workEmail: r.workEmail,
-                contactNumber: r.contactNumber,
-                personalEmail: r.personalEmail,
-                dateOfBirth: r.dateOfBirth,
-                gender: r.gender,
-                dateOfJoining: r.dateOfJoining,
-                department: r.department,
-                designation: r.designation,
+                employeeId: String(r.employeeId).trim(),
+                firstName: String(r.firstName || "Employee").trim(),
+                lastName: String(r.lastName || "").trim(),
+                workEmail: String(r.workEmail).toLowerCase().trim(),
+                contactNumber: r.contactNumber ? String(r.contactNumber).trim() : "",
+                personalEmail: r.personalEmail ? String(r.personalEmail).trim() : "",
+                dateOfBirth: r.dateOfBirth ? new Date(r.dateOfBirth) : new Date("2000-01-01"),
+                gender: r.gender ? String(r.gender).trim() : "Male",
+                dateOfJoining: r.dateOfJoining ? new Date(r.dateOfJoining) : new Date(),
+                department: r.department ? String(r.department).trim() : "Operations",
+                designation: r.designation ? String(r.designation).trim() : "Associate",
                 systemRole: (r.systemRole as SystemRole) || SystemRole.TEAM_MEMBER,
-                employmentType: r.employmentType || "Full-Time",
-                branch: r.branch || "Headquarters - Ahmedabad",
-                permanentAddress: r.permanentAddress || "N/A",
-                currentAddress: r.currentAddress || "N/A",
-                emergencyFirstName: r.emergencyFirstName || "N/A",
-                emergencyLastName: r.emergencyLastName || "N/A",
-                emergencyNumber: r.emergencyNumber || "N/A",
-                emergencyRelationship: r.emergencyRelationship || "N/A",
-                educationQualification: r.educationQualification || "N/A",
-                bankAccountNumber: r.bankAccountNumber || "N/A",
-                bankName: r.bankName || "N/A",
-                ifscCode: r.ifscCode || "N/A",
-                panNumber: r.panNumber || "N/A",
-                aadhaarNumber: r.aadhaarNumber || "N/A",
+                employmentType: r.employmentType ? String(r.employmentType).trim() : "Full-Time",
+                branch: r.branch ? String(r.branch).trim() : "Headquarters - Ahmedabad",
+                permanentAddress: r.permanentAddress ? String(r.permanentAddress).trim() : "",
+                currentAddress: r.currentAddress ? String(r.currentAddress).trim() : "",
+                emergencyFirstName: r.emergencyFirstName ? String(r.emergencyFirstName).trim() : "",
+                emergencyLastName: r.emergencyLastName ? String(r.emergencyLastName).trim() : "",
+                emergencyNumber: r.emergencyNumber ? String(r.emergencyNumber).trim() : "",
+                emergencyRelationship: r.emergencyRelationship ? String(r.emergencyRelationship).trim() : "",
+                educationQualification: r.educationQualification ? String(r.educationQualification).trim() : "",
+                bankAccountNumber: r.bankAccountNumber ? String(r.bankAccountNumber).trim() : "",
+                bankName: r.bankName ? String(r.bankName).trim() : "",
+                ifscCode: r.ifscCode ? String(r.ifscCode).trim() : "",
+                panNumber: r.panNumber ? String(r.panNumber).trim() : "",
+                aadhaarNumber: r.aadhaarNumber ? String(r.aadhaarNumber).trim() : "",
+                pfApplicable: r.pfApplicable !== undefined && r.pfApplicable !== null ? Boolean(r.pfApplicable) : true,
+                pfNumber: r.pfApplicable && r.pfNumber ? String(r.pfNumber).trim() : null,
                 // Default secure password hash
                 passwordHash: "$2b$10$GGaEdLArZYXpp/72WEHUvO0Xu.7zefw9x4NbtNh7/GppPFDl4ru..",
               },

@@ -25,7 +25,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { MODULE_REGISTRY, ModuleConfig } from "@/lib/import-export/registry";
+import { MODULE_REGISTRY, ModuleConfig, FieldDefinition } from "@/lib/import-export/registry";
 import * as XLSX from "xlsx";
 import Papa from "papaparse";
 
@@ -220,8 +220,14 @@ export default function BulkImportWizard({
 
     headers.forEach((header) => {
       const cleanHeader = header.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!cleanHeader) {
+        mappings[header] = "__SKIP__";
+        return;
+      }
+
       let bestMatch = "__SKIP__";
 
+      // PASS 1: Exact matches (cleanKey, cleanLabel, or exact cleanAlias)
       for (const field of config.fields) {
         const cleanKey = field.key.toLowerCase().replace(/[^a-z0-9]/g, "");
         const cleanLabel = field.label.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -232,12 +238,64 @@ export default function BulkImportWizard({
         }
 
         if (field.aliases) {
-          for (const alias of field.aliases) {
+          const hasExactAlias = field.aliases.some((alias) => {
             const cleanAlias = alias.toLowerCase().replace(/[^a-z0-9]/g, "");
-            if (cleanHeader === cleanAlias || cleanHeader.includes(cleanAlias) || cleanAlias.includes(cleanHeader)) {
-              bestMatch = field.key;
-              break;
+            return cleanHeader === cleanAlias;
+          });
+          if (hasExactAlias) {
+            bestMatch = field.key;
+            break;
+          }
+        }
+      }
+
+      // Safeguard: Never let "name" or "employeename" map to "bankName"
+      if (bestMatch === "bankName" && !cleanHeader.includes("bank")) {
+        bestMatch = "__SKIP__";
+      }
+
+      // PASS 2: Fuzzy / Substring match if no exact match found
+      if (bestMatch === "__SKIP__") {
+        for (const field of config.fields) {
+          // Guard: bankName requires "bank" in header
+          if (field.key === "bankName" && !cleanHeader.includes("bank")) {
+            continue;
+          }
+          // Guard: companyName requires "company", "org", or "firm" in header
+          if (
+            field.key === "companyName" &&
+            !cleanHeader.includes("company") &&
+            !cleanHeader.includes("org") &&
+            !cleanHeader.includes("firm")
+          ) {
+            continue;
+          }
+
+          const cleanKey = field.key.toLowerCase().replace(/[^a-z0-9]/g, "");
+          const cleanLabel = field.label.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+          if (cleanKey.length > 3 && cleanHeader.includes(cleanKey)) {
+            bestMatch = field.key;
+            break;
+          }
+          if (cleanLabel.length > 3 && cleanHeader.includes(cleanLabel)) {
+            bestMatch = field.key;
+            break;
+          }
+
+          if (field.aliases) {
+            for (const alias of field.aliases) {
+              const cleanAlias = alias.toLowerCase().replace(/[^a-z0-9]/g, "");
+              if (cleanAlias.length > 3 && cleanHeader.includes(cleanAlias)) {
+                bestMatch = field.key;
+                break;
+              }
+              if (cleanHeader.length > 4 && cleanAlias.includes(cleanHeader)) {
+                bestMatch = field.key;
+                break;
+              }
             }
+            if (bestMatch !== "__SKIP__") break;
           }
         }
       }
@@ -249,10 +307,45 @@ export default function BulkImportWizard({
   };
 
   // Check required field mappings
-  const requiredFields = config.fields.filter((f) => f.required);
+  const isEmployeeModule = config.key === "employees";
   const mappedFieldKeys = Object.values(fieldMappings);
-  const missingRequiredFields = requiredFields.filter((f) => !mappedFieldKeys.includes(f.key));
+
+  let missingRequiredFields: FieldDefinition[] = [];
+
+  if (isEmployeeModule) {
+    const missing: FieldDefinition[] = [];
+    if (!mappedFieldKeys.includes("employeeId")) {
+      const f = config.fields.find((x) => x.key === "employeeId");
+      if (f) missing.push(f);
+    }
+    const hasNameMapped = mappedFieldKeys.includes("name") || mappedFieldKeys.includes("firstName");
+    if (!hasNameMapped) {
+      missing.push({
+        key: "name",
+        label: "Name (Full Name or First Name)",
+        type: "string",
+        required: true,
+      });
+    }
+    if (!mappedFieldKeys.includes("workEmail")) {
+      const f = config.fields.find((x) => x.key === "workEmail");
+      if (f) missing.push(f);
+    }
+    missingRequiredFields = missing;
+  } else {
+    const requiredFields = config.fields.filter((f) => f.required);
+    missingRequiredFields = requiredFields.filter((f) => !mappedFieldKeys.includes(f.key));
+  }
+
   const isMappingValid = missingRequiredFields.length === 0;
+
+  const isFieldRequired = (f?: FieldDefinition | null) => {
+    if (!f) return false;
+    if (isEmployeeModule) {
+      return f.key === "employeeId" || f.key === "name" || f.key === "firstName" || f.key === "workEmail";
+    }
+    return !!f.required;
+  };
 
   // 4. TRANSFORM ROWS & RUN DRY-RUN VALIDATION
   const handleProceedToValidation = async () => {
@@ -591,7 +684,7 @@ export default function BulkImportWizard({
                                   className={`h-8 px-2.5 rounded-lg border text-xs font-medium focus:outline-none w-full ${
                                     currentMappedKey === "__SKIP__"
                                       ? "border-slate-200 bg-slate-50/60 text-slate-400"
-                                      : targetField?.required
+                                      : isFieldRequired(targetField)
                                       ? "border-[#F0944D]/60 bg-orange-50/30 text-slate-900 font-semibold"
                                       : "border-slate-300 bg-white text-slate-800"
                                   }`}
@@ -599,7 +692,7 @@ export default function BulkImportWizard({
                                   <option value="__SKIP__">⛔ (Do not import / Skip)</option>
                                   <optgroup label="Required Fields">
                                     {config.fields
-                                      .filter((f) => f.required)
+                                      .filter((f) => isFieldRequired(f))
                                       .map((f) => (
                                         <option key={f.key} value={f.key}>
                                           * {f.label}
@@ -608,7 +701,7 @@ export default function BulkImportWizard({
                                   </optgroup>
                                   <optgroup label="Optional Fields">
                                     {config.fields
-                                      .filter((f) => !f.required)
+                                      .filter((f) => !isFieldRequired(f))
                                       .map((f) => (
                                         <option key={f.key} value={f.key}>
                                           {f.label}
@@ -616,7 +709,7 @@ export default function BulkImportWizard({
                                       ))}
                                   </optgroup>
                                 </select>
-                                {targetField?.required && (
+                                {isFieldRequired(targetField) && (
                                   <span className="text-[10px] text-[#F0944D] font-bold shrink-0">
                                     *Req
                                   </span>
