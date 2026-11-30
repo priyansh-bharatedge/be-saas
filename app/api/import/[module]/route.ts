@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
-import { Role, SystemRole, Prisma, LeadStatus, QuotationStatus, SalaryEntity, PaymentType, PaymentVerificationStatus, DealStage, OperationStage, TrackerStatus, LeaveType, ApprovalStatus, CalendarEventType } from "@prisma/client";
+import { Role, SystemRole, Prisma, LeadStatus, QuotationStatus, SalaryEntity, PaymentType, PaymentVerificationStatus, DealStage, OperationStage, TrackerStatus, LeaveType, ApprovalStatus, CalendarEventType, EmployeeStatus } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
 
@@ -657,6 +657,7 @@ export async function POST(
                 aadhaarNumber: r.aadhaarNumber ? String(r.aadhaarNumber).trim() : "",
                 pfApplicable: r.pfApplicable !== undefined && r.pfApplicable !== null ? Boolean(r.pfApplicable) : true,
                 pfNumber: r.pfApplicable && r.pfNumber ? String(r.pfNumber).trim() : null,
+                status: r.status ? (r.status as EmployeeStatus) : EmployeeStatus.ACTIVE,
                 // Default secure password hash
                 passwordHash: "$2b$10$GGaEdLArZYXpp/72WEHUvO0Xu.7zefw9x4NbtNh7/GppPFDl4ru..",
               },

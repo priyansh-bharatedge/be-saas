@@ -16,7 +16,7 @@ export default async function HRMSDirectoryPage() {
   const canCreate = canCreateEmployee(user);
   const isSuperAdmin = user?.systemRole === "SUPER_ADMIN";
 
-  const res = await getEmployeesAction({ page: 1, pageSize: 20 });
+  const res = await getEmployeesAction({ all: true });
   const employees = res.success && res.data ? res.data.employees : [];
   const totalCount = res.success && res.data ? res.data.total : 0;
 

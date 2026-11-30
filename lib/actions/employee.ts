@@ -233,6 +233,7 @@ export interface GetEmployeesParams {
   status?: EmployeeStatus | "ALL";
   page?: number;
   pageSize?: number;
+  all?: boolean;
 }
 
 /**
@@ -254,6 +255,7 @@ export async function getEmployeesAction(params: GetEmployeesParams = {}) {
       status = "ALL",
       page = 1,
       pageSize = 10,
+      all = false,
     } = params;
 
     // Build Prisma where filter
@@ -293,8 +295,8 @@ export async function getEmployeesAction(params: GetEmployeesParams = {}) {
       db.employee.findMany({
         where: whereClause,
         orderBy: [{ createdAt: "desc" }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
+        skip: all ? undefined : (page - 1) * pageSize,
+        take: all ? undefined : pageSize,
         include: {
           teamLeader: {
             select: { id: true, firstName: true, lastName: true, employeeId: true },

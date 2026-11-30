@@ -103,6 +103,19 @@ const STATUSES = [
   { label: "Terminated", value: "TERMINATED" },
 ];
 
+function getPaginationItems(current: number, total: number): (number | string)[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  if (current <= 4) {
+    return [1, 2, 3, 4, 5, "...", total];
+  }
+  if (current >= total - 3) {
+    return [1, "...", total - 4, total - 3, total - 2, total - 1, total];
+  }
+  return [1, "...", current - 1, current, current + 1, "...", total];
+}
+
 export function EmployeeListView({
   initialEmployees,
   totalCount,
@@ -128,8 +141,9 @@ export function EmployeeListView({
   const [selectedStatus, setSelectedStatus] = useState("ALL");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
+  const [selectAllFiltered, setSelectAllFiltered] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const pageSize = 8;
+  const [pageSize, setPageSize] = useState<number>(25);
 
   // Drawer state for viewing employee full 360 profile
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeRecord | null>(null);
@@ -143,6 +157,10 @@ export function EmployeeListView({
   const [deletingEmployee, setDeletingEmployee] = useState<EmployeeRecord | null>(null);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [isDeletePending, setIsDeletePending] = useState(false);
+
+  // Mass / Bulk Delete modal state
+  const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
+  const [isBulkDeletePending, setIsBulkDeletePending] = useState(false);
 
   const handleOpenEdit = (e: React.MouseEvent, emp: EmployeeRecord) => {
     e.stopPropagation();
@@ -186,18 +204,97 @@ export function EmployeeListView({
       emp.designation.toLowerCase().includes(query) ||
       emp.department.toLowerCase().includes(query);
 
-    const matchesDept = selectedDept === "ALL" || emp.department === selectedDept;
+    const matchesDept =
+      selectedDept === "ALL"
+        ? true
+        : selectedDept === "Other"
+        ? !["Sales", "Account", "Legal", "Operation", "Quality", "IT", "HR", "Executive Management"].some(
+            (d) => (emp.department || "").toLowerCase().includes(d.toLowerCase())
+          )
+        : (emp.department || "").toLowerCase().includes(selectedDept.toLowerCase()) ||
+          (emp.department || "").toLowerCase().startsWith(selectedDept.toLowerCase()) ||
+          emp.department === selectedDept;
+
     const matchesRole = selectedRole === "ALL" || emp.systemRole === selectedRole;
-    const matchesStatus = selectedStatus === "ALL" || emp.status === selectedStatus;
+    const matchesStatus =
+      selectedStatus === "ALL" ||
+      emp.status === selectedStatus ||
+      (!emp.status && (selectedStatus === "ALL" || selectedStatus === "ACTIVE"));
 
     return matchesSearch && matchesDept && matchesRole && matchesStatus;
   });
 
-  const totalPages = Math.ceil(filteredEmployees.length / pageSize) || 1;
+  const effectivePageSize = pageSize >= 99999 ? (filteredEmployees.length || 1) : pageSize;
+  const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / effectivePageSize));
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
   const paginatedEmployees = filteredEmployees.slice(
-    (currentPage - 1) * pageSize,
-    currentPage * pageSize
+    (safeCurrentPage - 1) * effectivePageSize,
+    safeCurrentPage * effectivePageSize
   );
+
+  const startIndex = filteredEmployees.length === 0 ? 0 : (safeCurrentPage - 1) * effectivePageSize + 1;
+  const endIndex = Math.min(safeCurrentPage * effectivePageSize, filteredEmployees.length);
+
+  const pageIds = paginatedEmployees.map((e) => e.id);
+  const pageSelectedCount = pageIds.filter((id) => selectedEmployeeIds.includes(id)).length;
+  const isAllPageSelected =
+    paginatedEmployees.length > 0 &&
+    (selectAllFiltered || pageSelectedCount === paginatedEmployees.length);
+  const isIndeterminate = !isAllPageSelected && pageSelectedCount > 0 && !selectAllFiltered;
+
+  const totalSelectedCount = selectAllFiltered
+    ? filteredEmployees.length
+    : selectedEmployeeIds.length;
+
+  const handleConfirmBulkDelete = async () => {
+    setIsBulkDeletePending(true);
+    try {
+      const payload = selectAllFiltered
+        ? {
+            selectAllFiltered: true,
+            filters: {
+              search,
+              department: selectedDept,
+              role: selectedRole,
+              status: selectedStatus,
+            },
+          }
+        : {
+            ids: selectedEmployeeIds,
+          };
+
+      const res = await fetch("/api/hrms/employees/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Failed to delete employee records.");
+        return;
+      }
+
+      toast.success(data.message || `Deleted ${data.count} employees successfully.`);
+      setIsBulkDeleteOpen(false);
+      setSelectedEmployeeIds([]);
+      setSelectAllFiltered(false);
+
+      if (selectAllFiltered) {
+        setEmployees((prev) =>
+          prev.filter((e) => !filteredEmployees.some((fe) => fe.id === e.id && fe.id !== data.excludedId))
+        );
+      } else {
+        setEmployees((prev) => prev.filter((e) => !selectedEmployeeIds.includes(e.id)));
+      }
+      router.refresh();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "An unexpected error occurred.";
+      toast.error(message);
+    } finally {
+      setIsBulkDeletePending(false);
+    }
+  };
 
   const handleOpenDrawer = (emp: EmployeeRecord) => {
     setSelectedEmployee(emp);
@@ -259,6 +356,8 @@ export function EmployeeListView({
                 onClick={() => {
                   setSelectedDept(dept);
                   setCurrentPage(1);
+                  setSelectedEmployeeIds([]);
+                  setSelectAllFiltered(false);
                 }}
                 className={`px-3.5 py-1.5 rounded-full text-xs transition-all cursor-pointer whitespace-nowrap ${
                   isActive
@@ -306,16 +405,34 @@ export function EmployeeListView({
               searchQuery={search}
             />
 
-            {selectedEmployeeIds.length > 0 && (
-              <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
-                <span>{selectedEmployeeIds.length} selected</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedEmployeeIds([])}
-                  className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
-                >
-                  Clear
-                </button>
+            {totalSelectedCount > 0 && (
+              <div className="flex items-center gap-2">
+                {canCreate && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsBulkDeleteOpen(true)}
+                    className="rounded-full text-xs gap-1.5 h-9 bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white transition-all shadow-2xs font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Selected ({totalSelectedCount})
+                  </Button>
+                )}
+
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
+                  <span>{totalSelectedCount} selected</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedEmployeeIds([]);
+                      setSelectAllFiltered(false);
+                    }}
+                    className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -332,6 +449,8 @@ export function EmployeeListView({
                 onChange={(e) => {
                   setSearch(e.target.value);
                   setCurrentPage(1);
+                  setSelectedEmployeeIds([]);
+                  setSelectAllFiltered(false);
                 }}
                 className="w-56 sm:w-64 pl-9 pr-3.5 py-1.5 rounded-full bg-white/90 border border-slate-200/80 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#F0944D]/25 shadow-2xs"
               />
@@ -343,6 +462,8 @@ export function EmployeeListView({
               onChange={(e) => {
                 setSelectedRole(e.target.value);
                 setCurrentPage(1);
+                setSelectedEmployeeIds([]);
+                setSelectAllFiltered(false);
               }}
               className="px-3.5 py-1.5 rounded-full bg-white/90 border border-slate-200/80 text-xs text-slate-700 focus:outline-none shadow-2xs cursor-pointer"
             >
@@ -359,6 +480,8 @@ export function EmployeeListView({
               onChange={(e) => {
                 setSelectedStatus(e.target.value);
                 setCurrentPage(1);
+                setSelectedEmployeeIds([]);
+                setSelectAllFiltered(false);
               }}
               className="px-3.5 py-1.5 rounded-full bg-white/90 border border-slate-200/80 text-xs text-slate-700 focus:outline-none shadow-2xs cursor-pointer"
             >
@@ -377,6 +500,8 @@ export function EmployeeListView({
                   setSelectedRole("ALL");
                   setSelectedStatus("ALL");
                   setCurrentPage(1);
+                  setSelectedEmployeeIds([]);
+                  setSelectAllFiltered(false);
                 }}
                 title="Reset filters"
                 className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-white transition-colors cursor-pointer border border-transparent hover:border-slate-200"
@@ -387,6 +512,43 @@ export function EmployeeListView({
           </div>
         </div>
 
+        {/* Slim Frosted Multi-Page Selection Banner */}
+        {isAllPageSelected && filteredEmployees.length > paginatedEmployees.length && (
+          <div className="mb-4 px-4 py-2.5 rounded-2xl bg-orange-50/80 backdrop-blur-xl border border-orange-200/80 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-2xs animate-in fade-in duration-200">
+            {!selectAllFiltered ? (
+              <div className="flex items-center gap-2">
+                <span className="font-medium text-slate-800">
+                  All {paginatedEmployees.length} employees on this page are selected.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectAllFiltered(true)}
+                  className="font-bold underline text-[#C66318] hover:text-[#9A4B10] transition-colors cursor-pointer"
+                >
+                  Select all {filteredEmployees.length} matching employees across all pages
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-900">
+                  All {filteredEmployees.length} matching employees across all pages are selected.
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedEmployeeIds([]);
+                setSelectAllFiltered(false);
+              }}
+              className="text-xs font-medium underline text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+            >
+              Clear selection
+            </button>
+          </div>
+        )}
+
         {/* 2 & 3. Data Table with Shaded Header & Clean Rows (per Reference Image 1) */}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-separate border-spacing-0 text-xs">
@@ -395,13 +557,17 @@ export function EmployeeListView({
               <tr className="bg-[#E7EAEF]/90 text-slate-600">
                 <th className="py-3 px-3 pl-4 font-medium text-slate-600 rounded-l-2xl whitespace-nowrap w-10 text-center">
                   <input
+                    ref={(el) => {
+                      if (el) el.indeterminate = isIndeterminate;
+                    }}
                     type="checkbox"
-                    checked={filteredEmployees.length > 0 && selectedEmployeeIds.length === filteredEmployees.length}
+                    checked={isAllPageSelected}
                     onChange={() => {
-                      if (selectedEmployeeIds.length === filteredEmployees.length) {
-                        setSelectedEmployeeIds([]);
+                      if (isAllPageSelected) {
+                        setSelectAllFiltered(false);
+                        setSelectedEmployeeIds((prev) => prev.filter((id) => !pageIds.includes(id)));
                       } else {
-                        setSelectedEmployeeIds(filteredEmployees.map((e) => e.id));
+                        setSelectedEmployeeIds((prev) => Array.from(new Set([...prev, ...pageIds])));
                       }
                     }}
                     className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
@@ -453,26 +619,37 @@ export function EmployeeListView({
                   </td>
                 </tr>
               ) : (
-                paginatedEmployees.map((emp) => (
-                  <tr
-                    key={emp.id}
-                    className="hover:bg-white/60 transition-colors cursor-pointer group"
-                    onClick={() => handleOpenDrawer(emp)}
-                  >
-                    <td className="py-3.5 px-3 pl-4 border-b border-slate-200/50 text-center" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        checked={selectedEmployeeIds.includes(emp.id)}
-                        onChange={() =>
-                          setSelectedEmployeeIds((prev) =>
-                            prev.includes(emp.id)
-                              ? prev.filter((id) => id !== emp.id)
-                              : [...prev, emp.id]
-                          )
-                        }
-                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                      />
-                    </td>
+                paginatedEmployees.map((emp) => {
+                  const isSelected = selectAllFiltered || selectedEmployeeIds.includes(emp.id);
+                  return (
+                    <tr
+                      key={emp.id}
+                      className={`transition-colors cursor-pointer group ${
+                        isSelected ? "bg-orange-50/40 hover:bg-orange-50/60" : "hover:bg-white/60"
+                      }`}
+                      onClick={() => handleOpenDrawer(emp)}
+                    >
+                      <td className="py-3.5 px-3 pl-4 border-b border-slate-200/50 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => {
+                            if (selectAllFiltered) {
+                              setSelectAllFiltered(false);
+                              setSelectedEmployeeIds(
+                                filteredEmployees.map((e) => e.id).filter((id) => id !== emp.id)
+                              );
+                            } else {
+                              setSelectedEmployeeIds((prev) =>
+                                prev.includes(emp.id)
+                                  ? prev.filter((id) => id !== emp.id)
+                                  : [...prev, emp.id]
+                              );
+                            }
+                          }}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </td>
                     {/* Employee ID */}
                     <td className="py-3.5 px-4 pl-5 border-b border-slate-200/50 font-mono text-slate-600 text-xs whitespace-nowrap">
                       {emp.employeeId}
@@ -587,51 +764,98 @@ export function EmployeeListView({
                       </div>
                     </td>
                   </tr>
-                ))
-              )}
+                );
+              })
+            )}
             </tbody>
           </table>
         </div>
 
-        {/* 4. Styled Pagination Component at Bottom Left (matching Reference Image 1) */}
-        <div className="flex items-center gap-1.5 mt-6 pt-2">
-          {/* Previous Chevron Button */}
-          <button
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
-            aria-label="Previous page"
-            className="w-7 h-7 rounded-full flex items-center justify-center border border-slate-200/80 bg-white/90 text-slate-500 hover:text-slate-900 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors shadow-2xs"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </button>
+        {/* 4. Styled Pagination & Rows Per Page Component */}
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6 pt-3 border-t border-slate-100/80">
+          {/* Left: Windowed Page Pills with Neon-Yellow Highlight for Active Page */}
+          <div className="flex items-center gap-1.5">
+            {/* Previous Chevron Button */}
+            <button
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={safeCurrentPage === 1}
+              aria-label="Previous page"
+              className="w-7 h-7 rounded-full flex items-center justify-center border border-slate-200/80 bg-white/90 text-slate-500 hover:text-slate-900 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors shadow-2xs"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
 
-          {/* Page Pills with Neon-Yellow Highlight for Active Page */}
-          {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
-            const isActive = currentPage === page;
-            return (
-              <button
-                key={page}
-                onClick={() => setCurrentPage(page)}
-                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold transition-all cursor-pointer shadow-2xs ${
-                  isActive
-                    ? "bg-[#E2F16D] text-slate-950 font-bold border border-[#D4E882]"
-                    : "bg-white/80 border border-slate-200/70 text-slate-600 hover:bg-white hover:text-slate-900"
-                }`}
+            {/* Windowed Page Pills */}
+            {getPaginationItems(safeCurrentPage, totalPages).map((item, idx) => {
+              if (typeof item === "string") {
+                return (
+                  <span key={`ellipsis-${idx}`} className="px-1 text-xs text-slate-400 select-none">
+                    {item}
+                  </span>
+                );
+              }
+
+              const page = item as number;
+              const isActive = safeCurrentPage === page;
+              return (
+                <button
+                  key={page}
+                  onClick={() => setCurrentPage(page)}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold transition-all cursor-pointer shadow-2xs ${
+                    isActive
+                      ? "bg-[#E2F16D] text-slate-950 font-bold border border-[#D4E882]"
+                      : "bg-white/80 border border-slate-200/70 text-slate-600 hover:bg-white hover:text-slate-900"
+                  }`}
+                >
+                  {page}
+                </button>
+              );
+            })}
+
+            {/* Next Chevron Button */}
+            <button
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safeCurrentPage === totalPages || totalPages === 0}
+              aria-label="Next page"
+              className="w-7 h-7 rounded-full flex items-center justify-center border border-slate-200/80 bg-white/90 text-slate-500 hover:text-slate-900 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors shadow-2xs"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Right: Showing Range Badge & Rows per page selector */}
+          <div className="flex items-center gap-4 text-xs text-slate-500">
+            <span className="font-medium">
+              Showing{" "}
+              <span className="font-semibold text-slate-800">
+                {filteredEmployees.length === 0 ? "0" : `${startIndex}–${endIndex}`}
+              </span>{" "}
+              of <span className="font-semibold text-slate-800">{filteredEmployees.length}</span> employees
+            </span>
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400 hidden sm:inline">Rows per page:</span>
+              <select
+                value={pageSize >= 99999 ? "ALL" : String(pageSize)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === "ALL") {
+                    setPageSize(999999);
+                  } else {
+                    setPageSize(Number(val));
+                  }
+                  setCurrentPage(1);
+                }}
+                className="px-2 py-1 rounded-lg bg-white/90 border border-slate-200/80 text-xs font-semibold text-slate-700 hover:border-slate-300 focus:outline-none focus:ring-1 focus:ring-[#F0944D] cursor-pointer shadow-2xs"
               >
-                {page}
-              </button>
-            );
-          })}
-
-          {/* Next Chevron Button */}
-          <button
-            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            disabled={currentPage === totalPages || totalPages === 0}
-            aria-label="Next page"
-            className="w-7 h-7 rounded-full flex items-center justify-center border border-slate-200/80 bg-white/90 text-slate-500 hover:text-slate-900 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer transition-colors shadow-2xs"
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
+                <option value="10">10</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+                <option value="ALL">All</option>
+              </select>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -670,6 +894,21 @@ export function EmployeeListView({
         confirmLabel="Confirm Delete"
         isPending={isDeletePending}
         onConfirm={handleConfirmDelete}
+      />
+
+      {/* Bulk / Mass Delete Confirmation Modal */}
+      <ConfirmationModal
+        open={isBulkDeleteOpen}
+        onOpenChange={(open) => {
+          setIsBulkDeleteOpen(open);
+        }}
+        title={`Delete ${totalSelectedCount} Employee Records`}
+        description={`Are you sure you want to permanently delete ${totalSelectedCount} selected employee record${
+          totalSelectedCount === 1 ? "" : "s"
+        }? This action cannot be undone and will safely remove related historical assignments. (Note: Your logged-in account will be safely excluded from deletion.)`}
+        confirmLabel={isBulkDeletePending ? "Deleting..." : `Delete ${totalSelectedCount} Employees`}
+        isPending={isBulkDeletePending}
+        onConfirm={handleConfirmBulkDelete}
       />
 
       {/* Adjust Leave Balance Modal (HR Admin / Super Admin) */}
