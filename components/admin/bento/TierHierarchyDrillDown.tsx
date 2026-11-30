@@ -222,10 +222,7 @@ export function TierHierarchyDrillDown({
 
         {/* Right side: Live Telemetry Status & Quick Search */}
         <div className="flex items-center gap-2.5 w-full md:w-auto">
-          <span className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold bg-emerald-50/80 text-emerald-800 border border-white/80 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_4px_12px_rgba(0,0,0,0.03)] backdrop-blur-xl shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Live PostgreSQL Telemetry
-          </span>
+
 
           <div className="relative w-full md:w-72">
             <div className="relative">

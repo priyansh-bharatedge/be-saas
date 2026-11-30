@@ -112,14 +112,14 @@ function RosterAvatar({
     size === "lg"
       ? "w-10 h-10 text-xs"
       : size === "md"
-      ? "w-9 h-9 text-[11px]"
-      : "w-7 h-7 text-[9px]";
+        ? "w-9 h-9 text-[11px]"
+        : "w-7 h-7 text-[9px]";
 
   const ringClass = isOnline
     ? "ring-2 ring-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.55)]"
     : isIdle
-    ? "ring-2 ring-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.5)]"
-    : "ring-2 ring-slate-200";
+      ? "ring-2 ring-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.5)]"
+      : "ring-2 ring-slate-200";
 
   const dotSize = size === "lg" ? "w-2.5 h-2.5" : size === "md" ? "w-2.5 h-2.5" : "w-2 h-2";
 
@@ -150,8 +150,8 @@ function RosterAvatar({
           isOnline
             ? "bg-emerald-500"
             : isIdle
-            ? "bg-amber-500"
-            : "bg-slate-400"
+              ? "bg-amber-500"
+              : "bg-slate-400"
         )}
       />
     </div>
@@ -201,7 +201,7 @@ export function ExecutiveBentoGrid({
 
   const activeHOD =
     (selection.tier === "hod" || selection.tier === "tl" || selection.tier === "tm") &&
-    activeBranch
+      activeBranch
       ? activeBranch.hods.find((h) => h.id === selection.hodId)
       : null;
 
@@ -226,187 +226,187 @@ export function ExecutiveBentoGrid({
   const profileName = activeTM
     ? toTitleCase(activeTM.name)
     : activeTL
-    ? toTitleCase(activeTL.name)
-    : activeHOD
-    ? toTitleCase(activeHOD.name)
-    : activeBranch
-    ? `${activeBranch.name} Hub`
-    : "BharatEdge Enterprise";
+      ? toTitleCase(activeTL.name)
+      : activeHOD
+        ? toTitleCase(activeHOD.name)
+        : activeBranch
+          ? `${activeBranch.name} Hub`
+          : "BharatEdge Enterprise";
 
   const profileSubtitle = activeTM
     ? `${activeTM.designation} • ${activeTM.branch}`
     : activeTL
-    ? `${activeTL.designation} • ${activeTL.branch}`
-    : activeHOD
-    ? `${activeHOD.designation} • ${activeHOD.branch}`
-    : activeBranch
-    ? `Operational Branch • ${activeBranch.totalStaffCount} Staff`
-    : "Executive Command Center • All Branches";
+      ? `${activeTL.designation} • ${activeTL.branch}`
+      : activeHOD
+        ? `${activeHOD.designation} • ${activeHOD.branch}`
+        : activeBranch
+          ? `Operational Branch • ${activeBranch.totalStaffCount} Staff`
+          : "Executive Command Center • All Branches";
 
   const bookedRevenue = activeTM
     ? activeTM.bookedRevenue
     : activeTL
-    ? activeTL.teamBookedRevenue
-    : activeHOD
-    ? activeHOD.teamBookedRevenue
-    : activeBranch
-    ? activeBranch.bookedRevenue
-    : data.company.bookedRevenue;
+      ? activeTL.teamBookedRevenue
+      : activeHOD
+        ? activeHOD.teamBookedRevenue
+        : activeBranch
+          ? activeBranch.bookedRevenue
+          : data.company.bookedRevenue;
 
   const receivedRevenue = activeTM
     ? activeTM.receivedRevenue
     : activeTL
-    ? activeTL.teamReceivedRevenue
-    : activeHOD
-    ? activeHOD.teamReceivedRevenue
-    : activeBranch
-    ? activeBranch.receivedRevenue
-    : data.company.receivedRevenue;
+      ? activeTL.teamReceivedRevenue
+      : activeHOD
+        ? activeHOD.teamReceivedRevenue
+        : activeBranch
+          ? activeBranch.receivedRevenue
+          : data.company.receivedRevenue;
 
   const pendingReceivables = activeTM
     ? activeTM.pendingReceivables
     : activeTL
-    ? activeTL.teamPendingReceivables
-    : activeHOD
-    ? activeHOD.teamPendingReceivables
-    : activeBranch
-    ? activeBranch.pendingReceivables
-    : data.company.pendingReceivables;
+      ? activeTL.teamPendingReceivables
+      : activeHOD
+        ? activeHOD.teamPendingReceivables
+        : activeBranch
+          ? activeBranch.pendingReceivables
+          : data.company.pendingReceivables;
 
   const bookedRevenueExclGst = activeTM
     ? (activeTM.bookedRevenueExclGst ?? Math.round(activeTM.bookedRevenue / 1.18))
     : activeTL
-    ? (activeTL.teamBookedRevenueExclGst ?? Math.round(activeTL.teamBookedRevenue / 1.18))
-    : activeHOD
-    ? (activeHOD.teamBookedRevenueExclGst ?? Math.round(activeHOD.teamBookedRevenue / 1.18))
-    : activeBranch
-    ? (activeBranch.bookedRevenueExclGst ?? Math.round(activeBranch.bookedRevenue / 1.18))
-    : (data.company.bookedRevenueExclGst ?? Math.round(data.company.bookedRevenue / 1.18));
+      ? (activeTL.teamBookedRevenueExclGst ?? Math.round(activeTL.teamBookedRevenue / 1.18))
+      : activeHOD
+        ? (activeHOD.teamBookedRevenueExclGst ?? Math.round(activeHOD.teamBookedRevenue / 1.18))
+        : activeBranch
+          ? (activeBranch.bookedRevenueExclGst ?? Math.round(activeBranch.bookedRevenue / 1.18))
+          : (data.company.bookedRevenueExclGst ?? Math.round(data.company.bookedRevenue / 1.18));
 
   const receivedRevenueExclGst = activeTM
     ? (activeTM.receivedRevenueExclGst ?? Math.round(activeTM.receivedRevenue / 1.18))
     : activeTL
-    ? (activeTL.teamReceivedRevenueExclGst ?? Math.round(activeTL.teamReceivedRevenue / 1.18))
-    : activeHOD
-    ? (activeHOD.teamReceivedRevenueExclGst ?? Math.round(activeHOD.teamReceivedRevenue / 1.18))
-    : activeBranch
-    ? (activeBranch.receivedRevenueExclGst ?? Math.round(activeBranch.receivedRevenue / 1.18))
-    : (data.company.receivedRevenueExclGst ?? Math.round(data.company.receivedRevenue / 1.18));
+      ? (activeTL.teamReceivedRevenueExclGst ?? Math.round(activeTL.teamReceivedRevenue / 1.18))
+      : activeHOD
+        ? (activeHOD.teamReceivedRevenueExclGst ?? Math.round(activeHOD.teamReceivedRevenue / 1.18))
+        : activeBranch
+          ? (activeBranch.receivedRevenueExclGst ?? Math.round(activeBranch.receivedRevenue / 1.18))
+          : (data.company.receivedRevenueExclGst ?? Math.round(data.company.receivedRevenue / 1.18));
 
   const pendingReceivablesExclGst = activeTM
     ? (activeTM.pendingReceivablesExclGst ?? Math.round(activeTM.pendingReceivables / 1.18))
     : activeTL
-    ? (activeTL.teamPendingReceivablesExclGst ?? Math.round(activeTL.teamPendingReceivables / 1.18))
-    : activeHOD
-    ? (activeHOD.teamPendingReceivablesExclGst ?? Math.round(activeHOD.teamPendingReceivables / 1.18))
-    : activeBranch
-    ? (activeBranch.pendingReceivablesExclGst ?? Math.round(activeBranch.pendingReceivables / 1.18))
-    : (data.company.pendingReceivablesExclGst ?? Math.round(data.company.pendingReceivables / 1.18));
+      ? (activeTL.teamPendingReceivablesExclGst ?? Math.round(activeTL.teamPendingReceivables / 1.18))
+      : activeHOD
+        ? (activeHOD.teamPendingReceivablesExclGst ?? Math.round(activeHOD.teamPendingReceivables / 1.18))
+        : activeBranch
+          ? (activeBranch.pendingReceivablesExclGst ?? Math.round(activeBranch.pendingReceivables / 1.18))
+          : (data.company.pendingReceivablesExclGst ?? Math.round(data.company.pendingReceivables / 1.18));
 
   const targetAmount = activeTM
     ? activeTM.targetAmount
     : activeTL
-    ? activeTL.teamTargetAmount
-    : activeHOD
-    ? activeHOD.teamTargetAmount
-    : activeBranch
-    ? activeBranch.targetAmount
-    : data.company.targetAmount;
+      ? activeTL.teamTargetAmount
+      : activeHOD
+        ? activeHOD.teamTargetAmount
+        : activeBranch
+          ? activeBranch.targetAmount
+          : data.company.targetAmount;
 
   const dealsClosed = activeTM
     ? activeTM.dealsClosedCount
     : activeTL
-    ? activeTL.teamDealsClosedCount
-    : activeHOD
-    ? activeHOD.teamDealsClosedCount
-    : activeBranch
-    ? activeBranch.dealsClosedCount
-    : data.company.dealsClosedCount;
+      ? activeTL.teamDealsClosedCount
+      : activeHOD
+        ? activeHOD.teamDealsClosedCount
+        : activeBranch
+          ? activeBranch.dealsClosedCount
+          : data.company.dealsClosedCount;
 
   const totalDeals = activeTM
     ? activeTM.totalDealsCount
     : activeTL
-    ? activeTL.teamTotalDealsCount
-    : activeHOD
-    ? activeHOD.teamTotalDealsCount
-    : activeBranch
-    ? activeBranch.totalDealsCount
-    : data.company.totalDealsCount;
+      ? activeTL.teamTotalDealsCount
+      : activeHOD
+        ? activeHOD.teamTotalDealsCount
+        : activeBranch
+          ? activeBranch.totalDealsCount
+          : data.company.totalDealsCount;
 
   const activeStaff = activeTM
     ? activeTM.attendanceStatus === "ACTIVE" ? 1 : 0
     : activeTL
-    ? activeTL.teamActiveStaffCount
-    : activeHOD
-    ? activeHOD.teamActiveStaffCount
-    : activeBranch
-    ? activeBranch.activeStaffCount
-    : data.company.activeStaffCount;
+      ? activeTL.teamActiveStaffCount
+      : activeHOD
+        ? activeHOD.teamActiveStaffCount
+        : activeBranch
+          ? activeBranch.activeStaffCount
+          : data.company.activeStaffCount;
 
   const totalStaff = activeTM
     ? 1
     : activeTL
-    ? activeTL.teamTotalStaffCount
-    : activeHOD
-    ? activeHOD.teamTotalStaffCount
-    : activeBranch
-    ? activeBranch.totalStaffCount
-    : data.company.totalStaffCount;
+      ? activeTL.teamTotalStaffCount
+      : activeHOD
+        ? activeHOD.teamTotalStaffCount
+        : activeBranch
+          ? activeBranch.totalStaffCount
+          : data.company.totalStaffCount;
 
   const attendanceHours = activeTM
     ? activeTM.formattedActiveHours
     : activeTL
-    ? activeTL.formattedActiveHours
-    : activeHOD
-    ? activeHOD.formattedActiveHours
-    : "07:15";
+      ? activeTL.formattedActiveHours
+      : activeHOD
+        ? activeHOD.formattedActiveHours
+        : "07:15";
 
   const attendanceStatus = activeTM
     ? activeTM.attendanceStatus
     : activeTL
-    ? activeTL.attendanceStatus
-    : activeHOD
-    ? activeHOD.attendanceStatus
-    : "ACTIVE";
+      ? activeTL.attendanceStatus
+      : activeHOD
+        ? activeHOD.attendanceStatus
+        : "ACTIVE";
 
   const attendanceRate = activeTM
     ? activeTM.monthlyAttendanceRate
     : activeTL
-    ? activeTL.monthlyAttendanceRate
-    : activeHOD
-    ? activeHOD.monthlyAttendanceRate
-    : activeBranch
-    ? activeBranch.attendancePercent
-    : data.company.attendancePercent;
+      ? activeTL.monthlyAttendanceRate
+      : activeHOD
+        ? activeHOD.monthlyAttendanceRate
+        : activeBranch
+          ? activeBranch.attendancePercent
+          : data.company.attendancePercent;
 
   const timelineBars = activeTM
     ? activeTM.activityTimeline
     : activeTL
-    ? activeTL.activityTimeline
-    : activeHOD
-    ? activeHOD.activityTimeline
-    : activeBranch
-    ? activeBranch.activityTimeline
-    : data.company.activityTimeline;
+      ? activeTL.activityTimeline
+      : activeHOD
+        ? activeHOD.activityTimeline
+        : activeBranch
+          ? activeBranch.activityTimeline
+          : data.company.activityTimeline;
 
   const recentMilestones = activeTM
     ? activeTM.recentMilestones
     : activeTL
-    ? activeTL.recentMilestones
-    : activeHOD
-    ? activeHOD.recentMilestones
-    : activeBranch
-    ? activeBranch.recentMilestones
-    : data.company.recentMilestones;
+      ? activeTL.recentMilestones
+      : activeHOD
+        ? activeHOD.recentMilestones
+        : activeBranch
+          ? activeBranch.recentMilestones
+          : data.company.recentMilestones;
 
   // Subordinate roster (for HOD / TL / Branch)
   const roster: BentoRosterMember[] = activeTL
     ? activeTL.subordinateRoster
     : activeHOD
-    ? activeHOD.subordinateRoster
-    : activeBranch
-    ? activeBranch.hods.flatMap((h) => h.subordinateRoster)
-    : data.branches.flatMap((b) => b.hods.flatMap((h) => h.subordinateRoster));
+      ? activeHOD.subordinateRoster
+      : activeBranch
+        ? activeBranch.hods.flatMap((h) => h.subordinateRoster)
+        : data.branches.flatMap((b) => b.hods.flatMap((h) => h.subordinateRoster));
 
   // Helpers to convert Bento hierarchy models to Telemetry & Modal types
   const hodToIndividualTelemetry = (h: BentoHODData): IndividualTelemetryData => ({
@@ -815,8 +815,8 @@ export function ExecutiveBentoGrid({
                     attendanceStatus === "ACTIVE"
                       ? "bg-emerald-500"
                       : attendanceStatus === "IDLE"
-                      ? "bg-amber-500"
-                      : "bg-slate-400"
+                        ? "bg-amber-500"
+                        : "bg-slate-400"
                   )}
                 />
               </div>
@@ -1091,12 +1091,12 @@ export function ExecutiveBentoGrid({
                                   hodAttainment >= 100
                                     ? "bg-emerald-500"
                                     : hodAttainment >= 50
-                                    ? "bg-emerald-400"
-                                    : hodAttainment >= 20
-                                    ? "bg-amber-500"
-                                    : hodAttainment > 0
-                                    ? "bg-[#E86C2C]"
-                                    : "bg-slate-200"
+                                      ? "bg-emerald-400"
+                                      : hodAttainment >= 20
+                                        ? "bg-amber-500"
+                                        : hodAttainment > 0
+                                          ? "bg-[#E86C2C]"
+                                          : "bg-slate-200"
                                 )}
                                 style={{
                                   width: `${Math.min(100, Math.max(hodAttainment > 0 ? 8 : 0, hodAttainment))}%`,
@@ -1226,12 +1226,12 @@ export function ExecutiveBentoGrid({
                                               tlAttainment >= 100
                                                 ? "bg-emerald-500"
                                                 : tlAttainment >= 50
-                                                ? "bg-emerald-400"
-                                                : tlAttainment >= 20
-                                                ? "bg-amber-500"
-                                                : tlAttainment > 0
-                                                ? "bg-[#E86C2C]"
-                                                : "bg-slate-200"
+                                                  ? "bg-emerald-400"
+                                                  : tlAttainment >= 20
+                                                    ? "bg-amber-500"
+                                                    : tlAttainment > 0
+                                                      ? "bg-[#E86C2C]"
+                                                      : "bg-slate-200"
                                             )}
                                             style={{
                                               width: `${Math.min(100, Math.max(tlAttainment > 0 ? 8 : 0, tlAttainment))}%`,
@@ -1325,12 +1325,12 @@ export function ExecutiveBentoGrid({
                                                         tmAttainment >= 100
                                                           ? "bg-emerald-500"
                                                           : tmAttainment >= 50
-                                                          ? "bg-emerald-400"
-                                                          : tmAttainment >= 20
-                                                          ? "bg-amber-500"
-                                                          : tmAttainment > 0
-                                                          ? "bg-[#E86C2C]"
-                                                          : "bg-slate-200"
+                                                            ? "bg-emerald-400"
+                                                            : tmAttainment >= 20
+                                                              ? "bg-amber-500"
+                                                              : tmAttainment > 0
+                                                                ? "bg-[#E86C2C]"
+                                                                : "bg-slate-200"
                                                       )}
                                                       style={{
                                                         width: `${Math.min(100, Math.max(tmAttainment > 0 ? 8 : 0, tmAttainment))}%`,
@@ -1362,10 +1362,7 @@ export function ExecutiveBentoGrid({
         {/* Bottom Footnote on Full-Width Light Frosted Card */}
         <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
           <span>Select avatar or eye for Self Telemetry • Click Team for roll-up</span>
-          <span className="text-slate-600 font-mono font-bold flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Live PostgreSQL Telemetry Stream
-          </span>
+
         </div>
       </div>
 
