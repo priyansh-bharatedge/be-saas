@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter } from "@/lib/auth/rbac";
-import { TrackerStatus, Role, NotificationType } from "@prisma/client";
+import { TrackerStatus, Role, NotificationType, BreakType } from "@prisma/client";
 import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
 
 export interface ActionResult<T = unknown> {
@@ -13,11 +13,20 @@ export interface ActionResult<T = unknown> {
   error?: string;
 }
 
+export interface BreakData {
+  id: string;
+  breakNumber: number; // 1 or 2
+  breakType: "LUNCH_MAIN" | "ADDITIONAL_TEA";
+  breakInAt: string;
+  breakOutAt: string | null;
+  durationMinutes: number | null;
+}
+
 export interface SessionData {
   id: string;
   startTime: string;
   endTime: string | null;
-  status: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE";
+  status: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK";
   durationMinutes: number | null;
 }
 
@@ -29,11 +38,15 @@ export interface TodayAttendanceState {
   date: string;
   clockInTime: string | null;
   clockOutTime: string | null;
-  currentStatus: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE";
+  currentStatus: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK";
   totalActiveHours: number;
   totalActiveSeconds: number;
   sessions: SessionData[];
   lastSessionStartTime: string | null;
+  breaks: BreakData[];
+  breaksCount: number;
+  currentBreak: BreakData | null;
+  totalBreakMinutes: number;
 }
 
 /**
@@ -126,6 +139,9 @@ export async function getTodayAttendanceAction(
         sessions: {
           orderBy: { createdAt: "asc" },
         },
+        breaks: {
+          orderBy: { breakNumber: "asc" },
+        },
       },
     });
 
@@ -145,6 +161,10 @@ export async function getTodayAttendanceAction(
           totalActiveSeconds: 0,
           sessions: [],
           lastSessionStartTime: null,
+          breaks: [],
+          breaksCount: 0,
+          currentBreak: null,
+          totalBreakMinutes: 0,
         },
       };
     }
@@ -154,6 +174,35 @@ export async function getTodayAttendanceAction(
     const totalActiveSeconds = Math.round(totalActiveMinutes * 60);
 
     const openSession = attendance.sessions.find((s) => s.endTime === null);
+
+    const breaksList: BreakData[] = (attendance.breaks || []).map((b) => ({
+      id: b.id,
+      breakNumber: b.breakNumber,
+      breakType: b.breakType as "LUNCH_MAIN" | "ADDITIONAL_TEA",
+      breakInAt: b.breakInAt.toISOString(),
+      breakOutAt: b.breakOutAt ? b.breakOutAt.toISOString() : null,
+      durationMinutes: b.durationMinutes != null ? Number(b.durationMinutes) : null,
+    }));
+
+    const activeBreakObj = (attendance.breaks || []).find((b) => b.breakOutAt === null);
+    const currentBreak: BreakData | null = activeBreakObj
+      ? {
+          id: activeBreakObj.id,
+          breakNumber: activeBreakObj.breakNumber,
+          breakType: activeBreakObj.breakType as "LUNCH_MAIN" | "ADDITIONAL_TEA",
+          breakInAt: activeBreakObj.breakInAt.toISOString(),
+          breakOutAt: null,
+          durationMinutes: null,
+        }
+      : null;
+
+    const totalBreakMinutes = (attendance.breaks || []).reduce((acc, b) => {
+      if (b.durationMinutes) return acc + b.durationMinutes;
+      if (b.breakInAt && !b.breakOutAt) {
+        return acc + Math.max(0, Math.round((Date.now() - b.breakInAt.getTime()) / (1000 * 60)));
+      }
+      return acc;
+    }, 0);
 
     return {
       success: true,
@@ -165,17 +214,21 @@ export async function getTodayAttendanceAction(
         date: attendance.date.toISOString(),
         clockInTime: attendance.clockInTime ? attendance.clockInTime.toISOString() : null,
         clockOutTime: attendance.clockOutTime ? attendance.clockOutTime.toISOString() : null,
-        currentStatus: attendance.currentStatus as "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE",
+        currentStatus: attendance.currentStatus as "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK",
         totalActiveHours,
         totalActiveSeconds,
         sessions: attendance.sessions.map((s) => ({
           id: s.id,
           startTime: s.startTime.toISOString(),
           endTime: s.endTime ? s.endTime.toISOString() : null,
-          status: s.status as "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE",
+          status: s.status as "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK",
           durationMinutes: s.durationMinutes != null ? Number(s.durationMinutes) : null,
         })),
         lastSessionStartTime: openSession ? openSession.startTime.toISOString() : null,
+        breaks: breaksList,
+        breaksCount: breaksList.length,
+        currentBreak,
+        totalBreakMinutes,
       },
     };
   } catch (error) {
@@ -340,6 +393,41 @@ export async function clockOutAction(
       }
     }
 
+    // If currently ON_BREAK, automatically finalize the open break before clocking out
+    if (attendance.currentStatus === TrackerStatus.ON_BREAK) {
+      const activeBreak = await db.attendanceBreak.findFirst({
+        where: {
+          attendanceId: attendance.id,
+          breakOutAt: null,
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      if (activeBreak) {
+        const breakDurationMin = Math.max(
+          1,
+          Math.round((now.getTime() - activeBreak.breakInAt.getTime()) / (1000 * 60))
+        );
+        await db.attendanceBreak.update({
+          where: { id: activeBreak.id },
+          data: {
+            breakOutAt: now,
+            durationMinutes: breakDurationMin,
+          },
+        });
+
+        const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        const empName = `${employee.firstName} ${employee.lastName}`;
+        const breakLabel = activeBreak.breakNumber === 1 ? "Break #1 (Lunch)" : "Break #2 (Additional)";
+
+        await notifyHRAdmins({
+          title: `Employee Resumed Work Upon Clock-Out (${breakLabel})`,
+          message: `${empName} (${employee.department}) clocked out, concluding ${breakLabel} at ${timeStr} (Duration: ${breakDurationMin} min).`,
+          actionUrl: "/hrms/attendance",
+        });
+      }
+    }
+
     // Close any open session and compute duration
     const openSessions = attendance.sessions.filter((s) => s.endTime === null);
     for (const openSession of openSessions) {
@@ -430,8 +518,8 @@ export async function updateTrackerStatusAction(
       return { success: false, error: "Cannot toggle tracker status while clocked out." };
     }
 
-    // If currently in MEETING_MODE, explicitly bypass idle pause so meeting hours continue uninterrupted
-    if (attendance.currentStatus === TrackerStatus.MEETING_MODE) {
+    // If currently in MEETING_MODE or ON_BREAK, explicitly bypass idle pause
+    if (attendance.currentStatus === TrackerStatus.MEETING_MODE || attendance.currentStatus === TrackerStatus.ON_BREAK) {
       return await getTodayAttendanceAction(employee.id);
     }
 
@@ -543,6 +631,13 @@ export async function startMeetingModeAction(
       return {
         success: false,
         error: "Cannot enable Meeting Mode while clocked out. Please clock in first.",
+      };
+    }
+
+    if (attendance.currentStatus === TrackerStatus.ON_BREAK) {
+      return {
+        success: false,
+        error: "Cannot start Meeting Mode while on break. Please break out first.",
       };
     }
 
@@ -744,6 +839,372 @@ export async function stopMeetingModeAction(
   }
 }
 
+/**
+ * Starts a break for the employee (Break 1 = LUNCH_MAIN, Break 2 = ADDITIONAL_TEA).
+ * Maximum 2 breaks per day allowed.
+ */
+export async function breakInAction(
+  employeeId?: string
+): Promise<ActionResult<TodayAttendanceState>> {
+  try {
+    const employee = await resolveEmployee(employeeId);
+    if (!employee) {
+      return { success: false, error: "Employee record not found." };
+    }
+
+    const todayDate = getNormalizedDate();
+    const now = new Date();
+
+    const attendance = await db.attendance.findUnique({
+      where: {
+        employeeId_date: {
+          employeeId: employee.id,
+          date: todayDate,
+        },
+      },
+      include: {
+        sessions: true,
+        breaks: { orderBy: { breakNumber: "asc" } },
+      },
+    });
+
+    if (!attendance || attendance.currentStatus === TrackerStatus.CLOCKED_OUT) {
+      return {
+        success: false,
+        error: "Cannot take a break while clocked out. Please clock in first.",
+      };
+    }
+
+    if (attendance.currentStatus === TrackerStatus.ON_BREAK) {
+      return {
+        success: false,
+        error: "You are already on an active break.",
+      };
+    }
+
+    if (attendance.currentStatus === TrackerStatus.MEETING_MODE) {
+      return {
+        success: false,
+        error: "Cannot take a break while Meeting Mode is active. Please complete your meeting first.",
+      };
+    }
+
+    const existingBreaks = attendance.breaks || [];
+    if (existingBreaks.length >= 2) {
+      return {
+        success: false,
+        error: "Maximum 2 breaks allowed per day. Daily break limit reached (2/2).",
+      };
+    }
+
+    const breakNumber = existingBreaks.length + 1;
+    const breakType = breakNumber === 1 ? BreakType.LUNCH_MAIN : BreakType.ADDITIONAL_TEA;
+
+    // Close any currently open session
+    const openSessions = attendance.sessions.filter((s) => s.endTime === null);
+    for (const openSession of openSessions) {
+      const durationMin = Math.max(
+        0,
+        (now.getTime() - openSession.startTime.getTime()) / (1000 * 60)
+      );
+      await db.attendanceSession.update({
+        where: { id: openSession.id },
+        data: {
+          endTime: now,
+          durationMinutes: Number(durationMin.toFixed(2)),
+        },
+      });
+    }
+
+    // Start a new ON_BREAK session
+    await db.attendanceSession.create({
+      data: {
+        attendanceId: attendance.id,
+        startTime: now,
+        status: TrackerStatus.ON_BREAK,
+      },
+    });
+
+    // Create the AttendanceBreak record
+    await db.attendanceBreak.create({
+      data: {
+        attendanceId: attendance.id,
+        employeeId: employee.id,
+        breakNumber,
+        breakType,
+        breakInAt: now,
+      },
+    });
+
+    // Update attendance currentStatus
+    await db.attendance.update({
+      where: { id: attendance.id },
+      data: {
+        currentStatus: TrackerStatus.ON_BREAK,
+      },
+    });
+
+    // Update employee status (offline while on break)
+    await db.employee.update({
+      where: { id: employee.id },
+      data: {
+        isOnline: false,
+        lastSeen: now,
+      },
+    });
+
+    // Targeted notifications to HR Admins & Team Leader
+    const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const empName = `${employee.firstName} ${employee.lastName}`;
+    const breakLabel = breakNumber === 1 ? "Break #1 (Lunch)" : "Break #2 (Additional/Tea)";
+
+    await notifyHRAdmins({
+      title: `Employee On Break (${breakLabel})`,
+      message: `${empName} (${employee.department}) started ${breakLabel} at ${timeStr}.`,
+      actionUrl: "/hrms/attendance",
+      type: NotificationType.INFO,
+    });
+
+    if (employee.teamLeaderId) {
+      await createNotification({
+        recipientUserId: employee.teamLeaderId,
+        title: `Team Member Started ${breakLabel}`,
+        message: `${empName} started ${breakLabel} at ${timeStr}.`,
+        actionUrl: "/hrms/attendance",
+        type: NotificationType.INFO,
+      });
+    }
+
+    revalidatePath("/hrms");
+    revalidatePath("/hrms/attendance");
+
+    return await getTodayAttendanceAction(employee.id);
+  } catch (error) {
+    console.error("Error starting break:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to start break.",
+    };
+  }
+}
+
+/**
+ * Ends the active break for the employee, updates break record with duration, and resumes ACTIVE session
+ */
+export async function breakOutAction(
+  employeeId?: string
+): Promise<ActionResult<TodayAttendanceState>> {
+  try {
+    const employee = await resolveEmployee(employeeId);
+    if (!employee) {
+      return { success: false, error: "Employee record not found." };
+    }
+
+    const todayDate = getNormalizedDate();
+    const now = new Date();
+
+    const attendance = await db.attendance.findUnique({
+      where: {
+        employeeId_date: {
+          employeeId: employee.id,
+          date: todayDate,
+        },
+      },
+      include: {
+        sessions: true,
+        breaks: { orderBy: { breakNumber: "asc" } },
+      },
+    });
+
+    if (!attendance || attendance.currentStatus !== TrackerStatus.ON_BREAK) {
+      return { success: false, error: "You are not currently on an active break." };
+    }
+
+    // Find the currently open break
+    const activeBreak = attendance.breaks.find((b) => b.breakOutAt === null);
+    let breakDurationMin = 0;
+    let breakLabel = "Break";
+
+    if (activeBreak) {
+      breakDurationMin = Math.max(
+        1,
+        Math.round((now.getTime() - activeBreak.breakInAt.getTime()) / (1000 * 60))
+      );
+      breakLabel =
+        activeBreak.breakNumber === 1 ? "Break #1 (Lunch)" : "Break #2 (Additional/Tea)";
+
+      await db.attendanceBreak.update({
+        where: { id: activeBreak.id },
+        data: {
+          breakOutAt: now,
+          durationMinutes: breakDurationMin,
+        },
+      });
+    }
+
+    // Close any open session(s)
+    const openSessions = attendance.sessions.filter((s) => s.endTime === null);
+    for (const openSession of openSessions) {
+      const durationMin = Math.max(
+        0,
+        (now.getTime() - openSession.startTime.getTime()) / (1000 * 60)
+      );
+      await db.attendanceSession.update({
+        where: { id: openSession.id },
+        data: {
+          endTime: now,
+          durationMinutes: Number(durationMin.toFixed(2)),
+        },
+      });
+    }
+
+    // Start a new ACTIVE session
+    await db.attendanceSession.create({
+      data: {
+        attendanceId: attendance.id,
+        startTime: now,
+        status: TrackerStatus.ACTIVE,
+      },
+    });
+
+    // Re-calculate total active hours
+    const allSessions = await db.attendanceSession.findMany({
+      where: { attendanceId: attendance.id },
+    });
+    const totalActiveMinutes = calculateTotalActiveMinutes(allSessions);
+    const totalActiveHours = Number((totalActiveMinutes / 60).toFixed(2));
+
+    await db.attendance.update({
+      where: { id: attendance.id },
+      data: {
+        currentStatus: TrackerStatus.ACTIVE,
+        totalActiveHours,
+      },
+    });
+
+    // Update employee status (back online)
+    await db.employee.update({
+      where: { id: employee.id },
+      data: {
+        isOnline: true,
+        lastActiveAt: now,
+        lastSeen: now,
+      },
+    });
+
+    // Targeted notifications to HR Admins & Team Leader
+    const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const empName = `${employee.firstName} ${employee.lastName}`;
+    const durationText = breakDurationMin > 0 ? `${breakDurationMin} min` : "< 1 min";
+
+    await notifyHRAdmins({
+      title: `Employee Resumed Work (${breakLabel})`,
+      message: `${empName} (${employee.department}) concluded ${breakLabel} and resumed work at ${timeStr} (Duration: ${durationText}).`,
+      actionUrl: "/hrms/attendance",
+      type: NotificationType.INFO,
+    });
+
+    if (employee.teamLeaderId) {
+      await createNotification({
+        recipientUserId: employee.teamLeaderId,
+        title: `Team Member Resumed Work`,
+        message: `${empName} finished ${breakLabel} at ${timeStr} (Duration: ${durationText}).`,
+        actionUrl: "/hrms/attendance",
+        type: NotificationType.INFO,
+      });
+    }
+
+    revalidatePath("/hrms");
+    revalidatePath("/hrms/attendance");
+
+    return await getTodayAttendanceAction(employee.id);
+  } catch (error) {
+    console.error("Error stopping break:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to end break.",
+    };
+  }
+}
+
+export interface ActiveBreakItem {
+  id: string;
+  employeeId: string;
+  employeeDbId: string;
+  employeeName: string;
+  avatarUrl: string | null;
+  department: string;
+  designation: string;
+  breakNumber: number;
+  breakType: "LUNCH_MAIN" | "ADDITIONAL_TEA";
+  breakInAt: string;
+  elapsedMinutes: number;
+}
+
+/**
+ * Real-time list of all employees currently on an active break today
+ * Strictly for HR Admin, HR HOD, and Super Admin
+ */
+export async function getActiveBreaksAction(): Promise<ActionResult<ActiveBreakItem[]>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return { success: false, error: "Unauthorized. Please log in." };
+    }
+
+    const todayDate = getNormalizedDate();
+
+    const activeBreaks = await db.attendanceBreak.findMany({
+      where: {
+        breakOutAt: null,
+        attendance: {
+          date: todayDate,
+        },
+      },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            employeeId: true,
+            firstName: true,
+            lastName: true,
+            department: true,
+            designation: true,
+            avatarUrl: true,
+          },
+        },
+      },
+      orderBy: { breakInAt: "asc" },
+    });
+
+    const now = Date.now();
+    const items: ActiveBreakItem[] = activeBreaks.map((b) => ({
+      id: b.id,
+      employeeId: b.employee.employeeId,
+      employeeDbId: b.employee.id,
+      employeeName: `${b.employee.firstName} ${b.employee.lastName}`,
+      avatarUrl: b.employee.avatarUrl,
+      department: b.employee.department,
+      designation: b.employee.designation,
+      breakNumber: b.breakNumber,
+      breakType: b.breakType as "LUNCH_MAIN" | "ADDITIONAL_TEA",
+      breakInAt: b.breakInAt.toISOString(),
+      elapsedMinutes: Math.max(0, Math.round((now - b.breakInAt.getTime()) / (1000 * 60))),
+    }));
+
+    return {
+      success: true,
+      data: items,
+    };
+  } catch (error) {
+    console.error("Error retrieving active breaks:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to load active breaks.",
+    };
+  }
+}
+
 export interface AttendanceReportFilterParams {
   startDate?: string;
   endDate?: string;
@@ -766,8 +1227,9 @@ export interface AttendanceRecordRow {
   clockInTime: string | null;
   clockOutTime: string | null;
   totalActiveHours: number;
-  currentStatus: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE";
+  currentStatus: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK";
   sessionsCount: number;
+  totalBreakMinutes: number;
 }
 
 /**
@@ -884,6 +1346,9 @@ export async function getAttendanceReportAction(
           sessions: {
             select: { id: true, status: true, startTime: true, endTime: true, durationMinutes: true },
           },
+          breaks: {
+            select: { durationMinutes: true, breakInAt: true, breakOutAt: true },
+          },
         },
       }),
       // Query today's active/idle distribution for stats
@@ -928,6 +1393,14 @@ export async function getAttendanceReportAction(
           ? Number((dynamicActiveMinutes / 60).toFixed(2))
           : r.totalActiveHours;
 
+      const totalBreakMinutes = (r.breaks || []).reduce((acc, b) => {
+        if (b.durationMinutes) return acc + b.durationMinutes;
+        if (b.breakInAt && !b.breakOutAt) {
+          return acc + Math.max(0, Math.round((Date.now() - b.breakInAt.getTime()) / (1000 * 60)));
+        }
+        return acc;
+      }, 0);
+
       return {
         id: r.id,
         employeeId: r.employee.employeeId,
@@ -940,8 +1413,9 @@ export async function getAttendanceReportAction(
         clockInTime: r.clockInTime ? r.clockInTime.toISOString() : null,
         clockOutTime: r.clockOutTime ? r.clockOutTime.toISOString() : null,
         totalActiveHours: computedHours,
-        currentStatus: r.currentStatus as "ACTIVE" | "IDLE" | "CLOCKED_OUT",
+        currentStatus: r.currentStatus as "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK",
         sessionsCount: r.sessions.length,
+        totalBreakMinutes,
       };
     });
 
@@ -1011,6 +1485,7 @@ export async function exportAttendanceCSVAction(
       "Clock In Time",
       "Clock Out Time",
       "Total Active Hours",
+      "Total Break (Min)",
       "Real-Time Status",
       "Sessions Count",
     ];
@@ -1044,6 +1519,7 @@ export async function exportAttendanceCSVAction(
         `"${clockIn}"`,
         `"${clockOut}"`,
         `"${r.totalActiveHours.toFixed(2)}"`,
+        `"${r.totalBreakMinutes || 0}"`,
         `"${r.currentStatus}"`,
         `"${r.sessionsCount}"`,
       ].join(",");

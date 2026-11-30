@@ -256,7 +256,11 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
     return true;
   };
 
-  const handleNext = async () => {
+  const handleNext = async (e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     const isValid = await validateStep(currentStep);
     if (isValid) {
       if (currentStep < 6) {
@@ -272,6 +276,11 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
   };
 
   const onSubmit = async (data: EmployeeFormData) => {
+    // Explicit guard: Only allow submission strictly on the final step (Step 6)
+    if (currentStep !== 6) {
+      console.warn("Blocked submission on non-final step:", currentStep);
+      return;
+    }
     setIsSubmitting(true);
     try {
       const res = await createEmployeeAction(data);
@@ -469,7 +478,16 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit(onSubmit)}>
+        <form
+          onSubmit={(e) => {
+            if (currentStep !== 6) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            handleSubmit(onSubmit)(e);
+          }}
+        >
           <AnimatePresence mode="wait">
             {/* STEP 1: Personal Details */}
             {currentStep === 1 && (
@@ -1388,8 +1406,13 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
 
             {currentStep < 6 ? (
               <button
+                key="btn-next"
                 type="button"
-                onClick={handleNext}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleNext(e);
+                }}
                 className="px-6 py-2.5 rounded-2xl bg-slate-900 hover:bg-black text-white text-xs font-semibold shadow-xs hover:shadow-md transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer flex items-center gap-2"
               >
                 <span>Next Step</span>
@@ -1397,6 +1420,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
               </button>
             ) : (
               <button
+                key="btn-submit"
                 type="submit"
                 disabled={isSubmitting}
                 className="px-7 py-2.5 rounded-2xl bg-gradient-to-r from-[#ACCAD5] via-[#E4B592] to-[#F0944D] text-slate-950 font-bold text-xs shadow-md hover:shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer flex items-center gap-2 disabled:opacity-50"

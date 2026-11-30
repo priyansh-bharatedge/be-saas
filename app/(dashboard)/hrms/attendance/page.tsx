@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
 import { Role } from "@prisma/client";
 import ClockWidget from "@/components/attendance/ClockWidget";
+import EmployeesOnBreakPanel from "@/components/attendance/EmployeesOnBreakPanel";
 import AttendanceReportView from "@/components/attendance/AttendanceReportView";
 import AttendanceRegularizationSection from "@/components/attendance/AttendanceRegularizationSection";
 import {
@@ -72,6 +73,9 @@ export default async function HRMSAttendancePage() {
 
         {/* 1. Employee Dashboard Clock-In/Out Widget */}
         <ClockWidget initialData={initialClockData} />
+
+        {/* Live Break Monitor for HR Admins / HOD */}
+        {isHrAdmin && <EmployeesOnBreakPanel />}
 
         {/* 2. Attendance Regularization Requests & Review Desk */}
         <AttendanceRegularizationSection isHrAdmin={isHrAdmin} isTL={isTL} />

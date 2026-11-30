@@ -8,7 +8,6 @@ export const dynamic = "force-dynamic";
 export default async function ServicesPage() {
   const res = await getServicesAction();
   const services = res.data?.services || [];
-  const categories = res.data?.categories || [];
 
   return (
     <PageTransition>
@@ -18,7 +17,7 @@ export default async function ServicesPage() {
         departmentBadge="CRM MASTER"
       />
 
-      <ServicesView initialServices={services} initialCategories={categories} />
+      <ServicesView initialServices={services} />
     </PageTransition>
   );
 }

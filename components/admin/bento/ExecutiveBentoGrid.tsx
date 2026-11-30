@@ -45,6 +45,118 @@ import {
   TeamRollUpModal,
   TeamRollUpData,
 } from "./TeamRollUpModal";
+import { WeeklyRevenueCard } from "./WeeklyRevenueCard";
+import { TargetTrackerCard } from "./TargetTrackerCard";
+import { SalesFunnel3DCard } from "./SalesFunnel3DCard";
+import { TeamPerformanceSection } from "./TeamPerformanceSection";
+
+// Helper to format names into proper Title Case (e.g. "mishal bhatia" -> "Mishal Bhatia")
+function toTitleCase(str?: string | null): string {
+  if (!str) return "";
+  return str
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
+}
+
+// Deterministic monogram gradient palettes
+const AVATAR_GRADIENTS = [
+  "from-violet-600 to-indigo-700",
+  "from-teal-500 to-emerald-700",
+  "from-amber-500 to-orange-600",
+  "from-sky-500 to-blue-700",
+  "from-rose-500 to-pink-600",
+  "from-indigo-500 to-purple-700",
+  "from-cyan-600 to-teal-700",
+  "from-fuchsia-600 to-rose-700",
+];
+
+function getGradientClass(key: string): string {
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash << 5) - hash + key.charCodeAt(i);
+    hash |= 0;
+  }
+  return AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+}
+
+function getInitials(name: string): string {
+  if (!name) return "?";
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return parts[0].slice(0, 2).toUpperCase();
+}
+
+function RosterAvatar({
+  name,
+  id,
+  avatarUrl,
+  attendanceStatus,
+  size = "md",
+}: {
+  name: string;
+  id: string;
+  avatarUrl?: string | null;
+  attendanceStatus: string;
+  size?: "sm" | "md" | "lg";
+}) {
+  const isOnline = attendanceStatus === "ACTIVE";
+  const isIdle = attendanceStatus === "IDLE";
+  const initials = getInitials(name);
+  const gradient = getGradientClass(name || id);
+
+  const sizeClasses =
+    size === "lg"
+      ? "w-10 h-10 text-xs"
+      : size === "md"
+      ? "w-9 h-9 text-[11px]"
+      : "w-7 h-7 text-[9px]";
+
+  const ringClass = isOnline
+    ? "ring-2 ring-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.55)]"
+    : isIdle
+    ? "ring-2 ring-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.5)]"
+    : "ring-2 ring-slate-200";
+
+  const dotSize = size === "lg" ? "w-2.5 h-2.5" : size === "md" ? "w-2.5 h-2.5" : "w-2 h-2";
+
+  return (
+    <div className={cn("relative shrink-0 rounded-full", sizeClasses, ringClass)}>
+      {avatarUrl ? (
+        <img
+          src={avatarUrl}
+          alt={name}
+          className="w-full h-full object-cover rounded-full"
+        />
+      ) : (
+        <div
+          className={cn(
+            "w-full h-full rounded-full bg-gradient-to-tr text-white font-black flex items-center justify-center uppercase tracking-wider shadow-inner",
+            gradient
+          )}
+        >
+          {initials}
+        </div>
+      )}
+
+      {/* Online Status Beacon */}
+      <span
+        className={cn(
+          "absolute -bottom-0.5 -right-0.5 rounded-full border-2 border-white",
+          dotSize,
+          isOnline
+            ? "bg-emerald-500"
+            : isIdle
+            ? "bg-amber-500"
+            : "bg-slate-400"
+        )}
+      />
+    </div>
+  );
+}
 
 interface ExecutiveBentoGridProps {
   data: SuperAdminBentoData;
@@ -57,9 +169,6 @@ export function ExecutiveBentoGrid({
   selection,
   onSelectSubordinate,
 }: ExecutiveBentoGridProps) {
-  // Accordion state for Bottom-Left Card
-  const [expandedAccordion, setExpandedAccordion] = useState<string | null>("id-branch");
-
   // Telemetry Popups State (Reference Images 3 & 4: Self Telemetry vs Team Roll-Up)
   const [selectedIndividual, setSelectedIndividual] = useState<IndividualTelemetryData | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<TeamRollUpData | null>(null);
@@ -115,11 +224,11 @@ export function ExecutiveBentoGrid({
 
   // Unified active values
   const profileName = activeTM
-    ? activeTM.name
+    ? toTitleCase(activeTM.name)
     : activeTL
-    ? activeTL.name
+    ? toTitleCase(activeTL.name)
     : activeHOD
-    ? activeHOD.name
+    ? toTitleCase(activeHOD.name)
     : activeBranch
     ? `${activeBranch.name} Hub`
     : "BharatEdge Enterprise";
@@ -163,6 +272,36 @@ export function ExecutiveBentoGrid({
     : activeBranch
     ? activeBranch.pendingReceivables
     : data.company.pendingReceivables;
+
+  const bookedRevenueExclGst = activeTM
+    ? (activeTM.bookedRevenueExclGst ?? Math.round(activeTM.bookedRevenue / 1.18))
+    : activeTL
+    ? (activeTL.teamBookedRevenueExclGst ?? Math.round(activeTL.teamBookedRevenue / 1.18))
+    : activeHOD
+    ? (activeHOD.teamBookedRevenueExclGst ?? Math.round(activeHOD.teamBookedRevenue / 1.18))
+    : activeBranch
+    ? (activeBranch.bookedRevenueExclGst ?? Math.round(activeBranch.bookedRevenue / 1.18))
+    : (data.company.bookedRevenueExclGst ?? Math.round(data.company.bookedRevenue / 1.18));
+
+  const receivedRevenueExclGst = activeTM
+    ? (activeTM.receivedRevenueExclGst ?? Math.round(activeTM.receivedRevenue / 1.18))
+    : activeTL
+    ? (activeTL.teamReceivedRevenueExclGst ?? Math.round(activeTL.teamReceivedRevenue / 1.18))
+    : activeHOD
+    ? (activeHOD.teamReceivedRevenueExclGst ?? Math.round(activeHOD.teamReceivedRevenue / 1.18))
+    : activeBranch
+    ? (activeBranch.receivedRevenueExclGst ?? Math.round(activeBranch.receivedRevenue / 1.18))
+    : (data.company.receivedRevenueExclGst ?? Math.round(data.company.receivedRevenue / 1.18));
+
+  const pendingReceivablesExclGst = activeTM
+    ? (activeTM.pendingReceivablesExclGst ?? Math.round(activeTM.pendingReceivables / 1.18))
+    : activeTL
+    ? (activeTL.teamPendingReceivablesExclGst ?? Math.round(activeTL.teamPendingReceivables / 1.18))
+    : activeHOD
+    ? (activeHOD.teamPendingReceivablesExclGst ?? Math.round(activeHOD.teamPendingReceivables / 1.18))
+    : activeBranch
+    ? (activeBranch.pendingReceivablesExclGst ?? Math.round(activeBranch.pendingReceivables / 1.18))
+    : (data.company.pendingReceivablesExclGst ?? Math.round(data.company.pendingReceivables / 1.18));
 
   const targetAmount = activeTM
     ? activeTM.targetAmount
@@ -259,24 +398,6 @@ export function ExecutiveBentoGrid({
     : activeBranch
     ? activeBranch.recentMilestones
     : data.company.recentMilestones;
-
-  const accordionDetails = activeTM
-    ? activeTM.details
-    : activeTL
-    ? activeTL.details
-    : activeHOD
-    ? activeHOD.details
-    : {
-        employeeId: activeBranch ? `BR-${activeBranch.code}` : "HQ-ALL",
-        branch: activeBranch ? activeBranch.name : "Multi-Branch Org",
-        employmentType: "Permanent Corporate",
-        dateOfJoining: "Established 2024",
-        shift: "Core Operations (09:30 AM - 06:30 PM)",
-        casualLeaveRemaining: 12,
-        sickLeaveRemaining: 8,
-        monthlyTarget: targetAmount,
-        commissionSplit: "Multi-Tier Split Active",
-      };
 
   // Subordinate roster (for HOD / TL / Branch)
   const roster: BentoRosterMember[] = activeTL
@@ -465,6 +586,14 @@ export function ExecutiveBentoGrid({
   // Checklist for TM
   const tmChecklist = activeTM ? activeTM.activeDealsChecklist : [];
 
+  // Active target tracker calculations for Card B
+  const activeTargetTracker = {
+    targetAmount: targetAmount,
+    achievedRevenue: receivedRevenue,
+    shortfallAmount: Math.max(0, targetAmount - receivedRevenue),
+    attainmentRate: targetAmount > 0 ? Math.min(100, Math.round((receivedRevenue / targetAmount) * 100)) : 0,
+  };
+
   // Segmented progress calculations
   const totalFinancialBase = Math.max(targetAmount, bookedRevenue + pendingReceivables, 1);
   const receivedPct = Math.min(100, Math.round((receivedRevenue / totalFinancialBase) * 100));
@@ -474,7 +603,7 @@ export function ExecutiveBentoGrid({
   return (
     <div className="space-y-4">
       {/* =========================================================================
-          TOP SUMMARY STRIP (Crextio Header: Segmented Bar + 3 Large Counters)
+          TOP FINANCIAL TELEMETRY SUMMARY STRIP (Booked Value 3-Part + Total Revenue)
          ========================================================================= */}
       <div className="p-4 md:p-5 rounded-3xl bg-white/60 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         {/* Left: Segmented Progress Bar */}
@@ -498,14 +627,14 @@ export function ExecutiveBentoGrid({
             <div
               style={{ width: `${Math.max(receivedPct, 5)}%` }}
               className="h-full rounded-full bg-emerald-500 transition-all duration-700 ease-out flex items-center justify-center text-[9px] font-black text-white px-1 shadow-xs"
-              title={`Verified Received: ${formatINR(receivedRevenue)} (${receivedPct}%)`}
+              title={`Verified Received: ${formatINR(receivedRevenue)} (Incl. GST) • ${formatINR(receivedRevenueExclGst)} (Excl. GST) (${receivedPct}%)`}
             >
               {receivedPct > 10 ? `${receivedPct}%` : ""}
             </div>
             <div
               style={{ width: `${Math.max(pendingPct, 4)}%` }}
               className="h-full rounded-full bg-[#E86C2C] transition-all duration-700 ease-out flex items-center justify-center text-[9px] font-black text-white px-1 shadow-xs"
-              title={`Pending Receivables: ${formatINR(pendingReceivables)} (${pendingPct}%)`}
+              title={`Pending Receivables: ${formatINR(pendingReceivables)} (Incl. GST) • ${formatINR(pendingReceivablesExclGst)} (Excl. GST) (${pendingPct}%)`}
             >
               {pendingPct > 10 ? `${pendingPct}%` : ""}
             </div>
@@ -518,47 +647,117 @@ export function ExecutiveBentoGrid({
             </div>
           </div>
 
-          {/* Legend Badges */}
-          <div className="flex items-center flex-wrap gap-4 text-[11px]">
-            <div className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+          {/* Legend Badges with Dual GST Breakdown */}
+          <div className="flex items-center flex-wrap gap-x-5 gap-y-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
               <span className="text-slate-500 font-medium">Verified Received:</span>
-              <span className="font-bold text-slate-800">{formatCompactINR(receivedRevenue)}</span>
+              <span className="font-bold text-slate-900 font-mono">{formatCompactINR(receivedRevenue)}</span>
+              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50/90 border border-emerald-200/70 px-1.5 py-0.2 rounded font-sans">
+                Incl. GST
+              </span>
+              <span className="text-slate-300">•</span>
+              <span className="font-bold text-slate-700 font-mono">{formatCompactINR(receivedRevenueExclGst)}</span>
+              <span className="text-[10px] font-medium text-slate-400">Excl. GST</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#E86C2C]" />
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#E86C2C] shrink-0" />
               <span className="text-slate-500 font-medium">Pending Receivables:</span>
-              <span className="font-bold text-slate-800">{formatCompactINR(pendingReceivables)}</span>
+              <span className="font-bold text-slate-900 font-mono">{formatCompactINR(pendingReceivables)}</span>
+              <span className="text-[10px] font-bold text-amber-700 bg-amber-50/90 border border-amber-200/70 px-1.5 py-0.2 rounded font-sans">
+                Incl. GST
+              </span>
+              {pendingReceivables > 0 && (
+                <>
+                  <span className="text-slate-300">•</span>
+                  <span className="font-bold text-slate-700 font-mono">{formatCompactINR(pendingReceivablesExclGst)}</span>
+                  <span className="text-[10px] font-medium text-slate-400">Excl. GST</span>
+                </>
+              )}
             </div>
+
             <div className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+              <span className="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0" />
               <span className="text-slate-500 font-medium">Target Gap:</span>
               <span className="font-bold text-slate-800">{gapPct}%</span>
             </div>
           </div>
         </div>
 
-        {/* Right: 3 Large Summary Stat Counters (Crextio right header stats) */}
-        <div className="flex items-center gap-6 lg:border-l lg:border-slate-200/70 lg:pl-8 shrink-0">
-          {/* Stat 1: Booked Revenue */}
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              <IndianRupee className="w-3.5 h-3.5 text-[#E86C2C]" />
-              <span>Booked Revenue</span>
+        {/* Right: Summary Stat Counters (Booked Value Dual GST + Total Revenue Dual GST) */}
+        <div className="flex items-center flex-wrap gap-5 lg:border-l lg:border-slate-200/70 lg:pl-6 shrink-0">
+          {/* Stat 1: Booked Value (Dual GST: Incl. GST & Excl. GST + Rcvd & Pend Sub-Pills) */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <Briefcase className="w-3.5 h-3.5 text-blue-500" />
+                <span>Booked Value</span>
+              </div>
+              <span className="text-[9px] font-bold text-blue-600 bg-blue-50/90 border border-blue-200/70 px-1.5 py-0.2 rounded">
+                Incl. GST
+              </span>
             </div>
-            <div className="text-2xl font-black text-slate-900 tracking-tight">
-              {formatCompactINR(bookedRevenue)}
+
+            <div className="flex items-baseline gap-2">
+              <div className="text-2xl font-black text-slate-900 tracking-tight font-mono">
+                {formatCompactINR(bookedRevenue)}
+              </div>
+              <div className="text-[11px] font-semibold text-slate-500 font-mono" title="Pre-Tax Excl. GST Amount">
+                <span className="text-[10px] text-slate-400 font-sans mr-0.5">Excl.</span>
+                {formatCompactINR(bookedRevenueExclGst)}
+              </div>
             </div>
-            <div className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" />
-              <span>{Math.round((bookedRevenue / Math.max(targetAmount, 1)) * 100)}% of Target</span>
+
+            {/* Rcvd and Pend pills cleanly aligned right underneath */}
+            <div className="flex items-center gap-1.5 text-[10px] font-semibold">
+              <span
+                className="text-emerald-700 bg-emerald-50/80 px-1.5 py-0.5 rounded border border-emerald-200/60 font-mono"
+                title={`Received: ${formatCompactINR(receivedRevenue)} (Incl. GST) • ${formatCompactINR(receivedRevenueExclGst)} (Excl. GST)`}
+              >
+                Rcvd: {formatCompactINR(receivedRevenue)}
+              </span>
+              <span
+                className="text-amber-700 bg-amber-50/80 px-1.5 py-0.5 rounded border border-amber-200/60 font-mono"
+                title={`Pending: ${formatCompactINR(pendingReceivables)} (Incl. GST) • ${formatCompactINR(pendingReceivablesExclGst)} (Excl. GST)`}
+              >
+                Pend: {formatCompactINR(pendingReceivables)}
+              </span>
             </div>
           </div>
 
-          {/* Stat 2: Deals Closed */}
-          <div className="space-y-0.5 border-l border-slate-100 pl-6">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              <Briefcase className="w-3.5 h-3.5 text-blue-500" />
+          {/* Stat 2: Total Revenue (Dual GST: Incl. GST & Excl. GST + % of Target) */}
+          <div className="space-y-1 border-l border-slate-100 pl-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <IndianRupee className="w-3.5 h-3.5 text-[#E86C2C]" />
+                <span>Total Revenue</span>
+              </div>
+              <span className="text-[9px] font-bold text-[#E86C2C] bg-orange-50/90 border border-orange-200/70 px-1.5 py-0.2 rounded">
+                Incl. GST
+              </span>
+            </div>
+
+            <div className="flex items-baseline gap-2">
+              <div className="text-2xl font-black text-slate-900 tracking-tight font-mono">
+                {formatCompactINR(receivedRevenue)}
+              </div>
+              <div className="text-[11px] font-semibold text-slate-500 font-mono" title="Net Pre-Tax Excl. GST Revenue">
+                <span className="text-[10px] text-slate-400 font-sans mr-0.5">Excl.</span>
+                {formatCompactINR(receivedRevenueExclGst)}
+              </div>
+            </div>
+
+            <div className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
+              <TrendingUp className="w-3 h-3" />
+              <span>{Math.round((receivedRevenue / Math.max(targetAmount, 1)) * 100)}% of Target</span>
+            </div>
+          </div>
+
+          {/* Stat 3: Deals Closed */}
+          <div className="space-y-1 border-l border-slate-100 pl-5">
+            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <Sparkles className="w-3.5 h-3.5 text-purple-500" />
               <span>Deals Closed</span>
             </div>
             <div className="text-2xl font-black text-slate-900 tracking-tight">
@@ -569,9 +768,9 @@ export function ExecutiveBentoGrid({
             </div>
           </div>
 
-          {/* Stat 3: Active Staff */}
-          <div className="space-y-0.5 border-l border-slate-100 pl-6">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          {/* Stat 4: Active Staff */}
+          <div className="space-y-1 border-l border-slate-100 pl-5">
+            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               <Users className="w-3.5 h-3.5 text-emerald-500" />
               <span>Active Staff</span>
             </div>
@@ -587,848 +786,608 @@ export function ExecutiveBentoGrid({
       </div>
 
       {/* =========================================================================
-          MAIN BENTO GRID (Cards 1, 2, 3 + Card 4 Dark Charcoal Right Card)
+          ROW 1: PRIMARY EXECUTIVE BENTO CARDS (Full-Width 3-Column Grid)
          ========================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* LEFT & CENTER 8-COLUMN AREA (Holds Card 1, Card 2, Card 3 + Bottom Row) */}
-        <div className="lg:col-span-8 space-y-4">
-          {/* Top Row: Cards 1, 2, 3 */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-            {/* -------------------------------------------------------------
-                CARD 1 — Executive Portrait Card (4 Cols - Crextio Reference Image 1)
-               ------------------------------------------------------------- */}
-            <div className="md:col-span-4 rounded-3xl overflow-hidden relative p-5 bg-gradient-to-b from-sky-100/35 via-white/60 to-white/50 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] flex flex-col justify-between min-h-[300px]">
-              {/* Background ambient lighting */}
-              <div className="pointer-events-none absolute -top-10 -right-10 w-44 h-44 bg-[#ACCAD5]/30 rounded-full blur-3xl" />
-              <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-28 bg-gradient-to-t from-slate-900/5 to-transparent" />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* -------------------------------------------------------------
+            CARD 1 — Executive Portrait Card (Spacious Full-Width Column)
+           ------------------------------------------------------------- */}
+        <div className="rounded-3xl overflow-hidden relative p-6 bg-gradient-to-b from-sky-100/35 via-white/60 to-white/50 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] flex flex-col justify-between min-h-[340px]">
+          {/* Background ambient lighting */}
+          <div className="pointer-events-none absolute -top-10 -right-10 w-44 h-44 bg-[#ACCAD5]/30 rounded-full blur-3xl" />
+          <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-28 bg-gradient-to-t from-slate-900/5 to-transparent" />
 
-              {/* Top Profile Avatar & Status Pill */}
-              <div className="relative z-10">
-                <div className="flex items-center justify-between">
-                  <div className="relative">
-                    <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-slate-900 via-slate-800 to-slate-700 text-white flex items-center justify-center text-2xl font-black shadow-lg ring-4 ring-white/90">
-                      {isBranch ? (
-                        <Building2 className="w-8 h-8 text-[#E86C2C]" />
-                      ) : (
-                        profileName.charAt(0)
-                      )}
-                    </div>
-                    {/* Live Online Beacon */}
-                    <span
-                      className={cn(
-                        "absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-white flex items-center justify-center shadow-xs",
-                        attendanceStatus === "ACTIVE"
-                          ? "bg-emerald-500"
-                          : attendanceStatus === "IDLE"
-                          ? "bg-amber-500"
-                          : "bg-slate-400"
-                      )}
-                    />
-                  </div>
-
-                  <span className="text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full bg-white/90 backdrop-blur-md border border-slate-200 text-slate-700 shadow-xs flex items-center gap-1.5">
-                    <span
-                      className={cn(
-                        "w-1.5 h-1.5 rounded-full",
-                        isBranch ? "bg-[#E86C2C]" : isHOD ? "bg-purple-500" : isTL ? "bg-amber-500" : "bg-blue-500"
-                      )}
-                    />
-                    <span>{isBranch ? "Branch Hub" : isHOD ? "HOD" : isTL ? "Team Lead" : "Member"}</span>
-                  </span>
+          {/* Top Profile Avatar & Status Pill */}
+          <div className="relative z-10">
+            <div className="flex items-center justify-between">
+              <div className="relative">
+                <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-slate-900 via-slate-800 to-slate-700 text-white flex items-center justify-center text-2xl font-black shadow-lg ring-4 ring-white/90">
+                  {isBranch ? (
+                    <Building2 className="w-8 h-8 text-[#E86C2C]" />
+                  ) : (
+                    profileName.charAt(0)
+                  )}
                 </div>
-
-                <div className="mt-5">
-                  <h3 className="text-lg font-black text-slate-900 tracking-tight leading-snug">
-                    {profileName}
-                  </h3>
-                  <p className="text-xs text-slate-500 font-medium mt-1 line-clamp-2">
-                    {profileSubtitle}
-                  </p>
-                </div>
+                {/* Live Online Beacon */}
+                <span
+                  className={cn(
+                    "absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-white flex items-center justify-center shadow-xs",
+                    attendanceStatus === "ACTIVE"
+                      ? "bg-emerald-500"
+                      : attendanceStatus === "IDLE"
+                      ? "bg-amber-500"
+                      : "bg-slate-400"
+                  )}
+                />
               </div>
 
-              {/* Bottom Frosted Glass Pill Badge: Booked Revenue (Reference Image 1 floating pill style) */}
-              <div className="relative z-10 mt-6 pt-3 border-t border-slate-100/90 flex items-center justify-between">
-                <div>
-                  <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Booked Revenue
-                  </span>
-                  <div className="text-base font-black text-slate-900 tracking-tight">
-                    {formatINR(bookedRevenue)}
-                  </div>
-                </div>
-
-                {/* Translucent Frosted Glass Pill Badge ($1,500 style in Crextio) */}
-                <div className="px-3.5 py-1.5 rounded-2xl bg-white/80 backdrop-blur-xl border border-white/80 text-xs font-black text-slate-900 shadow-[0_4px_16px_rgba(0,0,0,0.06)] ring-1 ring-slate-900/5 flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  <span>{formatCompactINR(bookedRevenue)}</span>
-                </div>
-              </div>
+              <span className="text-[10px] font-extrabold uppercase px-3 py-1 rounded-full bg-white/90 backdrop-blur-md border border-slate-200 text-slate-700 shadow-xs flex items-center gap-1.5">
+                <span
+                  className={cn(
+                    "w-1.5 h-1.5 rounded-full",
+                    isBranch ? "bg-[#E86C2C]" : isHOD ? "bg-purple-500" : isTL ? "bg-amber-500" : "bg-blue-500"
+                  )}
+                />
+                <span>{isBranch ? "Branch Hub" : isHOD ? "HOD" : isTL ? "Team Lead" : "Member"}</span>
+              </span>
             </div>
 
-            {/* -------------------------------------------------------------
-                CARD 2 — Sales & Activity Bar Chart Card (4 Cols)
-               ------------------------------------------------------------- */}
-            <div className="md:col-span-4 rounded-3xl p-5 bg-white/60 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] flex flex-col justify-between min-h-[290px]">
-              {/* Header */}
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-slate-900 uppercase tracking-wider">
-                    Progress
-                  </span>
-                  <div className="w-7 h-7 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 hover:text-slate-900">
-                    <ArrowUpRight className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="mt-2">
-                  <div className="text-xl font-black text-slate-900 tracking-tight">
-                    {formatCompactINR(bookedRevenue)}
-                  </div>
-                  <div className="text-[11px] text-slate-400 font-medium">
-                    Activity & pipeline conversions
-                  </div>
-                </div>
-              </div>
-
-              {/* Vertical Pill Bar Chart */}
-              <div className="mt-4 flex items-end justify-between gap-1.5 h-28 pt-4">
-                {timelineBars.map((bar, idx) => {
-                  const maxVal = Math.max(...timelineBars.map((b) => b.value), 1);
-                  const heightPct = Math.max(15, Math.round((bar.value / maxVal) * 100));
-
-                  return (
-                    <div
-                      key={idx}
-                      className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end group relative"
-                    >
-                      {/* Floating Peak Callout */}
-                      {bar.isPeak && (
-                        <div className="absolute -top-6 bg-[#18181B] text-white text-[9px] font-black px-1.5 py-0.5 rounded-md shadow-md whitespace-nowrap z-10 animate-bounce">
-                          {formatCompactINR(bar.value)}
-                        </div>
-                      )}
-
-                      {/* Bar Pill */}
-                      <div
-                        style={{ height: `${heightPct}%` }}
-                        className={cn(
-                          "w-full rounded-full transition-all duration-500 ease-out cursor-pointer",
-                          bar.isPeak
-                            ? "bg-[#18181B] shadow-md shadow-slate-900/20"
-                            : "bg-[#ACCAD5]/70 hover:bg-[#ACCAD5] group-hover:scale-105"
-                        )}
-                        title={`${bar.label}: ${formatINR(bar.value)} (${bar.count} events)`}
-                      />
-
-                      {/* Day Label */}
-                      <span className="text-[10px] font-bold text-slate-400 group-hover:text-slate-900 transition-colors">
-                        {bar.label.charAt(0)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* -------------------------------------------------------------
-                CARD 3 — Live Attendance & Work Time Dial Card (4 Cols)
-               ------------------------------------------------------------- */}
-            <div className="md:col-span-4 rounded-3xl p-5 bg-white/60 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] flex flex-col justify-between min-h-[290px]">
-              {/* Header */}
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-black text-slate-900 uppercase tracking-wider">
-                  Time Tracker
-                </span>
-                <div className="w-7 h-7 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 hover:text-slate-900">
-                  <ArrowUpRight className="w-4 h-4" />
-                </div>
-              </div>
-
-              {/* Radial Dial */}
-              <div className="flex flex-col items-center justify-center my-1">
-                <div className="relative w-28 h-28 flex items-center justify-center">
-                  <svg className="w-full h-full -rotate-90">
-                    {/* Dotted / Background Ring */}
-                    <circle
-                      cx="56"
-                      cy="56"
-                      r="44"
-                      className="stroke-slate-100"
-                      strokeWidth="7"
-                      strokeDasharray="4 4"
-                      fill="transparent"
-                    />
-                    {/* Active Progress Arc */}
-                    <circle
-                      cx="56"
-                      cy="56"
-                      r="44"
-                      stroke="#0284C7"
-                      strokeWidth="7"
-                      strokeDasharray={2 * Math.PI * 44}
-                      strokeDashoffset={2 * Math.PI * 44 * (1 - attendanceRate / 100)}
-                      strokeLinecap="round"
-                      fill="transparent"
-                      className="transition-all duration-1000 ease-out"
-                    />
-                  </svg>
-
-                  {/* Center Time Display */}
-                  <div className="absolute text-center">
-                    <div className="text-lg font-black text-slate-900 tracking-tight">
-                      {attendanceHours}
-                    </div>
-                    <div className="text-[9px] uppercase font-bold text-slate-400">
-                      Work Time
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Bottom Controls & Status Badge */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-6 h-6 rounded-lg bg-slate-100 flex items-center justify-center text-slate-600">
-                    <Play className="w-3 h-3 fill-slate-600" />
-                  </div>
-                  <div className="w-6 h-6 rounded-lg bg-slate-100 flex items-center justify-center text-slate-600">
-                    <Pause className="w-3 h-3" />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-[10px] font-extrabold text-emerald-700 border border-emerald-200/80">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>{attendanceRate}% Present</span>
-                </div>
-              </div>
+            <div className="mt-5">
+              <h3 className="text-xl font-black text-slate-900 tracking-tight leading-snug">
+                {profileName}
+              </h3>
+              <p className="text-xs text-slate-500 font-medium mt-1">
+                {profileSubtitle}
+              </p>
             </div>
           </div>
 
-          {/* Bottom Row: Accordion Details & Activity Timeline */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-            {/* -------------------------------------------------------------
-                BOTTOM-LEFT: Expandable Accordion Rows (5 Cols)
-               ------------------------------------------------------------- */}
-            <div className="md:col-span-5 rounded-3xl p-5 bg-white/60 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] space-y-3">
-              <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
-                Operational Credentials & Split
+          {/* Bottom Frosted Glass Pill Badge: Booked Revenue */}
+          <div className="relative z-10 mt-6 pt-3 border-t border-slate-100/90 flex items-center justify-between">
+            <div>
+              <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 block">
+                Booked Revenue
               </span>
-
-              <div className="space-y-2">
-                {/* Accordion 1: Employee ID & Branch */}
-                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/50 overflow-hidden">
-                  <button
-                    onClick={() =>
-                      setExpandedAccordion(
-                        expandedAccordion === "id-branch" ? null : "id-branch"
-                      )
-                    }
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-slate-800 hover:bg-slate-100/60 transition-colors"
-                  >
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#E86C2C]" />
-                      <span>Employee ID & Branch</span>
-                    </div>
-                    <ChevronDown
-                      className={cn(
-                        "w-3.5 h-3.5 text-slate-400 transition-transform duration-200",
-                        expandedAccordion === "id-branch" && "rotate-180 text-slate-700"
-                      )}
-                    />
-                  </button>
-                  {expandedAccordion === "id-branch" && (
-                    <div className="px-3.5 pb-3 text-xs text-slate-600 space-y-1.5 border-t border-slate-200/50 pt-2 bg-white">
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">ID:</span>
-                        <strong className="text-slate-900 font-mono">
-                          {accordionDetails.employeeId}
-                        </strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Branch:</span>
-                        <span className="font-semibold">{accordionDetails.branch}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Type:</span>
-                        <span className="font-semibold">{accordionDetails.employmentType}</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Accordion 2: Shift & Leave Balance */}
-                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/50 overflow-hidden">
-                  <button
-                    onClick={() =>
-                      setExpandedAccordion(
-                        expandedAccordion === "shift-leave" ? null : "shift-leave"
-                      )
-                    }
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-slate-800 hover:bg-slate-100/60 transition-colors"
-                  >
-                    <div className="flex items-center gap-2">
-                      <Clock className="w-3.5 h-3.5 text-blue-500" />
-                      <span>Shift & Leave Balance</span>
-                    </div>
-                    <ChevronDown
-                      className={cn(
-                        "w-3.5 h-3.5 text-slate-400 transition-transform duration-200",
-                        expandedAccordion === "shift-leave" && "rotate-180 text-slate-700"
-                      )}
-                    />
-                  </button>
-                  {expandedAccordion === "shift-leave" && (
-                    <div className="px-3.5 pb-3 text-xs text-slate-600 space-y-1.5 border-t border-slate-200/50 pt-2 bg-white">
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Shift:</span>
-                        <span className="font-semibold text-slate-800">{accordionDetails.shift}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Casual Leave:</span>
-                        <span className="font-bold text-emerald-600">
-                          {accordionDetails.casualLeaveRemaining} days left
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Sick Leave:</span>
-                        <span className="font-bold text-amber-600">
-                          {accordionDetails.sickLeaveRemaining} days left
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Accordion 3: Commission & Target Split */}
-                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/50 overflow-hidden">
-                  <button
-                    onClick={() =>
-                      setExpandedAccordion(
-                        expandedAccordion === "target-split" ? null : "target-split"
-                      )
-                    }
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-slate-800 hover:bg-slate-100/60 transition-colors"
-                  >
-                    <div className="flex items-center gap-2">
-                      <BadgePercent className="w-3.5 h-3.5 text-purple-500" />
-                      <span>Commission & Target Split</span>
-                    </div>
-                    <ChevronDown
-                      className={cn(
-                        "w-3.5 h-3.5 text-slate-400 transition-transform duration-200",
-                        expandedAccordion === "target-split" && "rotate-180 text-slate-700"
-                      )}
-                    />
-                  </button>
-                  {expandedAccordion === "target-split" && (
-                    <div className="px-3.5 pb-3 text-xs text-slate-600 space-y-1.5 border-t border-slate-200/50 pt-2 bg-white">
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Target:</span>
-                        <span className="font-black text-slate-900">
-                          {formatINR(accordionDetails.monthlyTarget)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Policy:</span>
-                        <span className="font-semibold text-slate-800">{accordionDetails.commissionSplit}</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
+              <div className="text-base font-black text-slate-900 tracking-tight">
+                {formatINR(bookedRevenue)}
               </div>
             </div>
 
-            {/* -------------------------------------------------------------
-                BOTTOM-RIGHT: Horizontal Activity Timeline Strip (7 Cols)
-               ------------------------------------------------------------- */}
-            <div className="md:col-span-7 rounded-3xl p-5 bg-white/60 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
-                  Recent Activity & Milestones
-                </span>
-                <span className="text-[10px] text-slate-400 font-medium">
-                  Deals • Quotations • Milestones
-                </span>
-              </div>
-
-              {/* Horizontal Scrollable Timeline */}
-              <div className="space-y-2 max-h-[175px] overflow-y-auto pr-1">
-                {recentMilestones.length === 0 ? (
-                  <div className="text-center py-6 text-xs text-slate-400">
-                    No activity recorded in this period.
-                  </div>
-                ) : (
-                  recentMilestones.map((m) => (
-                    <div
-                      key={m.id}
-                      className="p-2.5 rounded-2xl bg-slate-50/70 border border-slate-200/60 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className={cn(
-                            "w-7 h-7 rounded-xl flex items-center justify-center shrink-0 text-xs font-bold",
-                            m.type === "DEAL_WON"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-blue-100 text-blue-800"
-                          )}
-                        >
-                          {m.type === "DEAL_WON" ? (
-                            <IndianRupee className="w-3.5 h-3.5" />
-                          ) : (
-                            <Clock className="w-3.5 h-3.5" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-900 truncate">
-                            {m.title}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate">
-                            {m.subtitle}
-                          </div>
-                        </div>
-                      </div>
-
-                      {m.value ? (
-                        <div className="text-right shrink-0">
-                          <span className="text-xs font-black text-slate-900">
-                            {formatCompactINR(m.value)}
-                          </span>
-                          <span className="text-[9px] uppercase font-bold text-emerald-600 block">
-                            Won
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-[10px] font-bold text-slate-500 shrink-0">
-                          {m.timestamp}
-                        </span>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
+            {/* Translucent Frosted Glass Pill Badge */}
+            <div className="px-4 py-2 rounded-2xl bg-white/80 backdrop-blur-xl border border-white/80 text-xs font-black text-slate-900 shadow-[0_4px_16px_rgba(0,0,0,0.06)] ring-1 ring-slate-900/5 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              <span>{formatCompactINR(bookedRevenue)}</span>
             </div>
           </div>
         </div>
 
-        {/* =========================================================================
-            CARD 4 — Team Hierarchy & Roll-Up Card (HIGH-CONTRAST DARK CHARCOAL #18181B)
-           ========================================================================= */}
-        <div className="lg:col-span-4 rounded-3xl p-5 bg-[#18181B]/95 backdrop-blur-xl text-white shadow-[0_20px_50px_rgba(0,0,0,0.25),inset_0_1px_0_0_rgba(255,255,255,0.15)] border border-slate-800 ring-1 ring-white/[0.05] flex flex-col justify-between min-h-[500px]">
-          {/* Top Section */}
-          <div>
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <div>
+        {/* -------------------------------------------------------------
+            CARD 2 — Weekly Revenue Timeline (Full-Width Column, Taller Bars)
+           ------------------------------------------------------------- */}
+        <WeeklyRevenueCard
+          timeline={data.weeklyRevenueTimeline}
+          className="w-full"
+        />
+
+        {/* -------------------------------------------------------------
+            CARD 3 — Target Tracker Radial Gauge (Full-Width Column)
+           ------------------------------------------------------------- */}
+        <TargetTrackerCard
+          tracker={activeTargetTracker}
+          className="w-full"
+        />
+      </div>
+
+      {/* =========================================================================
+          ROW 2: HIERARCHY ROLL-UP / SUBORDINATE TEAM ROSTER (Full-Width Horizontal Section)
+         ========================================================================= */}
+      <div className="rounded-3xl p-6 bg-white/75 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] flex flex-col justify-between select-none">
+        {/* Top Section */}
+        <div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div>
+              <div className="flex items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
                   {isIndividualTM ? "Personal Checklist" : "Hierarchy Roll-Up"}
                 </span>
-                <h4 className="text-sm font-bold text-white mt-0.5">
-                  {isIndividualTM ? "Active Deals & Quotations" : "Subordinate Team Roster"}
-                </h4>
+                <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-orange-50 text-[#E86C2C] border border-orange-200/60">
+                  {isIndividualTM
+                    ? `${tmChecklist.filter((c) => c.isClosed).length}/${tmChecklist.length} Closed`
+                    : `${roster.length} Staff Members`}
+                </span>
               </div>
-
-              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white/10 text-[#F0944D] border border-white/10">
+              <h4 className="text-base font-extrabold text-slate-900 mt-0.5">
+                {isIndividualTM ? "Active Deals & Quotations" : "Subordinate Team Roster"}
+              </h4>
+              <p className="text-xs text-slate-500 font-medium mt-0.5">
                 {isIndividualTM
-                  ? `${tmChecklist.filter((c) => c.isClosed).length}/${tmChecklist.length} Closed`
-                  : `${roster.length} Staff`}
-              </span>
+                  ? "Stage progression and quotation tracking for current period"
+                  : "Interactive departmental hierarchy: Department Heads (HOD) → Team Leaders (TL) → Team Members (TM)"}
+              </p>
             </div>
 
             {/* If HOD or TL: Summary Badges */}
             {!isIndividualTM && (
-              <div className="grid grid-cols-3 gap-2 my-3.5">
-                <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5 text-center">
-                  <div className="text-[9px] text-slate-400 uppercase font-bold">Revenue</div>
-                  <div className="text-xs font-black text-white mt-0.5">
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="px-4 py-2 rounded-2xl bg-white/90 border border-slate-200/70 text-center shadow-2xs min-w-[90px]">
+                  <div className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">Revenue</div>
+                  <div className="text-xs font-black text-slate-900 mt-0.5">
                     {formatCompactINR(bookedRevenue)}
                   </div>
                 </div>
-                <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5 text-center">
-                  <div className="text-[9px] text-slate-400 uppercase font-bold">Attainment</div>
-                  <div className="text-xs font-black text-[#F0944D] mt-0.5">
+                <div className="px-4 py-2 rounded-2xl bg-white/90 border border-slate-200/70 text-center shadow-2xs min-w-[90px]">
+                  <div className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">Attainment</div>
+                  <div className="text-xs font-black text-[#E86C2C] mt-0.5">
                     {Math.round((bookedRevenue / Math.max(targetAmount, 1)) * 100)}%
                   </div>
                 </div>
-                <div className="p-2.5 rounded-2xl bg-white/5 border border-white/5 text-center">
-                  <div className="text-[9px] text-slate-400 uppercase font-bold">Online</div>
-                  <div className="text-xs font-black text-emerald-400 mt-0.5">
+                <div className="px-4 py-2 rounded-2xl bg-white/90 border border-slate-200/70 text-center shadow-2xs min-w-[90px]">
+                  <div className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">Online Staff</div>
+                  <div className="text-xs font-black text-emerald-600 mt-0.5">
                     {activeStaff}/{totalStaff}
                   </div>
                 </div>
               </div>
             )}
+          </div>
 
-            {/* List / Checklist Container (No bulky scrollbar - scrollbar-none matching Image 4) */}
-            <div className="mt-2 space-y-2 max-h-[380px] overflow-y-auto pr-1 scrollbar-none [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-              {isIndividualTM ? (
-                /* Checklist for TM */
-                tmChecklist.length === 0 ? (
-                  <div className="text-center py-10 text-xs text-slate-400">
-                    No active deals in this period.
-                  </div>
-                ) : (
-                  tmChecklist.map((deal) => (
-                    <div
-                      key={deal.id}
-                      className="p-3 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors flex items-center justify-between gap-2.5"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className={cn(
-                            "w-5 h-5 rounded-full border flex items-center justify-center shrink-0",
-                            deal.isClosed
-                              ? "border-emerald-500 bg-emerald-500/20 text-emerald-400"
-                              : "border-slate-500 text-transparent"
-                          )}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate">
-                            {deal.title}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate">
-                            {deal.companyName} • {deal.dealNumber}
-                          </div>
-                        </div>
+          {/* List / Checklist Container (Full width, no truncation, max-h-[500px]) */}
+          <div className="mt-4 space-y-2.5 max-h-[500px] overflow-y-auto pr-1 scrollbar-none [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+            {isIndividualTM ? (
+              /* Checklist for TM */
+              tmChecklist.length === 0 ? (
+                <div className="text-center py-10 text-xs text-slate-400">
+                  No active deals in this period.
+                </div>
+              ) : (
+                tmChecklist.map((deal) => (
+                  <div
+                    key={deal.id}
+                    className="p-3.5 rounded-2xl bg-white/85 hover:bg-white border border-slate-200/70 hover:border-orange-300 transition-colors flex items-center justify-between gap-3 shadow-2xs"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={cn(
+                          "w-5 h-5 rounded-full border flex items-center justify-center shrink-0",
+                          deal.isClosed
+                            ? "border-emerald-500 bg-emerald-50 text-emerald-600"
+                            : "border-slate-300 text-transparent"
+                        )}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
                       </div>
-
-                      <div className="text-right shrink-0">
-                        <div className="text-xs font-black text-white">
-                          {formatCompactINR(deal.value)}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900">
+                          {deal.title}
                         </div>
-                        <span
-                          className={cn(
-                            "text-[8px] font-black uppercase px-1.5 py-0.2 rounded-md",
-                            deal.isClosed
-                              ? "bg-emerald-500/20 text-emerald-400"
-                              : "bg-blue-500/20 text-blue-400"
-                          )}
-                        >
-                          {deal.stage}
-                        </span>
+                        <div className="text-[11px] text-slate-400">
+                          {deal.companyName} • {deal.dealNumber}
+                        </div>
                       </div>
                     </div>
-                  ))
-                )
-              ) : (
-                /* Progressive Tree: Branch -> HOD -> TL -> TM (Styled like Reference Image 4) */
-                (() => {
-                  const displayHODs =
-                    selection.tier !== "all" && activeBranch
-                      ? activeBranch.hods
-                      : data.branches.flatMap((b) => b.hods);
 
-                  if (displayHODs.length === 0) {
-                    return (
-                      <div className="text-center py-10 text-xs text-slate-400">
-                        No department heads registered for this branch.
+                    <div className="text-right shrink-0">
+                      <div className="text-xs font-black text-slate-900">
+                        {formatCompactINR(deal.value)}
                       </div>
-                    );
-                  }
+                      <span
+                        className={cn(
+                          "text-[8px] font-black uppercase px-2 py-0.5 rounded-md",
+                          deal.isClosed
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-blue-50 text-blue-700 border border-blue-200"
+                        )}
+                      >
+                        {deal.stage}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )
+            ) : (
+              /* Progressive Tree: Branch -> HOD -> TL -> TM (Full-Width Clean Layout) */
+              (() => {
+                const displayHODs =
+                  selection.tier !== "all" && activeBranch
+                    ? activeBranch.hods
+                    : data.branches.flatMap((b) => b.hods);
 
-                  return displayHODs.map((hod) => {
-                    const isHODExpanded = expandedNodes.has(hod.id);
+                if (displayHODs.length === 0) {
+                  return (
+                    <div className="text-center py-10 text-xs text-slate-400">
+                      No department heads registered for this branch.
+                    </div>
+                  );
+                }
 
-                    return (
-                      <div key={hod.id} className="space-y-1.5">
-                        {/* HOD Row (Reference Image 4 styling) */}
-                        <div className="p-2.5 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/5 transition-all flex items-center justify-between gap-2 group/hod">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            {/* Circular White Action Button (Self Telemetry Trigger) */}
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedIndividual(hodToIndividualTelemetry(hod));
-                              }}
-                              title="View Personal Telemetry"
-                              className="w-7 h-7 rounded-full bg-white text-slate-900 shadow-md flex items-center justify-center hover:bg-[#E86C2C] hover:text-white transition-all shrink-0 cursor-pointer group-hover/hod:scale-105"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
+                return displayHODs.map((hod) => {
+                  const isHODExpanded = expandedNodes.has(hod.id);
+                  const hodFormattedName = toTitleCase(hod.name);
+                  const hodAttainment = hod.teamAttainmentRate;
 
-                            {/* Circular Avatar with Online Beacon */}
-                            <div
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedIndividual(hodToIndividualTelemetry(hod));
-                              }}
-                              className="relative cursor-pointer shrink-0"
-                              title="View Personal Telemetry"
-                            >
-                              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-slate-700 to-slate-800 text-white font-black text-xs flex items-center justify-center ring-2 ring-white/10 hover:ring-[#E86C2C]/50 transition-all">
-                                {hod.name.charAt(0)}
-                              </div>
-                              <span
-                                className={cn(
-                                  "absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-[#18181B]",
-                                  hod.attendanceStatus === "ACTIVE"
-                                    ? "bg-emerald-400"
-                                    : hod.attendanceStatus === "IDLE"
-                                    ? "bg-amber-400"
-                                    : "bg-slate-500"
-                                )}
-                              />
-                            </div>
+                  return (
+                    <div key={hod.id} className="space-y-2.5">
+                      {/* HOD Row (Soft Lavender/Indigo Frosted Tint with Violet Left Accent Bar) */}
+                      <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-violet-50/85 via-white/90 to-indigo-50/50 border border-violet-200/70 border-l-[3px] border-l-violet-600 shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group/hod">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          {/* Circular White Action Button (Self Telemetry Trigger) */}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedIndividual(hodToIndividualTelemetry(hod));
+                            }}
+                            title="View Personal Telemetry"
+                            className="w-8 h-8 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center hover:bg-violet-600 hover:text-white transition-all shrink-0 cursor-pointer group-hover/hod:scale-105 border border-slate-200/80"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
 
-                            {/* Name & Role (Clicking drills into Bento) */}
-                            <div
-                              onClick={() => onSelectSubordinate(hodToRosterMember(hod))}
-                              className="min-w-0 cursor-pointer group/title"
-                              title="Drill into Bento Grid"
-                            >
-                              <div className="text-xs font-bold text-white truncate flex items-center gap-1.5 group-hover/title:text-[#F0944D] transition-colors">
-                                <span className="truncate">{hod.name}</span>
-                                <span className="text-[8px] px-1.5 py-0.2 rounded-full bg-purple-500/20 text-purple-300 font-extrabold uppercase border border-purple-500/30 shrink-0">
-                                  HOD
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-slate-400 truncate">
-                                {hod.designation} • {hod.branch}
-                              </div>
-                            </div>
+                          {/* Monogram Gradient Avatar / Real Photo with Glowing Live Attendance Ring */}
+                          <div
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedIndividual(hodToIndividualTelemetry(hod));
+                            }}
+                            className="cursor-pointer shrink-0"
+                            title="View Personal Telemetry"
+                          >
+                            <RosterAvatar
+                              name={hodFormattedName}
+                              id={hod.id}
+                              avatarUrl={hod.avatarUrl}
+                              attendanceStatus={hod.attendanceStatus}
+                              size="md"
+                            />
                           </div>
 
-                          {/* Right Controls: Team Button + Revenue + Expand Chevron */}
-                          <div className="flex items-center gap-2 text-right shrink-0">
-                            {/* Team Roll-Up Trigger */}
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedTeam(hodToTeamRollUp(hod));
-                              }}
-                              title="View Team Roll-Up Telemetry"
-                              className="px-2.5 py-1 rounded-full bg-white/10 hover:bg-[#E86C2C] text-[10px] font-bold text-slate-200 hover:text-white border border-white/15 flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
-                            >
-                              <Users className="w-3 h-3 text-[#F0944D] group-hover:text-white" />
-                              <span>Team ({hod.teamLeaders.length})</span>
-                            </button>
-
-                            {/* Revenue & Attainment */}
-                            <div className="min-w-[58px]">
-                              <div className="text-xs font-black text-white">
-                                {formatCompactINR(hod.teamBookedRevenue)}
-                              </div>
-                              <div className="text-[9px] font-medium text-slate-400">
-                                {hod.teamAttainmentRate}% Target
-                              </div>
+                          {/* Name & Role (Title Case, Full Text, Zero Truncation) */}
+                          <div
+                            onClick={() => onSelectSubordinate(hodToRosterMember(hod))}
+                            className="min-w-0 cursor-pointer group/title flex-1"
+                            title="Drill into Bento Grid"
+                          >
+                            <div className="text-sm font-bold text-slate-900 flex items-center gap-2 group-hover/title:text-violet-700 transition-colors">
+                              <span className="font-extrabold">{hodFormattedName}</span>
+                              <span className="text-[8px] px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 border border-violet-300 font-extrabold uppercase shrink-0">
+                                HOD
+                              </span>
                             </div>
-
-                            {/* Expand / Collapse Chevron */}
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleNode(hod.id);
-                              }}
-                              title={isHODExpanded ? "Collapse Team Leads" : "Expand Team Leads"}
-                              className="w-6 h-6 rounded-lg bg-white/5 hover:bg-white/15 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
-                            >
-                              <ChevronDown
-                                className={cn(
-                                  "w-3.5 h-3.5 transition-transform duration-200",
-                                  isHODExpanded && "rotate-180 text-white"
-                                )}
-                              />
-                            </button>
+                            <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1.5 flex-wrap">
+                              <span>{hod.designation}</span>
+                              <span className="text-slate-300">•</span>
+                              <span className="text-slate-600 font-semibold">{hod.branch}</span>
+                            </div>
                           </div>
                         </div>
 
-                        {/* When HOD is expanded: render reporting Team Leads */}
-                        {isHODExpanded && (
-                          <div className="pl-6 ml-3.5 border-l border-white/15 space-y-1.5 pt-1.5 pb-1">
-                            {hod.teamLeaders.length === 0 ? (
-                              <div className="text-[11px] text-slate-500 italic py-1 pl-2">
-                                No direct reporting Team Leads under this HOD.
-                              </div>
-                            ) : (
-                              hod.teamLeaders.map((tl) => {
-                                const isTLExpanded = expandedNodes.has(tl.id);
+                        {/* Right Controls: Team Button + Revenue + Inline Attainment Micro-Bar + Expand Chevron */}
+                        <div className="flex items-center gap-3 sm:gap-4 shrink-0 sm:self-center">
+                          {/* Team Roll-Up Trigger */}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedTeam(hodToTeamRollUp(hod));
+                            }}
+                            title="View Team Roll-Up Telemetry"
+                            className="px-3.5 py-1.5 rounded-full bg-orange-50/90 hover:bg-[#E86C2C] text-xs font-bold text-orange-800 hover:text-white border border-orange-200/80 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                          >
+                            <Users className="w-3.5 h-3.5 text-[#E86C2C] group-hover:text-white" />
+                            <span>Team ({hod.teamLeaders.length})</span>
+                          </button>
 
-                                return (
-                                  <div key={tl.id} className="space-y-1.5">
-                                    {/* TL Row */}
-                                    <div className="p-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/5 flex items-center justify-between gap-2 transition-all group/tl">
-                                      <div className="flex items-center gap-2 min-w-0">
-                                        {/* TL Self Button */}
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setSelectedIndividual(tlToIndividualTelemetry(tl));
-                                          }}
-                                          title="View TL Individual Telemetry"
-                                          className="w-6 h-6 rounded-full bg-white text-slate-900 shadow-sm flex items-center justify-center hover:bg-[#E86C2C] hover:text-white transition-all shrink-0 cursor-pointer"
-                                        >
-                                          <Eye className="w-3 h-3" />
-                                        </button>
+                          {/* Revenue & Attainment with Slim 4px Inline Micro-Bar */}
+                          <div className="text-right min-w-[96px] sm:min-w-[105px]">
+                            <div className="text-sm font-black text-slate-900 leading-tight">
+                              {formatCompactINR(hod.teamBookedRevenue)}
+                            </div>
+                            <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                              {hodAttainment}% Target
+                            </div>
+                            {/* Inline Attainment Micro-Bar */}
+                            <div className="w-20 sm:w-24 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
+                              <div
+                                className={cn(
+                                  "h-full rounded-full transition-all duration-700",
+                                  hodAttainment >= 100
+                                    ? "bg-emerald-500"
+                                    : hodAttainment >= 50
+                                    ? "bg-emerald-400"
+                                    : hodAttainment >= 20
+                                    ? "bg-amber-500"
+                                    : hodAttainment > 0
+                                    ? "bg-[#E86C2C]"
+                                    : "bg-slate-200"
+                                )}
+                                style={{
+                                  width: `${Math.min(100, Math.max(hodAttainment > 0 ? 8 : 0, hodAttainment))}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
 
-                                        {/* Circular Avatar */}
-                                        <div
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setSelectedIndividual(tlToIndividualTelemetry(tl));
-                                          }}
-                                          className="relative cursor-pointer shrink-0"
-                                          title="View TL Individual Telemetry"
-                                        >
-                                          <div className="w-7 h-7 rounded-full bg-slate-800 text-white font-bold text-[10px] flex items-center justify-center ring-1 ring-white/15">
-                                            {tl.name.charAt(0)}
-                                          </div>
-                                          <span
-                                            className={cn(
-                                              "absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-[#18181B]",
-                                              tl.attendanceStatus === "ACTIVE"
-                                                ? "bg-emerald-400"
-                                                : tl.attendanceStatus === "IDLE"
-                                                ? "bg-amber-400"
-                                                : "bg-slate-500"
-                                            )}
-                                          />
-                                        </div>
+                          {/* Expand / Collapse Chevron */}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleNode(hod.id);
+                            }}
+                            title={isHODExpanded ? "Collapse Team Leads" : "Expand Team Leads"}
+                            className="w-7 h-7 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                          >
+                            <ChevronDown
+                              className={cn(
+                                "w-4 h-4 transition-transform duration-200",
+                                isHODExpanded && "rotate-180 text-slate-900"
+                              )}
+                            />
+                          </button>
+                        </div>
+                      </div>
 
-                                        {/* TL Name & Title */}
-                                        <div
-                                          onClick={() => onSelectSubordinate(tlToRosterMember(tl))}
-                                          className="min-w-0 cursor-pointer group/title"
-                                          title="Drill into Bento Grid"
-                                        >
-                                          <div className="text-xs font-bold text-white truncate flex items-center gap-1.5 group-hover/title:text-[#F0944D] transition-colors">
-                                            <span className="truncate">{tl.name}</span>
-                                            <span className="text-[7px] px-1 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-black uppercase border border-amber-500/30 shrink-0">
-                                              TL
-                                            </span>
-                                          </div>
-                                          <div className="text-[10px] text-slate-400 truncate">
-                                            {tl.designation}
-                                          </div>
-                                        </div>
+                      {/* When HOD is expanded: render reporting Team Leads with Curved Org-Tree Connectors */}
+                      {isHODExpanded && (
+                        <div className="relative pl-6 sm:pl-10 ml-4 sm:ml-5 space-y-3 pt-2 pb-1">
+                          {/* Continuous Tree Spine */}
+                          <div className="absolute left-0 top-0 bottom-4 w-0.5 bg-gradient-to-b from-violet-400/80 via-violet-300/50 to-transparent" />
+
+                          {hod.teamLeaders.length === 0 ? (
+                            <div className="text-xs text-slate-400 italic py-2 pl-2">
+                              No direct reporting Team Leads under this HOD.
+                            </div>
+                          ) : (
+                            hod.teamLeaders.map((tl) => {
+                              const isTLExpanded = expandedNodes.has(tl.id);
+                              const tlFormattedName = toTitleCase(tl.name);
+                              const tlAttainment = tl.teamAttainmentRate;
+
+                              return (
+                                <div key={tl.id} className="relative space-y-2">
+                                  {/* Curved L-connector from HOD Spine to TL Row */}
+                                  <div className="absolute -left-6 sm:-left-10 top-5 w-5 sm:w-8 h-4 border-b-2 border-l-2 border-slate-300/80 rounded-bl-xl pointer-events-none" />
+
+                                  {/* TL Row (Soft Warm Amber/Peach Frosted Tint with Burnt Orange Left Accent Bar) */}
+                                  <div className="p-3 rounded-2xl bg-gradient-to-r from-amber-50/80 via-white/90 to-orange-50/45 border border-amber-200/70 border-l-[3px] border-l-[#E86C2C] shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 group/tl">
+                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                      {/* TL Self Button */}
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedIndividual(tlToIndividualTelemetry(tl));
+                                        }}
+                                        title="View TL Individual Telemetry"
+                                        className="w-7 h-7 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center hover:bg-[#E86C2C] hover:text-white transition-all shrink-0 cursor-pointer border border-slate-200/80"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                      </button>
+
+                                      {/* Monogram Gradient Avatar / Real Photo with Glowing Live Attendance Ring */}
+                                      <div
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedIndividual(tlToIndividualTelemetry(tl));
+                                        }}
+                                        className="cursor-pointer shrink-0"
+                                        title="View TL Individual Telemetry"
+                                      >
+                                        <RosterAvatar
+                                          name={tlFormattedName}
+                                          id={tl.id}
+                                          avatarUrl={tl.avatarUrl}
+                                          attendanceStatus={tl.attendanceStatus}
+                                          size="sm"
+                                        />
                                       </div>
 
-                                      <div className="flex items-center gap-2 text-right shrink-0">
-                                        {/* TL Team Info Button */}
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setSelectedTeam(tlToTeamRollUp(tl));
-                                          }}
-                                          title="View Team Members Roll-Up"
-                                          className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-[#E86C2C] text-[9px] font-bold text-slate-300 hover:text-white border border-white/10 flex items-center gap-1 transition-all cursor-pointer"
-                                        >
-                                          <Users className="w-2.5 h-2.5 text-[#F0944D]" />
-                                          <span>Team ({tl.teamMembers.length})</span>
-                                        </button>
-
-                                        <div className="min-w-[50px]">
-                                          <div className="text-[11px] font-black text-white">
-                                            {formatCompactINR(tl.teamBookedRevenue)}
-                                          </div>
-                                          <div className="text-[8px] font-medium text-slate-400">
-                                            {tl.teamAttainmentRate}% Target
-                                          </div>
+                                      {/* TL Name & Title */}
+                                      <div
+                                        onClick={() => onSelectSubordinate(tlToRosterMember(tl))}
+                                        className="min-w-0 cursor-pointer group/title flex-1"
+                                        title="Drill into Bento Grid"
+                                      >
+                                        <div className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5 group-hover/title:text-[#E86C2C] transition-colors">
+                                          <span>{tlFormattedName}</span>
+                                          <span className="text-[7px] px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-900 font-extrabold uppercase border border-amber-300 shrink-0">
+                                            TL
+                                          </span>
                                         </div>
-
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            toggleNode(tl.id);
-                                          }}
-                                          title={isTLExpanded ? "Collapse Team Members" : "Expand Team Members"}
-                                          className="w-5 h-5 rounded-md bg-white/5 hover:bg-white/15 flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
-                                        >
-                                          <ChevronDown
-                                            className={cn(
-                                              "w-3 h-3 transition-transform duration-200",
-                                              isTLExpanded && "rotate-180 text-white"
-                                            )}
-                                          />
-                                        </button>
+                                        <div className="text-xs text-slate-500 font-medium">
+                                          {tl.designation}
+                                        </div>
                                       </div>
                                     </div>
 
-                                    {/* When TL is expanded: render reporting Team Members */}
-                                    {isTLExpanded && (
-                                      <div className="pl-5 ml-3 border-l border-white/15 space-y-1 py-1">
-                                        {tl.teamMembers.length === 0 ? (
-                                          <div className="text-[10px] text-slate-500 italic py-0.5 pl-2">
-                                            No direct reporting Team Members.
-                                          </div>
-                                        ) : (
-                                          tl.teamMembers.map((tm) => (
-                                            <div
-                                              key={tm.id}
-                                              onClick={() => setSelectedIndividual(tmToIndividualTelemetry(tm))}
-                                              className="p-1.5 rounded-lg bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 flex items-center justify-between gap-2 transition-all cursor-pointer group/tm"
-                                              title="Click to view Individual Telemetry"
-                                            >
-                                              <div className="flex items-center gap-2 min-w-0">
-                                                <div className="w-5 h-5 rounded-full bg-white text-slate-900 shadow-sm flex items-center justify-center group-hover/tm:bg-[#E86C2C] group-hover/tm:text-white transition-all shrink-0">
-                                                  <User className="w-2.5 h-2.5" />
-                                                </div>
+                                    <div className="flex items-center gap-3 text-right shrink-0">
+                                      {/* TL Team Info Button */}
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedTeam(tlToTeamRollUp(tl));
+                                        }}
+                                        title="View Team Members Roll-Up"
+                                        className="px-3 py-1 rounded-full bg-orange-50 hover:bg-[#E86C2C] text-[10px] font-bold text-orange-800 hover:text-white border border-orange-200/70 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                                      >
+                                        <Users className="w-3 h-3 text-[#E86C2C]" />
+                                        <span>Team ({tl.teamMembers.length})</span>
+                                      </button>
 
-                                                <div className="relative shrink-0">
-                                                  <div className="w-6 h-6 rounded-full bg-slate-800 text-white font-bold text-[9px] flex items-center justify-center ring-1 ring-white/15">
-                                                    {tm.name.charAt(0)}
+                                      {/* Revenue & Attainment with Slim 4px Inline Micro-Bar */}
+                                      <div className="min-w-[88px] sm:min-w-[95px]">
+                                        <div className="text-xs font-black text-slate-900 leading-tight">
+                                          {formatCompactINR(tl.teamBookedRevenue)}
+                                        </div>
+                                        <div className="text-[9px] font-semibold text-slate-500 mt-0.5">
+                                          {tlAttainment}% Target
+                                        </div>
+                                        {/* Inline Attainment Micro-Bar */}
+                                        <div className="w-18 sm:w-20 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
+                                          <div
+                                            className={cn(
+                                              "h-full rounded-full transition-all duration-700",
+                                              tlAttainment >= 100
+                                                ? "bg-emerald-500"
+                                                : tlAttainment >= 50
+                                                ? "bg-emerald-400"
+                                                : tlAttainment >= 20
+                                                ? "bg-amber-500"
+                                                : tlAttainment > 0
+                                                ? "bg-[#E86C2C]"
+                                                : "bg-slate-200"
+                                            )}
+                                            style={{
+                                              width: `${Math.min(100, Math.max(tlAttainment > 0 ? 8 : 0, tlAttainment))}%`,
+                                            }}
+                                          />
+                                        </div>
+                                      </div>
+
+                                      <button
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          toggleNode(tl.id);
+                                        }}
+                                        title={isTLExpanded ? "Collapse Team Members" : "Expand Team Members"}
+                                        className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                                      >
+                                        <ChevronDown
+                                          className={cn(
+                                            "w-3.5 h-3.5 transition-transform duration-200",
+                                            isTLExpanded && "rotate-180 text-slate-900"
+                                          )}
+                                        />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* When TL is expanded: render reporting Team Members with Curved Org-Tree Connectors */}
+                                  {isTLExpanded && (
+                                    <div className="relative pl-6 sm:pl-10 ml-4 sm:ml-5 space-y-2 py-2">
+                                      {/* Continuous TM Spine */}
+                                      <div className="absolute left-0 top-0 bottom-4 w-0.5 bg-gradient-to-b from-amber-400/80 via-amber-300/50 to-transparent" />
+
+                                      {tl.teamMembers.length === 0 ? (
+                                        <div className="text-[11px] text-slate-400 italic py-1 pl-2">
+                                          No direct reporting Team Members.
+                                        </div>
+                                      ) : (
+                                        tl.teamMembers.map((tm) => {
+                                          const tmFormattedName = toTitleCase(tm.name);
+                                          const tmAttainment = tm.attainmentRate;
+
+                                          return (
+                                            <div key={tm.id} className="relative">
+                                              {/* Curved L-connector from TL Spine to TM Row */}
+                                              <div className="absolute -left-6 sm:-left-10 top-4 w-5 sm:w-8 h-4 border-b-2 border-l-2 border-slate-300/80 rounded-bl-xl pointer-events-none" />
+
+                                              {/* TM Row (Soft Sky/Mint Frosted Tint with Sky/Emerald Left Accent Bar) */}
+                                              <div
+                                                onClick={() => setSelectedIndividual(tmToIndividualTelemetry(tm))}
+                                                className="p-2.5 sm:p-3 rounded-xl bg-gradient-to-r from-sky-50/80 via-white/90 to-emerald-50/45 border border-sky-200/70 border-l-[3px] border-l-sky-500 shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex items-center justify-between gap-3 cursor-pointer group/tm"
+                                                title="Click to view Individual Telemetry"
+                                              >
+                                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                                  <div className="w-6 h-6 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center group-hover/tm:bg-sky-500 group-hover/tm:text-white transition-all shrink-0 border border-slate-200/80">
+                                                    <User className="w-3 h-3" />
                                                   </div>
-                                                  <span
-                                                    className={cn(
-                                                      "absolute -bottom-0.5 -right-0.5 w-1.5 h-1.5 rounded-full border border-[#18181B]",
-                                                      tm.attendanceStatus === "ACTIVE"
-                                                        ? "bg-emerald-400"
-                                                        : tm.attendanceStatus === "IDLE"
-                                                        ? "bg-amber-400"
-                                                        : "bg-slate-500"
-                                                    )}
+
+                                                  <RosterAvatar
+                                                    name={tmFormattedName}
+                                                    id={tm.id}
+                                                    avatarUrl={tm.avatarUrl}
+                                                    attendanceStatus={tm.attendanceStatus}
+                                                    size="sm"
                                                   />
+
+                                                  <div className="min-w-0 flex-1">
+                                                    <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 group-hover/tm:text-sky-700 transition-colors">
+                                                      <span>{tmFormattedName}</span>
+                                                      <span className="text-[8px] px-1.5 py-0.2 rounded-full bg-sky-100 text-sky-800 font-extrabold uppercase border border-sky-300 shrink-0">
+                                                        TM
+                                                      </span>
+                                                    </div>
+                                                    <div className="text-[11px] text-slate-500">
+                                                      {tm.designation}
+                                                    </div>
+                                                  </div>
                                                 </div>
 
-                                                <div className="min-w-0">
-                                                  <div className="text-[11px] font-bold text-white truncate flex items-center gap-1 group-hover/tm:text-[#F0944D] transition-colors">
-                                                    <span className="truncate">{tm.name}</span>
-                                                    <span className="text-[7px] px-1 py-0.1 rounded-full bg-blue-500/20 text-blue-300 font-black uppercase border border-blue-500/30 shrink-0">
-                                                      TM
-                                                    </span>
+                                                <div className="text-right shrink-0 min-w-[85px] sm:min-w-[95px]">
+                                                  <div className="text-xs font-black text-slate-900 leading-tight">
+                                                    {formatCompactINR(tm.bookedRevenue)}
                                                   </div>
-                                                  <div className="text-[9px] text-slate-400 truncate">
-                                                    {tm.designation}
+                                                  <div className="text-[9px] font-bold text-emerald-600 mt-0.5">
+                                                    {tm.dealsClosedCount} Won • {tmAttainment}%
                                                   </div>
-                                                </div>
-                                              </div>
-
-                                              <div className="text-right shrink-0">
-                                                <div className="text-[11px] font-black text-white">
-                                                  {formatCompactINR(tm.bookedRevenue)}
-                                                </div>
-                                                <div className="text-[8px] font-bold text-emerald-400">
-                                                  {tm.dealsClosedCount} Won • {tm.attainmentRate}%
+                                                  {/* Inline Attainment Micro-Bar */}
+                                                  <div className="w-16 sm:w-20 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
+                                                    <div
+                                                      className={cn(
+                                                        "h-full rounded-full transition-all duration-700",
+                                                        tmAttainment >= 100
+                                                          ? "bg-emerald-500"
+                                                          : tmAttainment >= 50
+                                                          ? "bg-emerald-400"
+                                                          : tmAttainment >= 20
+                                                          ? "bg-amber-500"
+                                                          : tmAttainment > 0
+                                                          ? "bg-[#E86C2C]"
+                                                          : "bg-slate-200"
+                                                      )}
+                                                      style={{
+                                                        width: `${Math.min(100, Math.max(tmAttainment > 0 ? 8 : 0, tmAttainment))}%`,
+                                                      }}
+                                                    />
+                                                  </div>
                                                 </div>
                                               </div>
                                             </div>
-                                          ))
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  });
-                })()
-              )}
-            </div>
-          </div>
-
-          {/* Bottom Footnote on Dark Card */}
-          <div className="pt-3 border-t border-white/10 flex items-center justify-between text-[10px] text-slate-400">
-            <span>Select avatar for Self Telemetry • Click Team for roll-up</span>
-            <span className="text-white font-mono flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Live PostgreSQL Stream
-            </span>
+                                          );
+                                        })
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                });
+              })()
+            )}
           </div>
         </div>
+
+        {/* Bottom Footnote on Full-Width Light Frosted Card */}
+        <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
+          <span>Select avatar or eye for Self Telemetry • Click Team for roll-up</span>
+          <span className="text-slate-600 font-mono font-bold flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            Live PostgreSQL Telemetry Stream
+          </span>
+        </div>
       </div>
+
+      {/* =========================================================================
+          ROW 3: 3D SALES & OPERATIONS FUNNEL
+         ========================================================================= */}
+      <div className="w-full">
+        <SalesFunnel3DCard stages={data.funnel3D} />
+      </div>
+
+      {/* =========================================================================
+          BRANCH-SELECTED / TEAM PERFORMANCE SECTION (Below Bento Grid)
+          1. Zero-Revenue Sales Team Report (Today | Weekly | Monthly)
+          2. BDM-Wise Performance Table
+          3. Top Revenue Services
+         ========================================================================= */}
+      {data.teamPerformance && (
+        <TeamPerformanceSection
+          performance={data.teamPerformance}
+          branchName={activeBranch ? activeBranch.name : "All Branches"}
+        />
+      )}
 
       {/* =========================================================================
           TELEMETRY MODALS (Self Telemetry Modal + Team Roll-Up Modal)

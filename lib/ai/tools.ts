@@ -100,7 +100,7 @@ export async function getMonthlyOutsourceCost(args: { month?: number; year?: num
       service: {
         select: {
           name: true,
-          category: true,
+          remarks: true,
         },
       },
     },

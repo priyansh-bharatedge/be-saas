@@ -33,6 +33,7 @@ interface AttendanceRecord {
   clockOutTime: string | null;
   totalActiveHours: number;
   totalIdleHours?: number;
+  totalBreakMinutes?: number;
   currentStatus: string;
 }
 
@@ -100,6 +101,8 @@ export default function AttendanceDetailModal({
               className={`text-xs font-semibold ${
                 record.currentStatus === "ACTIVE"
                   ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : record.currentStatus === "ON_BREAK"
+                  ? "bg-amber-100 text-amber-800 border-amber-300 font-bold"
                   : record.currentStatus === "MEETING_MODE"
                   ? "bg-emerald-100 text-emerald-800 border-emerald-300 font-bold"
                   : record.currentStatus === "IDLE"
@@ -114,17 +117,21 @@ export default function AttendanceDetailModal({
 
         <div className="space-y-4 pt-3 text-xs text-slate-700">
           {/* Shift Time Metrics */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Active Hours</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Active</span>
               <p className="text-base font-extrabold text-slate-900 mt-1">{formatHours(record.totalActiveHours)}</p>
             </div>
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clock-In Time</span>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Break</span>
+              <p className="text-base font-extrabold text-amber-700 mt-1">{record.totalBreakMinutes ?? 0}m</p>
+            </div>
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clock-In</span>
               <p className="text-xs font-semibold text-slate-800 mt-1">{formatTime(record.clockInTime)}</p>
             </div>
-            <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 col-span-2 sm:col-span-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clock-Out Time</span>
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Clock-Out</span>
               <p className="text-xs font-semibold text-slate-800 mt-1">{formatTime(record.clockOutTime)}</p>
             </div>
           </div>

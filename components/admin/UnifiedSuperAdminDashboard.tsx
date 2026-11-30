@@ -220,8 +220,8 @@ export function UnifiedSuperAdminDashboard({
 
         {/* MAIN EXECUTIVE CANVAS */}
         <AnimatePresence mode="wait">
-          {/* EXECUTIVE BENTO & 4-TIER HIERARCHY CANVAS */}
-          {activeTab === "orbital" && (
+          {/* VIEW 1: SALES & FUNNEL BDM (Default /admin Landing View) */}
+          {(activeTab === "orbital" || activeTab === "funnel") && (
             <motion.div
               key="bento-hierarchy-canvas"
               initial={{ opacity: 0, y: 10 }}
@@ -258,7 +258,7 @@ export function UnifiedSuperAdminDashboard({
             </motion.div>
           )}
 
-          {/* FINANCIALS TAB */}
+          {/* VIEW 2: FINANCIAL OVERVIEW TAB */}
           {activeTab === "financials" && (
             <motion.div
               key="financials-tab"
@@ -267,18 +267,6 @@ export function UnifiedSuperAdminDashboard({
               exit={{ opacity: 0, y: -10 }}
             >
               <RevenueFinanceView financials={data.financials} />
-            </motion.div>
-          )}
-
-          {/* FUNNEL & LEADERBOARD TAB */}
-          {activeTab === "funnel" && (
-            <motion.div
-              key="funnel-tab"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-            >
-              <SalesFunnelLeaderboardView salesFunnel={data.salesFunnel} />
             </motion.div>
           )}
 
@@ -297,7 +285,7 @@ export function UnifiedSuperAdminDashboard({
             </motion.div>
           )}
 
-          {/* DEPARTMENT ACTIVITY TAB */}
+          {/* VIEW 3: OPERATION ACTIVITY TAB */}
           {activeTab === "activity" && (
             <motion.div
               key="activity-tab"
@@ -307,6 +295,7 @@ export function UnifiedSuperAdminDashboard({
             >
               <DepartmentUserActivityView
                 departmentActivity={data.departmentActivity}
+                operationActivity={data.operationActivity}
                 currentRange={currentRange}
               />
             </motion.div>

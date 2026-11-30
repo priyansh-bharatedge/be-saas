@@ -1,10 +1,12 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #FCFAF7;
   --foreground: #18191B;
 
-  /* BharatEdge Brand Palette (Ref Image 1): #ACCAD5 & #F0944D */
+  /* BharatEdge Brand Palette: #ACCAD5 & #F0944D */
   --brand-cyan: #ACCAD5;
   --brand-cyan-light: #EBF3F6;
   --brand-cyan-muted: #CBDDE4;
@@ -18,6 +20,25 @@
   --brand-gradient: linear-gradient(135deg, #ACCAD5 0%, #E4B592 50%, #F0944D 100%);
   --brand-gradient-v: linear-gradient(180deg, #ACCAD5 0%, #E4B592 50%, #F0944D 100%);
   --brand-gradient-subtle: linear-gradient(135deg, rgba(172, 202, 213, 0.22) 0%, rgba(240, 148, 77, 0.18) 100%);
+}
+
+.dark {
+  --background: #0B0F17;
+  --foreground: #F8FAFC;
+
+  --brand-cyan: #ACCAD5;
+  --brand-cyan-light: #16242B;
+  --brand-cyan-muted: #2E4550;
+  --brand-cyan-dark: #8DB3C2;
+
+  --brand-orange: #F0944D;
+  --brand-orange-light: #2C1808;
+  --brand-orange-muted: #643815;
+  --brand-orange-dark: #F7BA8C;
+
+  --brand-gradient: linear-gradient(135deg, #588594 0%, #A86A3E 50%, #C66318 100%);
+  --brand-gradient-v: linear-gradient(180deg, #588594 0%, #A86A3E 50%, #C66318 100%);
+  --brand-gradient-subtle: linear-gradient(135deg, rgba(88, 133, 148, 0.25) 0%, rgba(198, 99, 24, 0.2) 100%);
 }
 
 @theme inline {
@@ -66,4 +87,69 @@
 .bg-grid-subtle {
   background-image: radial-gradient(rgba(0, 0, 0, 0.05) 1px, transparent 1px);
   background-size: 24px 24px;
+}
+
+.dark .bg-grid-subtle {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Animated soaring birds above city branch skylines */
+@keyframes soarUp {
+  0% {
+    transform: translate(0, 0) scale(0.85);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate(32px, -24px) scale(0.98);
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate(65px, -52px) scale(1.08);
+    opacity: 0;
+  }
+}
+
+@keyframes wingFlap {
+  0%, 100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.42);
+  }
+}
+
+.animate-soar-up-1 {
+  animation: soarUp 7.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.animate-soar-up-2 {
+  animation: soarUp 8.5s cubic-bezier(0.4, 0, 0.2, 1) 1.8s infinite;
+}
+.animate-soar-up-3 {
+  animation: soarUp 6.8s cubic-bezier(0.4, 0, 0.2, 1) 3.2s infinite;
+}
+.animate-soar-up-4 {
+  animation: soarUp 9.2s cubic-bezier(0.4, 0, 0.2, 1) 4.6s infinite;
+}
+.animate-soar-up-5 {
+  animation: soarUp 7.8s cubic-bezier(0.4, 0, 0.2, 1) 2.4s infinite;
+}
+
+.animate-wing-flap {
+  animation: wingFlap 1.4s ease-in-out infinite;
+  transform-origin: center center;
+}
+
+.group:hover .animate-soar-up-1,
+.group:hover .animate-soar-up-2,
+.group:hover .animate-soar-up-3,
+.group:hover .animate-soar-up-4,
+.group:hover .animate-soar-up-5 {
+  animation-duration: 5.2s;
 }

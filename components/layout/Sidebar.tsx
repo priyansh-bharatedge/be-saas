@@ -143,10 +143,9 @@ export function Sidebar({ user }: SidebarProps) {
         {
           section: "Executive Command",
           items: [
-            { title: "Dashboard", href: "/admin", icon: LayoutDashboard },
+            { title: "Sales & Funnel BDM", href: "/admin", icon: LayoutDashboard },
             { title: "Financial Overview", href: "/admin?tab=financials", icon: TrendingUp },
-            { title: "Sales Funnel & BDM", href: "/admin?tab=funnel", icon: Filter },
-            { title: "Activity Reports", href: "/admin?tab=activity", icon: Activity },
+            { title: "Operation Activity", href: "/admin?tab=activity", icon: Activity },
             { title: "Workforce Attendance", href: "/admin?tab=attendance", icon: Users },
           ],
         },
@@ -396,14 +395,14 @@ export function Sidebar({ user }: SidebarProps) {
   return (
     <aside
       className={cn(
-        "shrink-0 bg-white/65 backdrop-blur-xl border-r border-white/80 shadow-[4px_0_24px_rgba(15,23,42,0.03)] flex flex-col h-full select-none transition-all duration-300 ease-in-out",
+        "shrink-0 bg-white/65 dark:bg-[#0E131F]/90 backdrop-blur-xl border-r border-white/80 dark:border-slate-800 shadow-[4px_0_24px_rgba(15,23,42,0.03)] dark:shadow-[4px_0_24px_rgba(0,0,0,0.5)] flex flex-col h-full select-none transition-all duration-300 ease-in-out",
         isCollapsed ? "w-[68px]" : "w-60"
       )}
     >
       {/* Top Header: Brand Logo & Functional Collapse / Expand Toggle Button */}
       <div
         className={cn(
-          "h-16 flex items-center border-b border-slate-200/50 shrink-0 transition-all",
+          "h-16 flex items-center border-b border-slate-200/50 dark:border-slate-800 shrink-0 transition-all",
           isCollapsed ? "justify-center px-1" : "justify-between px-5"
         )}
       >
@@ -502,7 +501,7 @@ export function Sidebar({ user }: SidebarProps) {
                 } else {
                   const currentTab = searchParams.get("tab");
                   if (item.href === "/admin") {
-                    isActive = pathname === "/admin" && (!currentTab || currentTab === "orbital");
+                    isActive = pathname === "/admin" && (!currentTab || currentTab === "orbital" || currentTab === "funnel");
                   } else {
                     isActive =
                       pathname === item.href ||
@@ -524,18 +523,18 @@ export function Sidebar({ user }: SidebarProps) {
                       className={cn(
                         "relative flex items-center justify-center w-10 h-10 mx-auto rounded-2xl transition-all group",
                         isActive
-                          ? "bg-[#18181B] text-white font-bold shadow-xs border border-slate-800"
-                          : "text-slate-500 hover:text-slate-950 hover:bg-white/60"
+                          ? "bg-[#18181B] dark:bg-white text-white dark:text-slate-900 font-bold shadow-xs border border-slate-800 dark:border-slate-200"
+                          : "text-slate-500 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/60"
                       )}
                     >
                       <Icon
                         className={cn(
                           "h-4 w-4 shrink-0 transition-colors",
-                          isActive ? "text-[#E86C2C]" : "text-slate-500 group-hover:text-slate-800"
+                          isActive ? "text-[#E86C2C]" : "text-slate-500 dark:text-slate-400 group-hover:text-slate-800 dark:group-hover:text-slate-200"
                         )}
                       />
                       {item.badge !== undefined && (
-                        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E86C2C] ring-2 ring-white" />
+                        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E86C2C] ring-2 ring-white dark:ring-slate-900" />
                       )}
                     </Link>
                   );
@@ -548,14 +547,14 @@ export function Sidebar({ user }: SidebarProps) {
                     className={cn(
                       "flex items-center gap-2.5 px-3 py-2 rounded-full text-xs font-medium transition-all group",
                       isActive
-                        ? "bg-[#18181B] text-white font-semibold shadow-xs"
-                        : "text-slate-600 hover:text-slate-950 hover:bg-white/60"
+                        ? "bg-[#18181B] dark:bg-white text-white dark:text-slate-900 font-semibold shadow-xs"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/60"
                     )}
                   >
                     <Icon
                       className={cn(
                         "h-4 w-4 shrink-0 transition-colors",
-                        isActive ? "text-[#E86C2C]" : "text-slate-400 group-hover:text-slate-700"
+                        isActive ? "text-[#E86C2C]" : "text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-200"
                       )}
                     />
                     <span className="truncate">{item.title}</span>
@@ -584,7 +583,7 @@ export function Sidebar({ user }: SidebarProps) {
       {/* User Profile Anchor (Absolute Bottom) */}
       <div
         className={cn(
-          "border-t border-slate-200/60 bg-[#F4F6F8] shrink-0 transition-all",
+          "border-t border-slate-200/60 dark:border-slate-800 bg-[#F4F6F8] dark:bg-[#090D15] shrink-0 transition-all",
           isCollapsed ? "p-2.5 flex flex-col items-center gap-2" : "p-3.5"
         )}
       >
@@ -594,7 +593,7 @@ export function Sidebar({ user }: SidebarProps) {
               Account
             </h4>
 
-            <div className="flex items-center justify-between p-1.5 rounded-2xl bg-white/70 border border-slate-200/60 shadow-2xs">
+            <div className="flex items-center justify-between p-1.5 rounded-2xl bg-white/70 dark:bg-slate-800/80 border border-slate-200/60 dark:border-slate-700 shadow-2xs">
               <div
                 onClick={() => setIsProfileModalOpen(true)}
                 className="flex items-center gap-2.5 min-w-0 cursor-pointer hover:opacity-90 group/user flex-1"
@@ -612,7 +611,7 @@ export function Sidebar({ user }: SidebarProps) {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <p className="font-bold text-slate-900 text-xs truncate leading-tight group-hover/user:text-[#C66318] transition-colors">
+                  <p className="font-bold text-slate-900 dark:text-slate-100 text-xs truncate leading-tight group-hover/user:text-[#C66318] transition-colors">
                     {displayName}
                   </p>
                   <p className="text-[10px] text-slate-400 truncate leading-tight">

@@ -13,18 +13,16 @@ import { Badge } from "@/components/ui/badge";
 import {
   Layers,
   Edit2,
-  IndianRupee,
   Tag,
-  CheckCircle2,
-  XCircle,
-  FileText,
+  Calculator,
+  MapPin,
 } from "lucide-react";
 import { SerializedService } from "@/lib/actions/crm";
 
 interface ServiceDetailModalProps {
   service: SerializedService | null;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: void | boolean) => void;
   onEdit?: () => void;
   canEdit?: boolean;
 }
@@ -42,7 +40,11 @@ export default function ServiceDetailModal({
     return `₹${Number(val || 0).toLocaleString("en-IN")}`;
   };
 
-  const margin = Math.max(0, service.minimumPrice - service.outsourcePrice);
+  const govtFee = Number(service.govtFee || 0);
+  const profFee = Number(service.profFee || 0);
+  const outsourceCost = Number(service.outsourceCost ?? service.outsourcePrice ?? (govtFee + profFee));
+  const minPrice = Number(service.minimumPrice || 0);
+  const margin = Math.max(0, minPrice - outsourceCost);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -64,8 +66,15 @@ export default function ServiceDetailModal({
                     </span>
                   )}
                 </div>
-                <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                  Category: {service.category || "General"} • SAC: {service.sacCode || "N/A"}
+                <DialogDescription className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                  {service.remarks ? (
+                    <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
+                      <MapPin className="h-3 w-3" /> Variant: {service.remarks}
+                    </span>
+                  ) : (
+                    <span>Standard Variant</span>
+                  )}
+                  <span>• SAC: {service.sacCode || "N/A"}</span>
                 </DialogDescription>
               </div>
             </div>
@@ -100,30 +109,66 @@ export default function ServiceDetailModal({
         </DialogHeader>
 
         <div className="space-y-4 pt-3 text-xs text-slate-700">
-          {/* Financial Commercials Card */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Commercials Card */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Minimum Retail Price
+                Min Price (₹)
               </span>
-              <p className="text-lg font-extrabold text-slate-900 mt-1">{formatCurrency(service.minimumPrice)}</p>
-              <span className="text-[10px] text-slate-400">Without GST</span>
+              <p className="text-lg font-extrabold text-slate-900 mt-1">{formatCurrency(minPrice)}</p>
+              <span className="text-[10px] text-slate-400">Floor threshold</span>
             </div>
+
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
               <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Outsource / Vendor Cost
+                Govt Fee (₹)
               </span>
-              <p className="text-lg font-extrabold text-slate-800 mt-1">{formatCurrency(service.outsourcePrice)}</p>
-              <span className="text-[10px] text-slate-400">Fulfillment expense</span>
+              <p className="text-lg font-extrabold text-slate-800 mt-1">{formatCurrency(govtFee)}</p>
+              <span className="text-[10px] text-slate-400">Statutory pass-through</span>
             </div>
-            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
-                Gross Gross Margin
+
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Prof Fee (₹)
               </span>
-              <p className="text-lg font-extrabold text-emerald-700 mt-1">{formatCurrency(margin)}</p>
-              <span className="text-[10px] text-emerald-600">Company retained value</span>
+              <p className="text-lg font-extrabold text-slate-800 mt-1">{formatCurrency(profFee)}</p>
+              <span className="text-[10px] text-slate-400">Professional charge</span>
+            </div>
+
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 flex items-center gap-1">
+                <Calculator className="h-3 w-3" /> Outsource Cost
+              </span>
+              <p className="text-lg font-extrabold text-amber-900 mt-1">{formatCurrency(outsourceCost)}</p>
+              <span className="text-[10px] text-amber-600 font-medium">Govt + Prof Fee</span>
             </div>
           </div>
+
+          {/* Retained Margin */}
+          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3 flex items-center justify-between">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                Gross Retained Margin (Min Price − Outsource Cost)
+              </span>
+              <p className="text-xl font-extrabold text-emerald-800 mt-0.5">{formatCurrency(margin)}</p>
+            </div>
+            <div className="text-right">
+              <span className="text-[10px] font-medium text-emerald-600 bg-emerald-100/80 px-2.5 py-1 rounded-full">
+                {minPrice > 0 ? `${Math.round((margin / minPrice) * 100)}% Retained` : "0%"}
+              </span>
+            </div>
+          </div>
+
+          {/* Remarks & State Variant */}
+          {service.remarks && (
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/30 p-3.5 space-y-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5 text-amber-600" />
+                Remarks / Applicable State Variant
+              </span>
+              <p className="text-slate-800 text-xs font-medium">{service.remarks}</p>
+            </div>
+          )}
 
           {/* Statutory Tax & Classification */}
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 space-y-2">
@@ -158,10 +203,10 @@ export default function ServiceDetailModal({
 
         <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100 mt-3">
           <Button
-            type="button"
+            size="sm"
             variant="outline"
             onClick={() => onOpenChange(false)}
-            className="text-xs text-slate-600"
+            className="rounded-full text-xs px-4"
           >
             Close
           </Button>

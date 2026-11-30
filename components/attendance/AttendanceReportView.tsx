@@ -44,6 +44,7 @@ const DEPARTMENTS = DEPARTMENT_FILTER_TABS;
 const STATUS_OPTIONS = [
   { value: "ALL", label: "All Statuses" },
   { value: "ACTIVE", label: "Active Working" },
+  { value: "ON_BREAK", label: "On Break" },
   { value: "MEETING_MODE", label: "Meeting Mode" },
   { value: "IDLE", label: "Idle / Paused" },
   { value: "CLOCKED_OUT", label: "Clocked Out" },
@@ -501,6 +502,7 @@ export default function AttendanceReportView({
                     <th className="py-3.5 px-3">Clock-In Time</th>
                     <th className="py-3.5 px-3">Clock-Out Time</th>
                     <th className="py-3.5 px-3">Total Working Hours</th>
+                    <th className="py-3.5 px-3">Total Break Time</th>
                     <th className="py-3.5 px-3">Tracker Status</th>
                     <th className="py-3.5 px-3 rounded-r-xl text-right">Actions</th>
                   </>
@@ -512,6 +514,7 @@ export default function AttendanceReportView({
                     <th className="py-3.5 px-3">Clock-In Time</th>
                     <th className="py-3.5 px-3">Clock-Out Time</th>
                     <th className="py-3.5 px-3">Total Working Hours</th>
+                    <th className="py-3.5 px-3">Total Break Time</th>
                     <th className="py-3.5 px-3">Real-Time Status</th>
                     <th className="py-3.5 px-3 rounded-r-xl text-right">Actions</th>
                   </>
@@ -523,7 +526,7 @@ export default function AttendanceReportView({
             <tbody className="divide-y divide-[#EAEFF4]/70">
               {records.length === 0 ? (
                 <tr>
-                  <td colSpan={isSelfService ? 7 : 9} className="py-12 text-center text-sm text-slate-400">
+                  <td colSpan={isSelfService ? 8 : 10} className="py-12 text-center text-sm text-slate-400">
                     {isPending ? "Filtering records..." : "No attendance logs found for this filter criteria."}
                   </td>
                 </tr>
@@ -616,12 +619,31 @@ export default function AttendanceReportView({
                         {formatHoursDisplay(r.totalActiveHours)}
                       </td>
 
+                      {/* Total Break Time */}
+                      <td className="py-4 px-3 font-medium text-slate-700">
+                        {r.totalBreakMinutes > 0 ? (
+                          <div className="flex items-center gap-1 text-amber-700 font-semibold">
+                            <Coffee className="h-3 w-3 text-amber-500" />
+                            <span>{r.totalBreakMinutes} min</span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">0 min</span>
+                        )}
+                      </td>
+
                       {/* Real-Time Tracker Status (Aesthetic soft colored text matching reference) */}
                       <td className="py-4 px-3">
                         {r.currentStatus === "ACTIVE" && (
                           <span className="text-[#10B981] font-semibold flex items-center gap-1.5 text-xs">
                             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                             Active
+                          </span>
+                        )}
+
+                        {r.currentStatus === "ON_BREAK" && (
+                          <span className="text-amber-700 font-semibold flex items-center gap-1.5 text-xs">
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            On Break
                           </span>
                         )}
 

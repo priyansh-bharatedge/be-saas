@@ -29,12 +29,15 @@ export interface ActionResult<T = unknown> {
 
 export interface SerializedService {
   id: string;
-  name: string;
+  name: string; // Particular
   code: string | null;
   description: string | null;
-  category: string | null;
-  minimumPrice: number;
+  minimumPrice: number; // Min Price
+  govtFee: number;
+  profFee: number;
+  outsourceCost: number;
   outsourcePrice: number;
+  remarks: string | null;
   sacCode: string | null;
   defaultGstRate: number;
   isActive: boolean;
@@ -44,19 +47,15 @@ export interface SerializedService {
 
 export async function getServicesAction(params: {
   search?: string;
-  category?: string;
   isActive?: boolean;
-} = {}): Promise<ActionResult<{ services: SerializedService[]; categories: string[] }>> {
+} = {}): Promise<ActionResult<{ services: SerializedService[] }>> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const { search = "", category = "ALL", isActive } = params;
+    const { search = "", isActive } = params;
     const where: Prisma.ServiceWhereInput = {};
 
-    if (category && category !== "ALL") {
-      where.category = category;
-    }
     if (typeof isActive === "boolean") {
       where.isActive = isActive;
     }
@@ -65,33 +64,28 @@ export async function getServicesAction(params: {
       where.OR = [
         { name: { contains: q, mode: "insensitive" } },
         { code: { contains: q, mode: "insensitive" } },
-        { category: { contains: q, mode: "insensitive" } },
+        { remarks: { contains: q, mode: "insensitive" } },
         { sacCode: { contains: q, mode: "insensitive" } },
+        { description: { contains: q, mode: "insensitive" } },
       ];
     }
 
     const services = await db.service.findMany({
       where,
-      orderBy: { name: "asc" },
+      orderBy: [{ name: "asc" }, { remarks: "asc" }],
     });
-
-    // Extract unique categories for filter
-    const allCategories = await db.service.findMany({
-      select: { category: true },
-      distinct: ["category"],
-    });
-    const categories = allCategories
-      .map((c) => c.category)
-      .filter((c): c is string => Boolean(c));
 
     const serialized: SerializedService[] = services.map((s) => ({
       id: s.id,
       name: s.name,
       code: s.code,
       description: s.description,
-      category: s.category,
       minimumPrice: Number(s.minimumPrice),
-      outsourcePrice: Number(s.outsourcePrice),
+      govtFee: Number(s.govtFee || 0),
+      profFee: Number(s.profFee || 0),
+      outsourceCost: Number(s.outsourceCost || s.outsourcePrice || 0),
+      outsourcePrice: Number(s.outsourcePrice || s.outsourceCost || 0),
+      remarks: s.remarks,
       sacCode: s.sacCode,
       defaultGstRate: s.defaultGstRate,
       isActive: s.isActive,
@@ -101,7 +95,7 @@ export async function getServicesAction(params: {
 
     return {
       success: true,
-      data: { services: serialized, categories },
+      data: { services: serialized },
     };
   } catch (error: any) {
     console.error("[getServicesAction Error]:", error);
@@ -117,19 +111,25 @@ export async function createServiceAction(
     if (!user) return { success: false, error: "Unauthorized." };
 
     const parsed = serviceSchema.parse(raw);
+    const govtFee = Number(parsed.govtFee || 0);
+    const profFee = Number(parsed.profFee || 0);
+    const outsourceCost = govtFee + profFee;
 
-    // Check duplicate name or code
+    // Check duplicate: only duplicate if both name and remarks match (or exact same code if specified)
     const existing = await db.service.findFirst({
       where: {
         OR: [
-          { name: { equals: parsed.name, mode: "insensitive" } },
+          {
+            name: { equals: parsed.name, mode: "insensitive" },
+            remarks: parsed.remarks ? { equals: parsed.remarks, mode: "insensitive" } : null,
+          },
           ...(parsed.code ? [{ code: { equals: parsed.code, mode: "insensitive" as Prisma.QueryMode } }] : []),
         ],
       },
     });
 
     if (existing) {
-      return { success: false, error: "A service with this name or code already exists." };
+      return { success: false, error: "A service with this Particular name and Remarks (or Code) already exists." };
     }
 
     const service = await db.service.create({
@@ -137,12 +137,15 @@ export async function createServiceAction(
         name: parsed.name,
         code: parsed.code || null,
         description: parsed.description || null,
-        category: parsed.category,
         minimumPrice: new Prisma.Decimal(parsed.minimumPrice),
-        outsourcePrice: new Prisma.Decimal(parsed.outsourcePrice),
+        govtFee: new Prisma.Decimal(govtFee),
+        profFee: new Prisma.Decimal(profFee),
+        outsourceCost: new Prisma.Decimal(outsourceCost),
+        outsourcePrice: new Prisma.Decimal(outsourceCost),
+        remarks: parsed.remarks || null,
         sacCode: parsed.sacCode || null,
-        defaultGstRate: parsed.defaultGstRate,
-        isActive: parsed.isActive,
+        defaultGstRate: parsed.defaultGstRate ?? 18,
+        isActive: parsed.isActive ?? true,
       },
     });
 
@@ -152,6 +155,9 @@ export async function createServiceAction(
       data: {
         ...service,
         minimumPrice: Number(service.minimumPrice),
+        govtFee: Number(service.govtFee),
+        profFee: Number(service.profFee),
+        outsourceCost: Number(service.outsourceCost),
         outsourcePrice: Number(service.outsourcePrice),
         createdAt: service.createdAt.toISOString(),
         updatedAt: service.updatedAt.toISOString(),
@@ -172,16 +178,20 @@ export async function updateServiceAction(
     if (!user) return { success: false, error: "Unauthorized." };
 
     const parsed = serviceSchema.parse(raw);
+    const govtFee = Number(parsed.govtFee || 0);
+    const profFee = Number(parsed.profFee || 0);
+    const outsourceCost = govtFee + profFee;
 
-    // Verify name uniqueness excluding current
+    // Verify uniqueness excluding current
     const duplicate = await db.service.findFirst({
       where: {
         id: { not: id },
         name: { equals: parsed.name, mode: "insensitive" },
+        remarks: parsed.remarks ? { equals: parsed.remarks, mode: "insensitive" } : null,
       },
     });
     if (duplicate) {
-      return { success: false, error: "Another service already exists with this name." };
+      return { success: false, error: "Another service variant already exists with this Particular name and Remarks." };
     }
 
     const updated = await db.service.update({
@@ -190,12 +200,15 @@ export async function updateServiceAction(
         name: parsed.name,
         code: parsed.code || null,
         description: parsed.description || null,
-        category: parsed.category,
         minimumPrice: new Prisma.Decimal(parsed.minimumPrice),
-        outsourcePrice: new Prisma.Decimal(parsed.outsourcePrice),
+        govtFee: new Prisma.Decimal(govtFee),
+        profFee: new Prisma.Decimal(profFee),
+        outsourceCost: new Prisma.Decimal(outsourceCost),
+        outsourcePrice: new Prisma.Decimal(outsourceCost),
+        remarks: parsed.remarks || null,
         sacCode: parsed.sacCode || null,
-        defaultGstRate: parsed.defaultGstRate,
-        isActive: parsed.isActive,
+        defaultGstRate: parsed.defaultGstRate ?? 18,
+        isActive: parsed.isActive ?? true,
       },
     });
 
@@ -205,6 +218,9 @@ export async function updateServiceAction(
       data: {
         ...updated,
         minimumPrice: Number(updated.minimumPrice),
+        govtFee: Number(updated.govtFee),
+        profFee: Number(updated.profFee),
+        outsourceCost: Number(updated.outsourceCost),
         outsourcePrice: Number(updated.outsourcePrice),
         createdAt: updated.createdAt.toISOString(),
         updatedAt: updated.updatedAt.toISOString(),
@@ -252,8 +268,15 @@ export async function bulkUploadServicesAction(
     for (let i = 0; i < records.length; i++) {
       try {
         const parsed = serviceSchema.parse(records[i]);
+        const govtFee = Number(parsed.govtFee || 0);
+        const profFee = Number(parsed.profFee || 0);
+        const outsourceCost = govtFee + profFee;
+
         const exists = await db.service.findFirst({
-          where: { name: { equals: parsed.name, mode: "insensitive" } },
+          where: {
+            name: { equals: parsed.name, mode: "insensitive" },
+            remarks: parsed.remarks ? { equals: parsed.remarks, mode: "insensitive" } : null,
+          },
         });
 
         if (exists) {
@@ -262,12 +285,16 @@ export async function bulkUploadServicesAction(
             where: { id: exists.id },
             data: {
               code: parsed.code || exists.code,
-              category: parsed.category,
               description: parsed.description || exists.description,
               minimumPrice: new Prisma.Decimal(parsed.minimumPrice),
-              outsourcePrice: new Prisma.Decimal(parsed.outsourcePrice),
-              defaultGstRate: parsed.defaultGstRate,
-              isActive: parsed.isActive,
+              govtFee: new Prisma.Decimal(govtFee),
+              profFee: new Prisma.Decimal(profFee),
+              outsourceCost: new Prisma.Decimal(outsourceCost),
+              outsourcePrice: new Prisma.Decimal(outsourceCost),
+              remarks: parsed.remarks || null,
+              sacCode: parsed.sacCode || exists.sacCode,
+              defaultGstRate: parsed.defaultGstRate ?? 18,
+              isActive: parsed.isActive ?? true,
             },
           });
         } else {
@@ -276,13 +303,16 @@ export async function bulkUploadServicesAction(
             data: {
               name: parsed.name,
               code: parsed.code || null,
-              category: parsed.category,
               description: parsed.description || null,
               minimumPrice: new Prisma.Decimal(parsed.minimumPrice),
-              outsourcePrice: new Prisma.Decimal(parsed.outsourcePrice),
+              govtFee: new Prisma.Decimal(govtFee),
+              profFee: new Prisma.Decimal(profFee),
+              outsourceCost: new Prisma.Decimal(outsourceCost),
+              outsourcePrice: new Prisma.Decimal(outsourceCost),
+              remarks: parsed.remarks || null,
               sacCode: parsed.sacCode || null,
-              defaultGstRate: parsed.defaultGstRate,
-              isActive: parsed.isActive,
+              defaultGstRate: parsed.defaultGstRate ?? 18,
+              isActive: parsed.isActive ?? true,
             },
           });
         }

@@ -4,9 +4,9 @@ import { useEffect, useRef, useState, useCallback } from "react";
 
 export interface UseIdleTrackerOptions {
   /**
-   * Current tracker status: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE"
+   * Current tracker status: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK"
    */
-  status: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE";
+  status: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK";
   /**
    * Inactivity threshold in milliseconds (default: 5 minutes = 300,000ms)
    */
@@ -57,8 +57,8 @@ export function useIdleTracker({
 
   // Set up event listeners for mousemove, keydown, scroll, and click
   useEffect(() => {
-    // Only listen if user is in ACTIVE or IDLE status (ignore CLOCKED_OUT and MEETING_MODE)
-    if (status === "CLOCKED_OUT" || status === "MEETING_MODE") {
+    // Only listen if user is in ACTIVE or IDLE status (ignore CLOCKED_OUT, MEETING_MODE, and ON_BREAK)
+    if (status === "CLOCKED_OUT" || status === "MEETING_MODE" || status === "ON_BREAK") {
       setSecondsUntilIdle(Math.round(idleTimeoutMs / 1000));
       return;
     }

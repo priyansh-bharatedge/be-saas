@@ -24,6 +24,8 @@ import {
   updateTrackerStatusAction,
   startMeetingModeAction,
   stopMeetingModeAction,
+  breakInAction,
+  breakOutAction,
 } from "@/lib/actions/attendance";
 
 interface ClockWidgetProps {
@@ -42,6 +44,7 @@ export default function ClockWidget({
   const [liveActiveSeconds, setLiveActiveSeconds] = useState<number>(
     initialData ? initialData.totalActiveSeconds : 0
   );
+  const [breakElapsedSeconds, setBreakElapsedSeconds] = useState<number>(0);
   const [showSessionLog, setShowSessionLog] = useState(false);
 
   // Sync initialData changes
@@ -77,6 +80,24 @@ export default function ClockWidget({
 
     return () => clearInterval(interval);
   }, [currentStatus]);
+
+  // Real-time ticking break counter (when ON_BREAK)
+  useEffect(() => {
+    if (currentStatus !== "ON_BREAK" || !data?.currentBreak?.breakInAt) {
+      setBreakElapsedSeconds(0);
+      return;
+    }
+
+    const breakStart = new Date(data.currentBreak.breakInAt).getTime();
+    const updateElapsed = () => {
+      const sec = Math.max(0, Math.floor((Date.now() - breakStart) / 1000));
+      setBreakElapsedSeconds(sec);
+    };
+
+    updateElapsed();
+    const interval = setInterval(updateElapsed, 1000);
+    return () => clearInterval(interval);
+  }, [currentStatus, data?.currentBreak]);
 
   // Handle Idle Detection via custom hook
   const handleIdleTransition = async () => {
@@ -118,6 +139,27 @@ export default function ClockWidget({
   const handleStopMeetingMode = () => {
     startTransition(async () => {
       const res = await stopMeetingModeAction(data?.employeeId || employeeId);
+      if (res.success && res.data) {
+        setData(res.data);
+        setLiveActiveSeconds(res.data.totalActiveSeconds);
+      }
+    });
+  };
+
+  // Handle Break Mode toggles
+  const handleBreakIn = () => {
+    startTransition(async () => {
+      const res = await breakInAction(data?.employeeId || employeeId);
+      if (res.success && res.data) {
+        setData(res.data);
+        setLiveActiveSeconds(res.data.totalActiveSeconds);
+      }
+    });
+  };
+
+  const handleBreakOut = () => {
+    startTransition(async () => {
+      const res = await breakOutAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
         setData(res.data);
         setLiveActiveSeconds(res.data.totalActiveSeconds);
@@ -185,9 +227,11 @@ export default function ClockWidget({
           ? "bg-[#ACCAD5]/25"
           : currentStatus === "MEETING_MODE"
             ? "bg-emerald-500/20"
-            : currentStatus === "IDLE"
-              ? "bg-[#F0944D]/20"
-              : "bg-[#ACCAD5]/15"
+            : currentStatus === "ON_BREAK"
+              ? "bg-amber-400/25"
+              : currentStatus === "IDLE"
+                ? "bg-[#F0944D]/20"
+                : "bg-[#ACCAD5]/15"
           }`}
       />
 
@@ -225,6 +269,23 @@ export default function ClockWidget({
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-[#588594]"></span>
               </span>
               ACTIVE SESSION
+            </motion.div>
+          )}
+
+          {currentStatus === "ON_BREAK" && (
+            <motion.div
+              key="break-pill"
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-xs font-semibold shadow-2xs"
+            >
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+              </span>
+              <Coffee className="h-3.5 w-3.5 text-amber-600" />
+              {data?.currentBreak?.breakNumber === 1 ? "ON LUNCH BREAK (1/2)" : "ON TEA BREAK (2/2)"}
             </motion.div>
           )}
 
@@ -282,11 +343,17 @@ export default function ClockWidget({
           <div className="text-4xl sm:text-5xl font-mono font-extrabold tracking-tight text-slate-900">
             {formatTimer(liveActiveSeconds)}
           </div>
-          <div className="text-xs text-slate-500 mt-1.5 flex items-center gap-3">
+          <div className="text-xs text-slate-500 mt-1.5 flex flex-wrap items-center gap-3">
             <span>
               Net Hours:{" "}
               <strong className="text-slate-800 font-bold">
                 {(liveActiveSeconds / 3600).toFixed(2)} hrs
+              </strong>
+            </span>
+            <span>
+              Breaks Taken:{" "}
+              <strong className="text-slate-800 font-bold">
+                {data?.breaksCount ?? 0}/2 ({data?.totalBreakMinutes ?? 0}m)
               </strong>
             </span>
             {data?.clockInTime && (
@@ -337,13 +404,54 @@ export default function ClockWidget({
               ) : (
                 <Button
                   onClick={handleStartMeetingMode}
-                  disabled={isPending}
+                  disabled={isPending || currentStatus === "ON_BREAK"}
                   variant="outline"
-                  title="Enable Meeting Mode during physical client meetings to bypass 5m idle pause"
-                  className="border border-emerald-300 bg-emerald-50/90 hover:bg-emerald-100/90 text-emerald-800 font-semibold text-xs px-4 py-5 rounded-2xl flex items-center gap-1.5 transition-all shadow-2xs"
+                  title={
+                    currentStatus === "ON_BREAK"
+                      ? "Cannot start Meeting Mode while on break. End break first."
+                      : "Enable Meeting Mode during client meetings to bypass 5m idle pause"
+                  }
+                  className="border border-emerald-300 bg-emerald-50/90 hover:bg-emerald-100/90 text-emerald-800 font-semibold text-xs px-4 py-5 rounded-2xl flex items-center gap-1.5 transition-all shadow-2xs disabled:opacity-40"
                 >
                   <Users className="h-4 w-4 text-emerald-700" />
                   {isPending ? "Starting..." : "Meeting Mode"}
+                </Button>
+              )}
+
+              {/* Break In / Break Out Action Button */}
+              {currentStatus === "ON_BREAK" ? (
+                <Button
+                  onClick={handleBreakOut}
+                  disabled={isPending}
+                  className="bg-amber-500 hover:bg-amber-600 text-white shadow-md shadow-amber-500/25 font-semibold px-5 py-5 rounded-2xl flex items-center justify-center gap-2 text-xs transition-all hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  <Coffee className="h-4 w-4 fill-white text-white" />
+                  {isPending ? "Ending Break..." : "End Break (Break Out)"}
+                </Button>
+              ) : (data?.breaksCount ?? 0) >= 2 ? (
+                <div
+                  title="Daily limit of 2 breaks reached"
+                  className="border border-slate-200 bg-slate-100/90 text-slate-400 font-semibold text-xs px-4 py-3 rounded-2xl flex items-center gap-1.5 cursor-not-allowed select-none"
+                >
+                  <Coffee className="h-4 w-4 text-slate-400" />
+                  Breaks Used (2/2)
+                </div>
+              ) : (
+                <Button
+                  onClick={handleBreakIn}
+                  disabled={isPending || currentStatus === "MEETING_MODE"}
+                  variant="outline"
+                  title={
+                    currentStatus === "MEETING_MODE"
+                      ? "Cannot take a break during Meeting Mode"
+                      : `Take Break ${(data?.breaksCount ?? 0) + 1} of 2`
+                  }
+                  className="border border-amber-300 bg-amber-50/90 hover:bg-amber-100/90 text-amber-800 font-semibold text-xs px-4 py-5 rounded-2xl flex items-center gap-1.5 transition-all shadow-2xs disabled:opacity-40"
+                >
+                  <Coffee className="h-4 w-4 text-amber-600" />
+                  {isPending
+                    ? "Starting..."
+                    : `Break In (${(data?.breaksCount ?? 0) === 0 ? "Lunch #1" : "Tea #2"})`}
                 </Button>
               )}
 
@@ -372,6 +480,49 @@ export default function ClockWidget({
           )}
         </div>
       </div>
+
+      {/* Dynamic Break Notice Banner */}
+      <AnimatePresence>
+        {currentStatus === "ON_BREAK" && (
+          <motion.div
+            initial={{ opacity: 0, height: 0, y: -10 }}
+            animate={{ opacity: 1, height: "auto", y: 0 }}
+            exit={{ opacity: 0, height: 0, y: -10 }}
+            className="mb-4 overflow-hidden"
+          >
+            <div className="p-4 rounded-2xl bg-amber-50/95 border border-amber-300 flex items-center justify-between text-amber-900 text-xs shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <Coffee className="h-4 w-4 text-amber-600 shrink-0" />
+                <div>
+                  <div className="flex items-center gap-2">
+                    <strong className="text-amber-950 font-semibold">
+                      {data?.currentBreak?.breakNumber === 1
+                        ? "Break #1: Lunch Break"
+                        : "Break #2: Additional / Tea Break"}{" "}
+                      Active:
+                    </strong>
+                    <span className="font-mono font-bold px-2 py-0.5 rounded-md bg-amber-200/90 text-amber-950">
+                      {formatTimer(breakElapsedSeconds)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-amber-700 mt-0.5">
+                    Working hours accumulation and idle detection are paused. HR Admins and Team Leader have been notified.
+                  </div>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleBreakOut}
+                disabled={isPending}
+                className="border-amber-400 bg-white hover:bg-amber-100 text-amber-900 font-semibold text-xs shrink-0 rounded-xl"
+              >
+                End Break
+              </Button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Dynamic Meeting Mode Notice Banner */}
       <AnimatePresence>
@@ -487,7 +638,9 @@ export default function ClockWidget({
                           ? "bg-[#588594]"
                           : sess.status === "MEETING_MODE"
                             ? "bg-emerald-500"
-                            : "bg-[#F0944D]"
+                            : sess.status === "ON_BREAK"
+                              ? "bg-amber-500"
+                              : "bg-[#F0944D]"
                           }`}
                       />
                       <span className="font-semibold text-slate-800">
@@ -495,7 +648,9 @@ export default function ClockWidget({
                           ? "Active Working"
                           : sess.status === "MEETING_MODE"
                             ? "Client Meeting"
-                            : "Idle Break"}
+                            : sess.status === "ON_BREAK"
+                              ? "Scheduled Break"
+                              : "Idle Break"}
                       </span>
                       <span className="text-slate-400 text-[11px]">
                         {formatTimeStr(sess.startTime)} -{" "}

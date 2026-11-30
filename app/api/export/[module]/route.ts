@@ -134,8 +134,9 @@ export async function POST(
         if (search) {
           where.OR = [
             { name: { contains: search, mode: "insensitive" } },
-            { category: { contains: search, mode: "insensitive" } },
+            { remarks: { contains: search, mode: "insensitive" } },
             { code: { contains: search, mode: "insensitive" } },
+            { sacCode: { contains: search, mode: "insensitive" } },
           ];
         }
         rawRecords = await db.service.findMany({

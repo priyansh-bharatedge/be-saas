@@ -25,6 +25,7 @@ import {
 import { AuthUser } from "@/lib/auth/session";
 import NotificationBell from "@/components/notifications/NotificationBell";
 import TopBarChatIcon from "@/components/layout/TopBarChatIcon";
+import ThemeToggle from "@/components/layout/ThemeToggle";
 
 interface NavbarProps {
   user?: AuthUser | null;
@@ -135,27 +136,30 @@ export function Navbar({ user }: NavbarProps) {
   const Icon = crumb.icon;
 
   return (
-    <header className="h-16 px-6 sm:px-8 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white select-none">
+    <header className="h-16 px-6 sm:px-8 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0 bg-white dark:bg-[#0E131F] select-none transition-colors">
       {/* Breadcrumbs on Left (matching reference: Maham > Schedule) */}
       <div className="flex items-center gap-2 text-xs">
-        <span className="text-slate-400 font-medium">{crumb.parent}</span>
-        <ChevronRight className="h-3 w-3 text-slate-300" />
-        <span className="flex items-center gap-1.5 font-bold text-slate-900">
-          <Icon className="h-3.5 w-3.5 text-slate-700" />
+        <span className="text-slate-400 dark:text-slate-500 font-medium">{crumb.parent}</span>
+        <ChevronRight className="h-3 w-3 text-slate-300 dark:text-slate-600" />
+        <span className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-slate-100">
+          <Icon className="h-3.5 w-3.5 text-slate-700 dark:text-slate-300" />
           <span>{crumb.title}</span>
         </span>
       </div>
 
-      {/* Quick Action Icons on Right (matching reference icons: notifications, chat, search) */}
+      {/* Quick Action Icons on Right */}
       <div className="flex items-center gap-2">
         {/* Search Action */}
         <button
           type="button"
           aria-label="Search"
-          className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+          className="p-2 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
         >
           <Search className="h-4 w-4" />
         </button>
+
+        {/* Global Light / Dark Theme Toggle */}
+        <ThemeToggle />
 
         {/* Message / Team Chat Action with live unread badge */}
         <TopBarChatIcon />
@@ -163,15 +167,15 @@ export function Navbar({ user }: NavbarProps) {
         {/* Notification Bell with Dropdown */}
         <NotificationBell />
 
-        <div className="h-4 w-px bg-slate-200 mx-1" />
+        <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 mx-1" />
 
         {/* Central Hub Button */}
         <Link
           href="/portal"
           title="Central Gateway Hub"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200/80 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-2xs transition-all hover:scale-105 active:scale-95"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold shadow-2xs transition-all hover:scale-105 active:scale-95"
         >
-          <LayoutGrid className="h-3.5 w-3.5 text-[#C66318]" />
+          <LayoutGrid className="h-3.5 w-3.5 text-[#C66318] dark:text-[#F0944D]" />
           <span className="hidden sm:inline">Hub</span>
         </Link>
       </div>

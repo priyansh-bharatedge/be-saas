@@ -641,8 +641,12 @@ export async function getQuotationMasterDataAction(): Promise<
         select: {
           id: true,
           name: true,
-          category: true,
           minimumPrice: true,
+          outsourcePrice: true,
+          outsourceCost: true,
+          govtFee: true,
+          profFee: true,
+          remarks: true,
           defaultGstRate: true,
         },
         orderBy: { name: "asc" },
@@ -690,8 +694,12 @@ export async function getQuotationMasterDataAction(): Promise<
         services: services.map((s) => ({
           id: s.id,
           name: s.name,
-          category: s.category,
           minimumPrice: Number(s.minimumPrice),
+          outsourcePrice: Number(s.outsourceCost ?? s.outsourcePrice ?? 0),
+          outsourceCost: Number(s.outsourceCost ?? s.outsourcePrice ?? 0),
+          govtFee: Number(s.govtFee ?? 0),
+          profFee: Number(s.profFee ?? 0),
+          remarks: s.remarks ?? null,
           defaultGstRate: s.defaultGstRate,
         })),
         clients: clients.map((c) => ({

@@ -12,8 +12,9 @@ import {
   XCircle,
   IndianRupee,
   ShieldCheck,
-  Tag,
   Eye,
+  MapPin,
+  Calculator,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,24 +30,20 @@ import {
   createServiceAction,
   updateServiceAction,
   deleteServiceAction,
-  bulkUploadServicesAction,
 } from "@/lib/actions/crm";
-import { serviceSchema, ServiceFormData } from "@/lib/validations/crm";
+import { ServiceFormData } from "@/lib/validations/crm";
 
 interface ServicesViewProps {
   initialServices: SerializedService[];
-  initialCategories: string[];
+  initialCategories?: string[];
 }
 
 export default function ServicesView({
   initialServices,
-  initialCategories,
 }: ServicesViewProps) {
   const [services, setServices] = useState<SerializedService[]>(initialServices);
-  const [categories] = useState<string[]>(initialCategories);
 
   const [search, setSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [activeFilter, setActiveFilter] = useState<string>("ALL");
 
   // Modals state
@@ -63,20 +60,20 @@ export default function ServicesView({
 
   // Filtered services
   const filteredServices = services.filter((s) => {
+    const q = search.trim().toLowerCase();
     const matchesSearch =
-      search === "" ||
-      s.name.toLowerCase().includes(search.toLowerCase()) ||
-      (s.code && s.code.toLowerCase().includes(search.toLowerCase())) ||
-      (s.category && s.category.toLowerCase().includes(search.toLowerCase())) ||
-      (s.sacCode && s.sacCode.toLowerCase().includes(search.toLowerCase()));
+      q === "" ||
+      s.name.toLowerCase().includes(q) ||
+      (s.code && s.code.toLowerCase().includes(q)) ||
+      (s.remarks && s.remarks.toLowerCase().includes(q)) ||
+      (s.sacCode && s.sacCode.toLowerCase().includes(q));
 
-    const matchesCategory = selectedCategory === "ALL" || s.category === selectedCategory;
     const matchesActive =
       activeFilter === "ALL" ||
       (activeFilter === "ACTIVE" && s.isActive) ||
       (activeFilter === "INACTIVE" && !s.isActive);
 
-    return matchesSearch && matchesCategory && matchesActive;
+    return matchesSearch && matchesActive;
   });
 
   // Metrics
@@ -84,11 +81,16 @@ export default function ServicesView({
   const activeCount = services.filter((s) => s.isActive).length;
   const avgMinPrice =
     totalCount > 0
-      ? Math.round(services.reduce((acc, s) => acc + s.minimumPrice, 0) / totalCount)
+      ? Math.round(services.reduce((acc, s) => acc + Number(s.minimumPrice || 0), 0) / totalCount)
       : 0;
   const avgOutsource =
     totalCount > 0
-      ? Math.round(services.reduce((acc, s) => acc + s.outsourcePrice, 0) / totalCount)
+      ? Math.round(
+          services.reduce((acc, s) => {
+            const cost = Number(s.outsourceCost ?? s.outsourcePrice ?? (Number(s.govtFee || 0) + Number(s.profFee || 0)));
+            return acc + cost;
+          }, 0) / totalCount
+        )
       : 0;
 
   // Form Handlers
@@ -151,27 +153,17 @@ export default function ServicesView({
     }
   };
 
-  // Bulk Upload Handler
-  const handleBulkUpload = async (records: ServiceFormData[]) => {
-    const res = await bulkUploadServicesAction(records);
-    if (res.success) {
-      // Reload list locally or refresh
-      window.location.reload();
-    }
-    return res;
-  };
-
   return (
     <div className="space-y-6">
       {/* Metric Highlights */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl bg-white/70 backdrop-blur-md border border-slate-200/80 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 mb-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Total Services</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Total Particulars</span>
             <Layers className="h-4 w-4 text-[#ACCAD5]" />
           </div>
           <p className="text-2xl font-bold text-slate-900">{totalCount}</p>
-          <p className="text-[10px] text-slate-400 mt-0.5">{categories.length} categories active</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">Catalog service records</p>
         </div>
 
         <div className="p-4 rounded-2xl bg-white/70 backdrop-blur-md border border-slate-200/80 shadow-2xs">
@@ -185,11 +177,11 @@ export default function ServicesView({
 
         <div className="p-4 rounded-2xl bg-white/70 backdrop-blur-md border border-slate-200/80 shadow-2xs">
           <div className="flex items-center justify-between text-slate-400 mb-1">
-            <span className="text-[11px] font-semibold uppercase tracking-wider">Avg Floor Price</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider">Avg Min Price</span>
             <ShieldCheck className="h-4 w-4 text-[#F0944D]" />
           </div>
           <p className="text-2xl font-bold text-slate-900">₹{avgMinPrice.toLocaleString("en-IN")}</p>
-          <p className="text-[10px] text-slate-400 mt-0.5">Enforced minimum discount guard</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">Minimum retail floor price</p>
         </div>
 
         <div className="p-4 rounded-2xl bg-white/70 backdrop-blur-md border border-slate-200/80 shadow-2xs">
@@ -198,7 +190,7 @@ export default function ServicesView({
             <IndianRupee className="h-4 w-4 text-amber-500" />
           </div>
           <p className="text-2xl font-bold text-slate-900">₹{avgOutsource.toLocaleString("en-IN")}</p>
-          <p className="text-[10px] text-slate-400 mt-0.5">Vendor fulfillment expense</p>
+          <p className="text-[10px] text-slate-400 mt-0.5">Govt Fee + Prof Fee sum</p>
         </div>
       </div>
 
@@ -209,25 +201,12 @@ export default function ServicesView({
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
             <Input
               type="text"
-              placeholder="Search by name, code, SAC, category..."
+              placeholder="Search by Particular, code, remarks, SAC..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9 h-9 text-xs rounded-full bg-slate-50/70 border-slate-200"
             />
           </div>
-
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="h-9 px-3 rounded-full border border-slate-200 bg-white text-xs text-slate-700 focus:outline-none"
-          >
-            <option value="ALL">All Categories</option>
-            {categories.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
 
           <select
             value={activeFilter}
@@ -304,19 +283,21 @@ export default function ServicesView({
                     className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
                   />
                 </th>
-                <th className="py-3 px-4">Service Details</th>
-                <th className="py-3 px-4">Category</th>
-                <th className="py-3 px-4 text-right">Floor Price</th>
-                <th className="py-3 px-4 text-right">Outsource Cost</th>
-                <th className="py-3 px-4 text-center">GST Rate</th>
-                <th className="py-3 px-4 text-center">Status</th>
+                <th className="py-3 px-4 min-w-[260px]">Particular</th>
+                <th className="py-3 px-3 text-right">Min Price (₹)</th>
+                <th className="py-3 px-3 text-right">Govt Fee (₹)</th>
+                <th className="py-3 px-3 text-right">Prof Fee (₹)</th>
+                <th className="py-3 px-3 text-right">Outsource Cost (₹)</th>
+                <th className="py-3 px-3">Remarks</th>
+                <th className="py-3 px-3 text-center">GST %</th>
+                <th className="py-3 px-3 text-center">Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredServices.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={10} className="py-12 text-center text-slate-400">
                     <Layers className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No services found</p>
                     <p className="text-[11px] mt-0.5">
@@ -325,100 +306,122 @@ export default function ServicesView({
                   </td>
                 </tr>
               ) : (
-                filteredServices.map((service) => (
-                  <tr key={service.id} className="hover:bg-slate-50/60 transition-colors group">
-                    <td className="py-3 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        checked={selectedServiceIds.includes(service.id)}
-                        onChange={() =>
-                          setSelectedServiceIds((prev) =>
-                            prev.includes(service.id)
-                              ? prev.filter((id) => id !== service.id)
-                              : [...prev, service.id]
-                          )
-                        }
-                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                      />
-                    </td>
-                    {/* Name & Code */}
-                    <td className="py-3 px-4">
-                      <div className="font-bold text-slate-900 group-hover:text-[#F0944D] transition-colors">
-                        {service.name}
-                      </div>
-                      <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-400 font-mono">
-                        {service.code && <span>Code: {service.code}</span>}
-                        {service.sacCode && <span>&bull; SAC: {service.sacCode}</span>}
-                      </div>
-                    </td>
+                filteredServices.map((service) => {
+                  const gFee = Number(service.govtFee || 0);
+                  const pFee = Number(service.profFee || 0);
+                  const oCost = Number(service.outsourceCost ?? service.outsourcePrice ?? (gFee + pFee));
+                  return (
+                    <tr key={service.id} className="hover:bg-slate-50/60 transition-colors group">
+                      <td className="py-3 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedServiceIds.includes(service.id)}
+                          onChange={() =>
+                            setSelectedServiceIds((prev) =>
+                              prev.includes(service.id)
+                                ? prev.filter((id) => id !== service.id)
+                                : [...prev, service.id]
+                            )
+                          }
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </td>
 
-                    {/* Category */}
-                    <td className="py-3 px-4">
-                      <Badge variant="outline" className="text-[10px] font-normal border-slate-200 text-slate-600">
-                        <Tag className="h-2.5 w-2.5 mr-1 text-slate-400" />
-                        {service.category || "General"}
-                      </Badge>
-                    </td>
+                      {/* Particular & Code / SAC */}
+                      <td className="py-3 px-4">
+                        <div className="font-bold text-slate-900 group-hover:text-[#F0944D] transition-colors leading-snug">
+                          {service.name}
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-400 font-mono">
+                          {service.code && <span>Code: {service.code}</span>}
+                          {service.sacCode && <span>&bull; SAC: {service.sacCode}</span>}
+                        </div>
+                      </td>
 
-                    {/* Minimum Floor Price */}
-                    <td className="py-3 px-4 text-right font-bold text-slate-900">
-                      ₹{service.minimumPrice.toLocaleString("en-IN")}
-                    </td>
+                      {/* Min Price */}
+                      <td className="py-3 px-3 text-right font-bold text-slate-900 tabular-nums">
+                        ₹{Number(service.minimumPrice).toLocaleString("en-IN")}
+                      </td>
 
-                    {/* Outsource Cost */}
-                    <td className="py-3 px-4 text-right font-medium text-slate-500">
-                      ₹{service.outsourcePrice.toLocaleString("en-IN")}
-                    </td>
+                      {/* Govt Fee */}
+                      <td className="py-3 px-3 text-right font-medium text-slate-600 tabular-nums">
+                        ₹{gFee.toLocaleString("en-IN")}
+                      </td>
 
-                    {/* GST Rate */}
-                    <td className="py-3 px-4 text-center font-mono text-[11px] text-slate-600">
-                      {service.defaultGstRate}%
-                    </td>
+                      {/* Prof Fee */}
+                      <td className="py-3 px-3 text-right font-medium text-slate-600 tabular-nums">
+                        ₹{pFee.toLocaleString("en-IN")}
+                      </td>
 
-                    {/* Status */}
-                    <td className="py-3 px-4 text-center">
-                      {service.isActive ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <CheckCircle2 className="h-3 w-3" /> Active
+                      {/* Outsource Cost */}
+                      <td className="py-3 px-3 text-right font-bold text-amber-800 tabular-nums">
+                        <span className="inline-flex items-center gap-1 bg-amber-50/80 px-2 py-0.5 rounded-md border border-amber-200/60 font-mono text-[11px]">
+                          ₹{oCost.toLocaleString("en-IN")}
                         </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
-                          <XCircle className="h-3 w-3" /> Inactive
-                        </span>
-                      )}
-                    </td>
+                      </td>
 
-                    {/* Actions */}
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setViewService(service)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition-colors"
-                          title="View Service Details"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(service)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-                          title="Edit Service"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingService(service)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Delete Service"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                      {/* Remarks */}
+                      <td className="py-3 px-3">
+                        {service.remarks ? (
+                          <Badge variant="outline" className="text-[10px] font-medium border-amber-200 bg-amber-50/60 text-amber-800">
+                            <MapPin className="h-2.5 w-2.5 mr-1 text-amber-600" />
+                            {service.remarks}
+                          </Badge>
+                        ) : (
+                          <span className="text-slate-300 text-[11px]">—</span>
+                        )}
+                      </td>
+
+                      {/* GST Rate */}
+                      <td className="py-3 px-3 text-center font-mono text-[11px] text-slate-600">
+                        {service.defaultGstRate}%
+                      </td>
+
+                      {/* Status */}
+                      <td className="py-3 px-3 text-center">
+                        {service.isActive ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <CheckCircle2 className="h-3 w-3" /> Active
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                            <XCircle className="h-3 w-3" /> Inactive
+                          </span>
+                        )}
+                      </td>
+
+                      {/* Actions */}
+                      <td className="py-3 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewService(service)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition-colors cursor-pointer"
+                            title="View Service Details"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(service)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                            title="Edit Service"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingService(service)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            title="Delete Service"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

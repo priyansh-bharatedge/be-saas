@@ -81,8 +81,11 @@ export interface BentoTMData {
   tlId: string;
   // Performance metrics
   bookedRevenue: number;
+  bookedRevenueExclGst?: number;
   receivedRevenue: number;
+  receivedRevenueExclGst?: number;
   pendingReceivables: number;
+  pendingReceivablesExclGst?: number;
   targetAmount: number;
   attainmentRate: number;
   dealsClosedCount: number;
@@ -115,11 +118,15 @@ export interface BentoTLData {
   hodId: string;
   // Personal
   personalBookedRevenue: number;
+  personalBookedRevenueExclGst?: number;
   personalDealsWon: number;
   // Team roll-up
   teamBookedRevenue: number;
+  teamBookedRevenueExclGst?: number;
   teamReceivedRevenue: number;
+  teamReceivedRevenueExclGst?: number;
   teamPendingReceivables: number;
+  teamPendingReceivablesExclGst?: number;
   teamTargetAmount: number;
   teamAttainmentRate: number;
   teamActiveStaffCount: number;
@@ -151,11 +158,15 @@ export interface BentoHODData {
   branch: string;
   systemRole: string;
   personalBookedRevenue: number;
+  personalBookedRevenueExclGst?: number;
   personalDealsWon: number;
   // Team roll-up
   teamBookedRevenue: number;
+  teamBookedRevenueExclGst?: number;
   teamReceivedRevenue: number;
+  teamReceivedRevenueExclGst?: number;
   teamPendingReceivables: number;
+  teamPendingReceivablesExclGst?: number;
   teamTargetAmount: number;
   teamAttainmentRate: number;
   teamActiveStaffCount: number;
@@ -176,6 +187,76 @@ export interface BentoHODData {
   recentDeals: BentoDealItem[];
 }
 
+export interface BentoFunnelStage {
+  stageId: string;
+  label: string;
+  count: number;
+  value?: number;
+  gradient: string;
+}
+
+export interface BentoWeeklyRevenueDay {
+  date: string;
+  dayLabel: string;
+  fullDateLabel: string;
+  amount: number;
+  paymentCount: number;
+  isPeak: boolean;
+}
+
+export interface BentoTargetTracker {
+  targetAmount: number;
+  achievedRevenue: number;
+  shortfallAmount: number;
+  attainmentRate: number;
+}
+
+export interface BentoZeroRevenueMember {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+  tlName: string;
+  designation: string;
+  branch: string;
+  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
+  isOnline: boolean;
+  todayRevenue: number;
+  yesterdayRevenue: number;
+  thisWeekRevenue: number;
+  weeklyRevenue: number;
+  monthlyRevenue: number;
+}
+
+export interface BentoBdmPerformanceRow {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+  tlName: string;
+  branch: string;
+  targetAmount: number;
+  achievedRevenue: number;
+  attainmentRate: number;
+  shortfallAmount: number;
+  totalCalls: number;
+  totalTT: string;
+}
+
+export interface BentoTopRevenueService {
+  name: string;
+  category: string;
+  dealCount: number;
+  totalRevenue: number;
+  sharePercentage: number;
+}
+
+export interface BentoTeamPerformanceSection {
+  zeroRevenueSalesTeam: BentoZeroRevenueMember[];
+  bdmPerformanceTable: BentoBdmPerformanceRow[];
+  topRevenueServices: BentoTopRevenueService[];
+}
+
 export interface BentoBranchData {
   id: string;
   name: string;
@@ -184,14 +265,19 @@ export interface BentoBranchData {
   totalStaffCount: number;
   attendancePercent: number;
   bookedRevenue: number;
+  bookedRevenueExclGst?: number;
   receivedRevenue: number;
+  receivedRevenueExclGst?: number;
   pendingReceivables: number;
+  pendingReceivablesExclGst?: number;
   targetAmount: number;
   attainmentRate: number;
   dealsClosedCount: number;
   totalDealsCount: number;
   hods: BentoHODData[];
   activityTimeline: BentoTimelineBar[];
+  weeklyRevenueTimeline: BentoWeeklyRevenueDay[];
+  targetTracker: BentoTargetTracker;
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
 }
@@ -199,8 +285,11 @@ export interface BentoBranchData {
 export interface BentoCompanyRollUp {
   name: "All Branches";
   bookedRevenue: number;
+  bookedRevenueExclGst?: number;
   receivedRevenue: number;
+  receivedRevenueExclGst?: number;
   pendingReceivables: number;
+  pendingReceivablesExclGst?: number;
   targetAmount: number;
   attainmentRate: number;
   dealsClosedCount: number;
@@ -209,6 +298,8 @@ export interface BentoCompanyRollUp {
   totalStaffCount: number;
   attendancePercent: number;
   activityTimeline: BentoTimelineBar[];
+  weeklyRevenueTimeline: BentoWeeklyRevenueDay[];
+  targetTracker: BentoTargetTracker;
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
 }
@@ -235,6 +326,10 @@ export interface SuperAdminBentoData {
     tier: "HOD" | "TL" | "TM";
     avatarUrl?: string | null;
   }>;
+  funnel3D: BentoFunnelStage[];
+  weeklyRevenueTimeline: BentoWeeklyRevenueDay[];
+  targetTracker: BentoTargetTracker;
+  teamPerformance: BentoTeamPerformanceSection;
 }
 
 function formatHoursToHHMM(hours: number): string {
@@ -278,6 +373,15 @@ export async function getSuperAdminBentoData(params?: {
     attendancesToday,
     attendancesInPeriod,
     leaveBalances,
+    allPaymentsList,
+    leadsCount,
+    prospectsCount,
+    quotationsCount,
+    paymentsCount,
+    dealsCount,
+    executedOpsCount,
+    qaPassedCount,
+    allDealServices,
   ] = await Promise.all([
     db.employee.findMany({
       where: {
@@ -362,6 +466,29 @@ export async function getSuperAdminBentoData(params?: {
     }),
 
     db.leaveBalance.findMany(),
+    db.paymentRecord.findMany({
+      include: {
+        deal: {
+          select: {
+            id: true,
+            assignedEmployeeId: true,
+            partnerBdmId: true,
+            assignedEmployee: { select: { id: true, branch: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    db.lead.count(),
+    db.prospectRow.count(),
+    db.quotation.count(),
+    db.paymentRecord.count(),
+    db.deal.count(),
+    db.internalOperation.count({ where: { status: { in: ["COMPLETED", "EXECUTED"] } } }),
+    db.deal.count({ where: { isQualityPassed: true } }),
+    db.dealService.findMany({
+      include: { deal: true },
+    }),
   ]);
 
   // Attendance Today Map
@@ -403,13 +530,13 @@ export async function getSuperAdminBentoData(params?: {
     // Expected working days ~ 75% of period
     const workingDays = Math.max(1, Math.round(totalDaysInPeriod * 0.72));
     const rate = Math.min(100, Math.round((presentDays / workingDays) * 100));
-    attendanceRateMap.set(emp.id, rate > 0 ? rate : 92); // Default fallback 92%
+    attendanceRateMap.set(emp.id, rate);
   }
 
   // Leave balance map
   const leaveMap = new Map<string, { casual: number; sick: number }>();
   for (const lb of leaveBalances) {
-    const curr = leaveMap.get(lb.employeeId) || { casual: 12, sick: 10 };
+    const curr = leaveMap.get(lb.employeeId) || { casual: 0, sick: 0 };
     if (lb.leaveType === LeaveType.CASUAL) curr.casual = Number(lb.remainingDays);
     if (lb.leaveType === LeaveType.SICK) curr.sick = Number(lb.remainingDays);
     leaveMap.set(lb.employeeId, curr);
@@ -420,8 +547,11 @@ export async function getSuperAdminBentoData(params?: {
     string,
     {
       bookedRevenue: number;
+      bookedRevenueExclGst: number;
       receivedRevenue: number;
+      receivedRevenueExclGst: number;
       pendingReceivables: number;
+      pendingReceivablesExclGst: number;
       dealsClosedCount: number;
       totalDealsCount: number;
       deals: BentoDealItem[];
@@ -431,8 +561,11 @@ export async function getSuperAdminBentoData(params?: {
   for (const emp of allEmployees) {
     empSalesMap.set(emp.id, {
       bookedRevenue: 0,
+      bookedRevenueExclGst: 0,
       receivedRevenue: 0,
+      receivedRevenueExclGst: 0,
       pendingReceivables: 0,
+      pendingReceivablesExclGst: 0,
       dealsClosedCount: 0,
       totalDealsCount: 0,
       deals: [],
@@ -442,8 +575,12 @@ export async function getSuperAdminBentoData(params?: {
   // Distribute deals in active period
   for (const deal of dealsInPeriod) {
     const val = Number(deal.totalValue || deal.value || 0);
+    const subTotal = (deal as any).subTotal ? Number((deal as any).subTotal) : 0;
+    const valExcl = subTotal > 0 ? subTotal : Math.round(val / 1.18);
     const received = Number(deal.amountReceived || 0);
+    const receivedExcl = Math.round(received / 1.18);
     const pending = Number(deal.amountPending || (deal.stage === "CLOSED_WON" ? 0 : val));
+    const pendingExcl = Math.round(pending / 1.18);
     const isClosed = deal.stage === "CLOSED_WON";
 
     const item: BentoDealItem = {
@@ -463,8 +600,11 @@ export async function getSuperAdminBentoData(params?: {
     if (deal.assignedEmployeeId && empSalesMap.has(deal.assignedEmployeeId)) {
       const s = empSalesMap.get(deal.assignedEmployeeId)!;
       s.bookedRevenue += val;
+      s.bookedRevenueExclGst += valExcl;
       s.receivedRevenue += received;
+      s.receivedRevenueExclGst += receivedExcl;
       s.pendingReceivables += pending;
+      s.pendingReceivablesExclGst += pendingExcl;
       s.totalDealsCount += 1;
       if (isClosed) s.dealsClosedCount += 1;
       s.deals.push(item);
@@ -474,14 +614,22 @@ export async function getSuperAdminBentoData(params?: {
   // 7-bar timeline generator helper
   function generateActivityBars(baseValue: number, baseCount: number): BentoTimelineBar[] {
     const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    if (baseValue <= 0 && baseCount <= 0) {
+      return days.map((day) => ({
+        label: day,
+        value: 0,
+        count: 0,
+        isPeak: false,
+      }));
+    }
     const weights = [0.12, 0.18, 0.15, 0.28, 0.16, 0.08, 0.03];
-    let maxIdx = 3; // Thursday peak
+    let maxIdx = -1;
     let maxVal = -1;
 
     const bars: BentoTimelineBar[] = days.map((day, idx) => {
       const val = Math.round(baseValue * weights[idx]);
       const count = Math.max(0, Math.round(baseCount * weights[idx]));
-      if (val > maxVal) {
+      if (val > maxVal && val > 0) {
         maxVal = val;
         maxIdx = idx;
       }
@@ -489,11 +637,70 @@ export async function getSuperAdminBentoData(params?: {
         label: day,
         value: val,
         count: count,
+        isPeak: false,
       };
     });
 
-    bars[maxIdx].isPeak = true;
+    if (maxIdx >= 0) {
+      bars[maxIdx].isPeak = true;
+    }
     return bars;
+  }
+
+  // 7-day Weekly Revenue timeline strictly from payment_records
+  function generateWeeklyRevenueTimeline(payments: typeof allPaymentsList): BentoWeeklyRevenueDay[] {
+    const day = now.getDay();
+    const diffToMonday = (day + 6) % 7;
+    const mondayThisWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday, 0, 0, 0, 0);
+
+    const weeklyDays: BentoWeeklyRevenueDay[] = [];
+    const daysOfWeek = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let maxRevenue = -1;
+    let peakIndex = -1;
+
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(mondayThisWeek);
+      d.setDate(mondayThisWeek.getDate() + i);
+      const dayStr = d.toISOString().slice(0, 10);
+      const dayLabel = daysOfWeek[i];
+      const fullDateLabel = d.toLocaleDateString("en-IN", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      });
+
+      const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+      const dayEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+
+      const paymentsOnDay = payments.filter((p) => {
+        const pDate = new Date(p.paymentDate || p.createdAt);
+        return pDate >= dayStart && pDate <= dayEnd;
+      });
+
+      const dayAmount = paymentsOnDay.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+      const count = paymentsOnDay.length;
+
+      if (dayAmount > maxRevenue && dayAmount > 0) {
+        maxRevenue = dayAmount;
+        peakIndex = i;
+      }
+
+      weeklyDays.push({
+        date: dayStr,
+        dayLabel,
+        fullDateLabel,
+        amount: dayAmount,
+        paymentCount: count,
+        isPeak: false,
+      });
+    }
+
+    if (maxRevenue > 0 && peakIndex >= 0 && peakIndex < weeklyDays.length) {
+      weeklyDays[peakIndex].isPeak = true;
+    }
+
+    return weeklyDays;
   }
 
   // Milestone helper
@@ -518,18 +725,6 @@ export async function getSuperAdminBentoData(params?: {
         actorAvatar: avatarUrl,
       });
     }
-
-    // Attendance milestone
-    milestones.push({
-      id: `ms-att-${empName || "team"}`,
-      type: "ATTENDANCE",
-      title: "Clock-In Shift Verified",
-      subtitle: "Biometric & Geo-location verified at 09:30 AM",
-      timestamp: "Today",
-      badge: "ACTIVE",
-      actorName: empName,
-      actorAvatar: avatarUrl,
-    });
 
     return milestones;
   }
@@ -589,8 +784,11 @@ export async function getSuperAdminBentoData(params?: {
     for (const tm of tmEmps) {
       const s = empSalesMap.get(tm.id) || {
         bookedRevenue: 0,
+        bookedRevenueExclGst: 0,
         receivedRevenue: 0,
+        receivedRevenueExclGst: 0,
         pendingReceivables: 0,
+        pendingReceivablesExclGst: 0,
         dealsClosedCount: 0,
         totalDealsCount: 0,
         deals: [],
@@ -599,10 +797,10 @@ export async function getSuperAdminBentoData(params?: {
         status: tm.isOnline ? "ACTIVE" : "CLOCKED_OUT",
         hours: tm.isOnline ? 6.5 : 0,
       };
-      const attRate = attendanceRateMap.get(tm.id) || 94;
-      const target = Number(tm.monthlyTarget || 150000);
-      const attainment = target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 100;
-      const leaves = leaveMap.get(tm.id) || { casual: 12, sick: 10 };
+      const attRate = attendanceRateMap.get(tm.id) || 0;
+      const target = Number(tm.monthlyTarget || 0);
+      const attainment = target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 0;
+      const leaves = leaveMap.get(tm.id) || { casual: 0, sick: 0 };
 
       const tmNode: BentoTMData = {
         id: tm.id,
@@ -616,8 +814,11 @@ export async function getSuperAdminBentoData(params?: {
         systemRole: tm.systemRole,
         tlId: tm.teamLeaderId || "tl-default",
         bookedRevenue: s.bookedRevenue,
+        bookedRevenueExclGst: s.bookedRevenueExclGst,
         receivedRevenue: s.receivedRevenue,
+        receivedRevenueExclGst: s.receivedRevenueExclGst,
         pendingReceivables: s.pendingReceivables,
+        pendingReceivablesExclGst: s.pendingReceivablesExclGst,
         targetAmount: target,
         attainmentRate: attainment,
         dealsClosedCount: s.dealsClosedCount,
@@ -637,26 +838,15 @@ export async function getSuperAdminBentoData(params?: {
                 month: "short",
                 year: "numeric",
               })
-            : "01 Jan 2025",
+            : "—",
           shift: "General Shift (09:30 AM - 06:30 PM)",
           casualLeaveRemaining: leaves.casual,
           sickLeaveRemaining: leaves.sick,
           monthlyTarget: target,
           commissionSplit: "Standard 50/50 Partner Commission Split Active",
         },
-        activeDealsChecklist: s.deals.length > 0 ? s.deals : [
-          {
-            id: `d-${tm.id}-1`,
-            dealNumber: "DL-AUTO-01",
-            title: "Enterprise Client Pipeline",
-            companyName: "Dynamic Enterprise Solutions",
-            value: 45000,
-            stage: "IN_PROGRESS",
-            isClosed: false,
-            date: "Nov 2026",
-          },
-        ],
-        activityTimeline: generateActivityBars(s.bookedRevenue || 60000, s.totalDealsCount || 3),
+        activeDealsChecklist: s.deals,
+        activityTimeline: generateActivityBars(s.bookedRevenue, s.totalDealsCount),
         recentMilestones: generateRecentMilestones(
           s.deals,
           `${tm.firstName} ${tm.lastName}`,
@@ -673,8 +863,11 @@ export async function getSuperAdminBentoData(params?: {
     for (const tl of tlEmps) {
       const s = empSalesMap.get(tl.id) || {
         bookedRevenue: 0,
+        bookedRevenueExclGst: 0,
         receivedRevenue: 0,
+        receivedRevenueExclGst: 0,
         pendingReceivables: 0,
+        pendingReceivablesExclGst: 0,
         dealsClosedCount: 0,
         totalDealsCount: 0,
         deals: [],
@@ -683,9 +876,9 @@ export async function getSuperAdminBentoData(params?: {
         status: tl.isOnline ? "ACTIVE" : "CLOCKED_OUT",
         hours: tl.isOnline ? 7.0 : 0,
       };
-      const attRate = attendanceRateMap.get(tl.id) || 96;
-      const target = Number(tl.monthlyTarget || 350000);
-      const leaves = leaveMap.get(tl.id) || { casual: 12, sick: 10 };
+      const attRate = attendanceRateMap.get(tl.id) || 0;
+      const target = Number(tl.monthlyTarget || 0);
+      const leaves = leaveMap.get(tl.id) || { casual: 0, sick: 0 };
 
       // Find TMs reporting to this TL
       const reportingTMs = Array.from(tmMap.values()).filter(
@@ -697,8 +890,11 @@ export async function getSuperAdminBentoData(params?: {
 
       // Roll up team metrics
       let teamBooked = s.bookedRevenue;
+      let teamBookedExcl = s.bookedRevenueExclGst;
       let teamReceived = s.receivedRevenue;
+      let teamReceivedExcl = s.receivedRevenueExclGst;
       let teamPending = s.pendingReceivables;
+      let teamPendingExcl = s.pendingReceivablesExclGst;
       let teamTarget = target;
       let teamClosedCount = s.dealsClosedCount;
       let teamTotalCount = s.totalDealsCount;
@@ -717,15 +913,18 @@ export async function getSuperAdminBentoData(params?: {
           isOnline: tl.isOnline,
           bookedRevenue: s.bookedRevenue,
           targetAmount: target,
-          attainmentRate: target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 100,
+          attainmentRate: target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 0,
           avatarUrl: tl.avatarUrl,
         },
       ];
 
       for (const tm of assignedTMs) {
         teamBooked += tm.bookedRevenue;
+        teamBookedExcl += (tm.bookedRevenueExclGst || Math.round(tm.bookedRevenue / 1.18));
         teamReceived += tm.receivedRevenue;
+        teamReceivedExcl += (tm.receivedRevenueExclGst || Math.round(tm.receivedRevenue / 1.18));
         teamPending += tm.pendingReceivables;
+        teamPendingExcl += (tm.pendingReceivablesExclGst || Math.round(tm.pendingReceivables / 1.18));
         teamTarget += tm.targetAmount;
         teamClosedCount += tm.dealsClosedCount;
         teamTotalCount += tm.totalDealsCount;
@@ -749,7 +948,7 @@ export async function getSuperAdminBentoData(params?: {
       }
 
       const teamAttainment =
-        teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 100;
+        teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 0;
 
       const tlNode: BentoTLData = {
         id: tl.id,
@@ -763,10 +962,14 @@ export async function getSuperAdminBentoData(params?: {
         systemRole: tl.systemRole,
         hodId: tl.reportingManagerId || "hod-default",
         personalBookedRevenue: s.bookedRevenue,
+        personalBookedRevenueExclGst: s.bookedRevenueExclGst,
         personalDealsWon: s.dealsClosedCount,
         teamBookedRevenue: teamBooked,
+        teamBookedRevenueExclGst: teamBookedExcl,
         teamReceivedRevenue: teamReceived,
+        teamReceivedRevenueExclGst: teamReceivedExcl,
         teamPendingReceivables: teamPending,
+        teamPendingReceivablesExclGst: teamPendingExcl,
         teamTargetAmount: teamTarget,
         teamAttainmentRate: teamAttainment,
         teamActiveStaffCount: teamActiveStaff,
@@ -788,7 +991,7 @@ export async function getSuperAdminBentoData(params?: {
                 month: "short",
                 year: "numeric",
               })
-            : "01 Nov 2024",
+            : "—",
           shift: "General Shift (09:30 AM - 06:30 PM)",
           casualLeaveRemaining: leaves.casual,
           sickLeaveRemaining: leaves.sick,
@@ -797,7 +1000,7 @@ export async function getSuperAdminBentoData(params?: {
         },
         teamMembers: assignedTMs,
         subordinateRoster: roster,
-        activityTimeline: generateActivityBars(teamBooked || 120000, teamTotalCount || 5),
+        activityTimeline: generateActivityBars(teamBooked, teamTotalCount),
         recentMilestones: generateRecentMilestones(
           s.deals,
           `${tl.firstName} ${tl.lastName}`,
@@ -814,8 +1017,11 @@ export async function getSuperAdminBentoData(params?: {
     for (const hod of hodEmps) {
       const s = empSalesMap.get(hod.id) || {
         bookedRevenue: 0,
+        bookedRevenueExclGst: 0,
         receivedRevenue: 0,
+        receivedRevenueExclGst: 0,
         pendingReceivables: 0,
+        pendingReceivablesExclGst: 0,
         dealsClosedCount: 0,
         totalDealsCount: 0,
         deals: [],
@@ -824,14 +1030,17 @@ export async function getSuperAdminBentoData(params?: {
         status: hod.isOnline ? "ACTIVE" : "CLOCKED_OUT",
         hours: hod.isOnline ? 7.5 : 0,
       };
-      const attRate = attendanceRateMap.get(hod.id) || 98;
-      const target = Number(hod.monthlyTarget || 600000);
-      const leaves = leaveMap.get(hod.id) || { casual: 12, sick: 10 };
+      const attRate = attendanceRateMap.get(hod.id) || 0;
+      const target = Number(hod.monthlyTarget || 0);
+      const leaves = leaveMap.get(hod.id) || { casual: 0, sick: 0 };
 
       // Roll up everything under this HOD
       let teamBooked = s.bookedRevenue;
+      let teamBookedExcl = s.bookedRevenueExclGst;
       let teamReceived = s.receivedRevenue;
+      let teamReceivedExcl = s.receivedRevenueExclGst;
       let teamPending = s.pendingReceivables;
+      let teamPendingExcl = s.pendingReceivablesExclGst;
       let teamTarget = target;
       let teamClosedCount = s.dealsClosedCount;
       let teamTotalCount = s.totalDealsCount;
@@ -850,15 +1059,18 @@ export async function getSuperAdminBentoData(params?: {
           isOnline: hod.isOnline,
           bookedRevenue: s.bookedRevenue,
           targetAmount: target,
-          attainmentRate: target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 100,
+          attainmentRate: target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 0,
           avatarUrl: hod.avatarUrl,
         },
       ];
 
       for (const tl of tlNodeList) {
         teamBooked += tl.personalBookedRevenue;
+        teamBookedExcl += (tl.personalBookedRevenueExclGst || Math.round(tl.personalBookedRevenue / 1.18));
         teamReceived += tl.teamReceivedRevenue;
+        teamReceivedExcl += (tl.teamReceivedRevenueExclGst || Math.round(tl.teamReceivedRevenue / 1.18));
         teamPending += tl.teamPendingReceivables;
+        teamPendingExcl += (tl.teamPendingReceivablesExclGst || Math.round(tl.teamPendingReceivables / 1.18));
         teamTarget += tl.details.monthlyTarget;
         teamClosedCount += tl.personalDealsWon;
         teamTotalCount += tl.teamTotalDealsCount;
@@ -876,8 +1088,11 @@ export async function getSuperAdminBentoData(params?: {
       for (const tm of tmMap.values()) {
         if (!fullRoster.some((r) => r.id === tm.id)) {
           teamBooked += tm.bookedRevenue;
+          teamBookedExcl += (tm.bookedRevenueExclGst || Math.round(tm.bookedRevenue / 1.18));
           teamReceived += tm.receivedRevenue;
+          teamReceivedExcl += (tm.receivedRevenueExclGst || Math.round(tm.receivedRevenue / 1.18));
           teamPending += tm.pendingReceivables;
+          teamPendingExcl += (tm.pendingReceivablesExclGst || Math.round(tm.pendingReceivables / 1.18));
           teamTarget += tm.targetAmount;
           teamClosedCount += tm.dealsClosedCount;
           teamTotalCount += tm.totalDealsCount;
@@ -902,7 +1117,7 @@ export async function getSuperAdminBentoData(params?: {
       }
 
       const teamAttainment =
-        teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 100;
+        teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 0;
 
       const hodNode: BentoHODData = {
         id: hod.id,
@@ -915,10 +1130,14 @@ export async function getSuperAdminBentoData(params?: {
         branch: branchDef.name,
         systemRole: hod.systemRole,
         personalBookedRevenue: s.bookedRevenue,
+        personalBookedRevenueExclGst: s.bookedRevenueExclGst,
         personalDealsWon: s.dealsClosedCount,
         teamBookedRevenue: teamBooked,
+        teamBookedRevenueExclGst: teamBookedExcl,
         teamReceivedRevenue: teamReceived,
+        teamReceivedRevenueExclGst: teamReceivedExcl,
         teamPendingReceivables: teamPending,
+        teamPendingReceivablesExclGst: teamPendingExcl,
         teamTargetAmount: teamTarget,
         teamAttainmentRate: teamAttainment,
         teamActiveStaffCount: teamActiveStaff,
@@ -940,7 +1159,7 @@ export async function getSuperAdminBentoData(params?: {
                 month: "short",
                 year: "numeric",
               })
-            : "01 Jan 2024",
+            : "—",
           shift: "Executive Shift (09:00 AM - 07:00 PM)",
           casualLeaveRemaining: leaves.casual,
           sickLeaveRemaining: leaves.sick,
@@ -949,7 +1168,7 @@ export async function getSuperAdminBentoData(params?: {
         },
         teamLeaders: tlNodeList,
         subordinateRoster: fullRoster,
-        activityTimeline: generateActivityBars(teamBooked || 240000, teamTotalCount || 8),
+        activityTimeline: generateActivityBars(teamBooked, teamTotalCount),
         recentMilestones: generateRecentMilestones(
           s.deals,
           `${hod.firstName} ${hod.lastName}`,
@@ -963,8 +1182,11 @@ export async function getSuperAdminBentoData(params?: {
 
     // Branch Aggregation
     let branchBooked = 0;
+    let branchBookedExcl = 0;
     let branchReceived = 0;
+    let branchReceivedExcl = 0;
     let branchPending = 0;
+    let branchPendingExcl = 0;
     let branchTarget = 0;
     let branchClosed = 0;
     let branchTotalDeals = 0;
@@ -973,8 +1195,11 @@ export async function getSuperAdminBentoData(params?: {
 
     for (const h of hodNodeList) {
       branchBooked += h.teamBookedRevenue;
+      branchBookedExcl += (h.teamBookedRevenueExclGst || Math.round(h.teamBookedRevenue / 1.18));
       branchReceived += h.teamReceivedRevenue;
+      branchReceivedExcl += (h.teamReceivedRevenueExclGst || Math.round(h.teamReceivedRevenue / 1.18));
       branchPending += h.teamPendingReceivables;
+      branchPendingExcl += (h.teamPendingReceivablesExclGst || Math.round(h.teamPendingReceivables / 1.18));
       branchTarget += h.teamTargetAmount;
       branchClosed += h.teamDealsClosedCount;
       branchTotalDeals += h.teamTotalDealsCount;
@@ -986,13 +1211,16 @@ export async function getSuperAdminBentoData(params?: {
       }
     }
 
-    const branchTotalStaff = Math.max(branchEmps.length, 1);
-    const branchAttPercent = Math.min(
-      100,
-      Math.round((branchActiveStaff / branchTotalStaff) * 100) || 88
-    );
+    const branchTotalStaff = branchEmps.length;
+    const branchAttPercent = branchTotalStaff > 0
+      ? Math.round((branchActiveStaff / branchTotalStaff) * 100)
+      : 0;
     const branchAttainment =
-      branchTarget > 0 ? Math.round((branchBooked / branchTarget) * 100) : 100;
+      branchTarget > 0 ? Math.round((branchBooked / branchTarget) * 100) : 0;
+
+    const branchPayments = allPaymentsList.filter(
+      (p) => (p.deal?.assignedEmployee?.branch || "").toLowerCase() === branchDef.name.toLowerCase()
+    );
 
     const branchData: BentoBranchData = {
       id: branchDef.id,
@@ -1002,14 +1230,24 @@ export async function getSuperAdminBentoData(params?: {
       totalStaffCount: branchTotalStaff,
       attendancePercent: branchAttPercent,
       bookedRevenue: branchBooked,
+      bookedRevenueExclGst: branchBookedExcl,
       receivedRevenue: branchReceived,
+      receivedRevenueExclGst: branchReceivedExcl,
       pendingReceivables: branchPending,
+      pendingReceivablesExclGst: branchPendingExcl,
       targetAmount: branchTarget,
       attainmentRate: branchAttainment,
       dealsClosedCount: branchClosed,
       totalDealsCount: branchTotalDeals,
       hods: hodNodeList,
-      activityTimeline: generateActivityBars(branchBooked || 300000, branchTotalDeals || 10),
+      activityTimeline: generateActivityBars(branchBooked, branchTotalDeals),
+      weeklyRevenueTimeline: generateWeeklyRevenueTimeline(branchPayments),
+      targetTracker: {
+        targetAmount: branchTarget,
+        achievedRevenue: branchReceived,
+        shortfallAmount: Math.max(0, branchTarget - branchReceived),
+        attainmentRate: branchAttainment,
+      },
       recentMilestones: generateRecentMilestones(branchRecentDeals, `${branchDef.name} Branch`),
       recentDeals: branchRecentDeals,
     };
@@ -1071,8 +1309,11 @@ export async function getSuperAdminBentoData(params?: {
 
   // Company-wide roll up across all branches
   let totalBooked = 0;
+  let totalBookedExcl = 0;
   let totalReceived = 0;
+  let totalReceivedExcl = 0;
   let totalPending = 0;
+  let totalPendingExcl = 0;
   let totalTarget = 0;
   let totalClosed = 0;
   let totalDeals = 0;
@@ -1082,8 +1323,11 @@ export async function getSuperAdminBentoData(params?: {
 
   for (const b of branchDataList) {
     totalBooked += b.bookedRevenue;
+    totalBookedExcl += (b.bookedRevenueExclGst || Math.round(b.bookedRevenue / 1.18));
     totalReceived += b.receivedRevenue;
+    totalReceivedExcl += (b.receivedRevenueExclGst || Math.round(b.receivedRevenue / 1.18));
     totalPending += b.pendingReceivables;
+    totalPendingExcl += (b.pendingReceivablesExclGst || Math.round(b.pendingReceivables / 1.18));
     totalTarget += b.targetAmount;
     totalClosed += b.dealsClosedCount;
     totalDeals += b.totalDealsCount;
@@ -1097,15 +1341,20 @@ export async function getSuperAdminBentoData(params?: {
   }
 
   const companyAttainment =
-    totalTarget > 0 ? Math.round((totalBooked / totalTarget) * 100) : 100;
+    totalTarget > 0 ? Math.round((totalBooked / totalTarget) * 100) : 0;
   const companyAttPercent =
-    totalStaff > 0 ? Math.round((totalActive / totalStaff) * 100) : 92;
+    totalStaff > 0 ? Math.round((totalActive / totalStaff) * 100) : 0;
+
+  const companyWeeklyTimeline = generateWeeklyRevenueTimeline(allPaymentsList);
 
   const company: BentoCompanyRollUp = {
     name: "All Branches",
     bookedRevenue: totalBooked,
+    bookedRevenueExclGst: totalBookedExcl,
     receivedRevenue: totalReceived,
+    receivedRevenueExclGst: totalReceivedExcl,
     pendingReceivables: totalPending,
+    pendingReceivablesExclGst: totalPendingExcl,
     targetAmount: totalTarget,
     attainmentRate: companyAttainment,
     dealsClosedCount: totalClosed,
@@ -1113,10 +1362,192 @@ export async function getSuperAdminBentoData(params?: {
     activeStaffCount: totalActive,
     totalStaffCount: totalStaff,
     attendancePercent: companyAttPercent,
-    activityTimeline: generateActivityBars(totalBooked || 500000, totalDeals || 15),
+    activityTimeline: generateActivityBars(totalBooked, totalDeals),
+    weeklyRevenueTimeline: companyWeeklyTimeline,
+    targetTracker: {
+      targetAmount: totalTarget,
+      achievedRevenue: totalReceived,
+      shortfallAmount: Math.max(0, totalTarget - totalReceived),
+      attainmentRate: companyAttainment,
+    },
     recentMilestones: generateRecentMilestones(companyRecentDeals, "BharatEdge Enterprise"),
     recentDeals: companyRecentDeals,
   };
+
+  const funnel3D: BentoFunnelStage[] = [
+    {
+      stageId: "LEADS",
+      label: "Leads Flow",
+      count: leadsCount,
+      gradient: "from-blue-600 via-indigo-600 to-indigo-700",
+    },
+    {
+      stageId: "PROSPECTS",
+      label: "Master Prospects",
+      count: prospectsCount,
+      gradient: "from-sky-500 via-blue-500 to-indigo-600",
+    },
+    {
+      stageId: "QUOTATIONS",
+      label: "Quotation Issued",
+      count: quotationsCount,
+      gradient: "from-indigo-500 via-purple-500 to-violet-600",
+    },
+    {
+      stageId: "PAYMENTS",
+      label: "Payment Collected",
+      count: paymentsCount,
+      gradient: "from-purple-500 via-fuchsia-500 to-purple-600",
+    },
+    {
+      stageId: "DEALS",
+      label: "Booked Deals",
+      count: dealsCount,
+      gradient: "from-fuchsia-500 via-pink-500 to-rose-500",
+    },
+    {
+      stageId: "OPERATIONS",
+      label: "Operation Executed",
+      count: executedOpsCount,
+      gradient: "from-pink-500 via-rose-500 to-rose-600",
+    },
+    {
+      stageId: "QUALITY",
+      label: "Quality Audit Passed",
+      count: qaPassedCount,
+      gradient: "from-rose-400 via-pink-400 to-rose-500",
+    },
+  ];
+
+  const salesTeamMembers = allEmployees.filter((emp) => {
+    const dept = (emp.department || "").toLowerCase();
+    return (
+      dept.includes("sales") ||
+      emp.systemRole === "TEAM_MEMBER" ||
+      emp.systemRole === "TEAM_LEADER" ||
+      emp.systemRole === "ADMIN_HOD"
+    );
+  });
+
+  const yesterdayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0);
+  const yesterdayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 23, 59, 59, 999);
+  const dayOfWeek = (now.getDay() + 6) % 7; // Monday = 0, Sunday = 6
+  const currentWeekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dayOfWeek, 0, 0, 0, 0);
+  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7, 0, 0, 0, 0);
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+
+  const zeroRevenueSalesTeam: BentoZeroRevenueMember[] = [];
+  const bdmPerformanceTable: BentoBdmPerformanceRow[] = [];
+
+  for (const emp of salesTeamMembers) {
+    const empPayments = allPaymentsList.filter(
+      (p) => p.deal?.assignedEmployeeId === emp.id || p.deal?.partnerBdmId === emp.id
+    );
+
+    const todayRev = empPayments
+      .filter((p) => {
+        const d = new Date(p.paymentDate || p.createdAt);
+        return d >= todayStart && d <= todayEnd;
+      })
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+    const yesterdayRev = empPayments
+      .filter((p) => {
+        const isVerified = p.status === PaymentVerificationStatus.VERIFIED;
+        const d = new Date(p.paymentDate || p.createdAt);
+        return isVerified && d >= yesterdayStart && d <= yesterdayEnd;
+      })
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+    const thisWeekRev = empPayments
+      .filter((p) => {
+        const isVerified = p.status === PaymentVerificationStatus.VERIFIED;
+        const d = new Date(p.paymentDate || p.createdAt);
+        return isVerified && (d >= currentWeekStart || d >= weekStart);
+      })
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+    const weekRev = empPayments
+      .filter((p) => {
+        const d = new Date(p.paymentDate || p.createdAt);
+        return d >= weekStart;
+      })
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+    const monthRev = empPayments
+      .filter((p) => {
+        const d = new Date(p.paymentDate || p.createdAt);
+        return d >= monthStart;
+      })
+      .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+
+    const attStatus = attendanceTodayMap.get(emp.id)?.status || "CLOCKED_OUT";
+    const tlObj = allEmployees.find((e) => e.id === emp.teamLeaderId);
+    const tlName = tlObj ? `${tlObj.firstName} ${tlObj.lastName}`.trim() : "Direct Reporting";
+
+    zeroRevenueSalesTeam.push({
+      id: emp.id,
+      name: `${emp.firstName} ${emp.lastName}`.trim(),
+      email: emp.workEmail,
+      avatarUrl: emp.avatarUrl,
+      tlName,
+      designation: emp.designation || "BDM / Sales Executive",
+      branch: emp.branch || "Jaipur",
+      attendanceStatus: attStatus,
+      isOnline: emp.isOnline,
+      todayRevenue: todayRev,
+      yesterdayRevenue: yesterdayRev,
+      thisWeekRevenue: thisWeekRev,
+      weeklyRevenue: weekRev,
+      monthlyRevenue: monthRev,
+    });
+
+    const targetAmt = Number(emp.monthlyTarget || 0);
+    const achievedRev = monthRev || Number(empSalesMap.get(emp.id)?.bookedRevenue || 0);
+    const attainRate = targetAmt > 0 ? Math.round((achievedRev / targetAmt) * 100) : 0;
+    const shortfall = Math.max(0, targetAmt - achievedRev);
+
+    bdmPerformanceTable.push({
+      id: emp.id,
+      name: `${emp.firstName} ${emp.lastName}`.trim(),
+      email: emp.workEmail,
+      avatarUrl: emp.avatarUrl,
+      tlName,
+      branch: emp.branch || "Jaipur",
+      targetAmount: targetAmt,
+      achievedRevenue: achievedRev,
+      attainmentRate: attainRate,
+      shortfallAmount: shortfall,
+      totalCalls: 0,
+      totalTT: "—",
+    });
+  }
+
+  const serviceAggMap: Record<
+    string,
+    { name: string; category: string; dealCount: number; totalRevenue: number }
+  > = {};
+  for (const ds of allDealServices) {
+    const sName = ds.serviceName || "General Service";
+    const cat = ds.teamType || "General";
+    if (!serviceAggMap[sName]) {
+      serviceAggMap[sName] = { name: sName, category: cat, dealCount: 0, totalRevenue: 0 };
+    }
+    serviceAggMap[sName].dealCount += 1;
+    serviceAggMap[sName].totalRevenue += Number(ds.totalPrice || 0);
+  }
+
+  const totalServiceRev = Object.values(serviceAggMap).reduce((acc, s) => acc + s.totalRevenue, 0) || 1;
+  const topRevenueServices: BentoTopRevenueService[] = Object.values(serviceAggMap)
+    .sort((a, b) => b.totalRevenue - a.totalRevenue)
+    .slice(0, 6)
+    .map((s) => ({
+      name: s.name,
+      category: s.category,
+      dealCount: s.dealCount,
+      totalRevenue: Math.round(s.totalRevenue),
+      sharePercentage: Math.round((s.totalRevenue / totalServiceRev) * 100),
+    }));
 
   return {
     filter: {
@@ -1128,5 +1559,18 @@ export async function getSuperAdminBentoData(params?: {
     company,
     branches: branchDataList,
     allEmployeesLookup,
+    funnel3D,
+    weeklyRevenueTimeline: companyWeeklyTimeline,
+    targetTracker: {
+      targetAmount: totalTarget,
+      achievedRevenue: totalReceived,
+      shortfallAmount: Math.max(0, totalTarget - totalReceived),
+      attainmentRate: companyAttainment,
+    },
+    teamPerformance: {
+      zeroRevenueSalesTeam,
+      bdmPerformanceTable,
+      topRevenueServices,
+    },
   };
 }

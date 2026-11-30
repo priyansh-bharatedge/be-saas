@@ -100,8 +100,13 @@ export interface QuotationMasterData {
   services: {
     id: string;
     name: string;
-    category: string | null;
+    category?: string | null;
     minimumPrice: number;
+    outsourcePrice?: number;
+    outsourceCost?: number;
+    govtFee?: number;
+    profFee?: number;
+    remarks?: string | null;
     defaultGstRate: number;
   }[];
   clients: {

@@ -230,7 +230,11 @@ export interface DealMasterData {
     name: string;
     minimumPrice: number;
     outsourcePrice: number;
-    category: string | null;
+    outsourceCost?: number;
+    govtFee?: number;
+    profFee?: number;
+    remarks?: string | null;
+    category?: string | null;
     defaultGstRate: number;
   }[];
   clients: {

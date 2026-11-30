@@ -354,30 +354,60 @@ export async function POST(
         for (let i = 0; i < validRows.length; i++) {
           const r = validRows[i];
           try {
-            await db.service.upsert({
-              where: { name: r.name },
-              create: {
-                name: r.name,
-                code: r.code,
-                category: r.category,
-                minimumPrice: new Prisma.Decimal(r.minimumPrice),
-                outsourcePrice: new Prisma.Decimal(r.outsourcePrice || 0),
-                sacCode: r.sacCode,
-                defaultGstRate: r.defaultGstRate || 18,
-                description: r.description,
-                isActive: r.isActive !== false,
-              },
-              update: {
-                code: r.code,
-                category: r.category,
-                minimumPrice: new Prisma.Decimal(r.minimumPrice),
-                outsourcePrice: new Prisma.Decimal(r.outsourcePrice || 0),
-                sacCode: r.sacCode,
-                defaultGstRate: r.defaultGstRate || 18,
-                description: r.description,
-                isActive: r.isActive !== false,
+            const rawName = String(r.name || "").trim();
+            const rawRemarks = r.remarks ? String(r.remarks).trim() : null;
+            const govtFeeNum = Number(r.govtFee) || 0;
+            const profFeeNum = Number(r.profFee) || 0;
+            const calculatedOutsource = govtFeeNum + profFeeNum;
+            const finalOutsource = Number(r.outsourceCost) > 0 ? Number(r.outsourceCost) : calculatedOutsource;
+            const minPriceNum = Number(r.minimumPrice) || 0;
+            const finalGstRate = r.defaultGstRate !== undefined && r.defaultGstRate !== null && !isNaN(Number(r.defaultGstRate)) ? Number(r.defaultGstRate) : 18;
+
+            const existing = await db.service.findFirst({
+              where: {
+                name: { equals: rawName, mode: "insensitive" },
+                ...(rawRemarks
+                  ? { remarks: { equals: rawRemarks, mode: "insensitive" } }
+                  : { OR: [{ remarks: null }, { remarks: "" }] }),
               },
             });
+
+            if (existing) {
+              await db.service.update({
+                where: { id: existing.id },
+                data: {
+                  name: rawName,
+                  code: r.code ? String(r.code).trim() : existing.code,
+                  minimumPrice: new Prisma.Decimal(minPriceNum),
+                  govtFee: new Prisma.Decimal(govtFeeNum),
+                  profFee: new Prisma.Decimal(profFeeNum),
+                  outsourceCost: new Prisma.Decimal(finalOutsource),
+                  outsourcePrice: new Prisma.Decimal(finalOutsource),
+                  remarks: rawRemarks,
+                  sacCode: r.sacCode ? String(r.sacCode).trim() : existing.sacCode,
+                  defaultGstRate: finalGstRate,
+                  description: r.description ? String(r.description).trim() : existing.description,
+                  isActive: r.isActive !== false,
+                },
+              });
+            } else {
+              await db.service.create({
+                data: {
+                  name: rawName,
+                  code: r.code ? String(r.code).trim() : null,
+                  minimumPrice: new Prisma.Decimal(minPriceNum),
+                  govtFee: new Prisma.Decimal(govtFeeNum),
+                  profFee: new Prisma.Decimal(profFeeNum),
+                  outsourceCost: new Prisma.Decimal(finalOutsource),
+                  outsourcePrice: new Prisma.Decimal(finalOutsource),
+                  remarks: rawRemarks,
+                  sacCode: r.sacCode ? String(r.sacCode).trim() : null,
+                  defaultGstRate: finalGstRate,
+                  description: r.description ? String(r.description).trim() : null,
+                  isActive: r.isActive !== false,
+                },
+              });
+            }
             createdCount++;
           } catch (e: any) {
             executionErrors.push(`Row ${i + 1} (${r.name}): ${e.message}`);

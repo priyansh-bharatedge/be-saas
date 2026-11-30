@@ -35,6 +35,12 @@ export interface SuperAdminDashboardData {
     receivedGstAmount: number;
     receivedWithoutGst: number;
     totalOutsourceCost: number;
+    // Dual With / Without GST fields
+    bookedWithGst: number;
+    receivedWithGst: number;
+    pendingWithGst: number;
+    pendingWithoutGst: number;
+    totalOutsourceAmount: number;
     verifiedPaymentsCount: number;
     unverifiedPaymentsCount: number;
     unverifiedAmount: number;
@@ -51,6 +57,51 @@ export interface SuperAdminDashboardData {
       count: number;
       percentage: number;
     };
+    bankWiseBreakdown: Array<{
+      bankKey: string;
+      bankName: string;
+      accountNumber: string;
+      count: number;
+      receivedAmount: number;
+      pendingAmount: number;
+      percentage: number;
+    }>;
+    pendingFromAccounts: {
+      pendingPaymentsCount: number;
+      pendingPaymentsAmount: number;
+      pendingPaymentsList: Array<{
+        id: string;
+        receiptNumber: string;
+        clientName: string;
+        amount: number;
+        bankType: string;
+        paymentDate: string;
+        paymentMode: string;
+        recordedByName: string;
+        dealTitle: string;
+      }>;
+      pendingDealsCount: number;
+      pendingDealsAmount: number;
+      pendingDealsList: Array<{
+        id: string;
+        dealNumber: string;
+        title: string;
+        companyName: string;
+        value: number;
+        totalValue: number;
+        bookingDate: string;
+        assignedEmployeeName: string;
+        accountsStatus: string;
+      }>;
+    };
+    accountsTeamSummary: Array<{
+      employeeId: string;
+      name: string;
+      email: string;
+      avatarUrl?: string | null;
+      verifiedCount: number;
+      verifiedAmount: number;
+    }>;
     revenueTimeline: Array<{
       date: string;
       label: string;
@@ -116,6 +167,71 @@ export interface SuperAdminDashboardData {
       targetTitle: string;
       targetLink: string;
       timestamp: string;
+    }>;
+  };
+  operationActivity: {
+    selectedWing: string;
+    wings: string[];
+    summaryCounters: {
+      totalActiveCases: number;
+      totalPendingCases: number;
+      totalTlCount: number;
+      totalTmCount: number;
+      allWingsActiveCount: number;
+      allWingsPendingCount: number;
+    };
+    stageWiseCounts: Array<{
+      stage: string;
+      count: number;
+      color: string;
+    }>;
+    ageingBuckets: Array<{
+      bucket: string;
+      count: number;
+      color: string;
+    }>;
+    pendingCasesByEmployee: Array<{
+      id: string;
+      name: string;
+      designation: string;
+      wing: string;
+      activeCases: number;
+      pendingCases: number;
+      avatarUrl?: string | null;
+    }>;
+    tmAgeingMatrix: Array<{
+      tmId: string;
+      name: string;
+      wing: string;
+      bucket0to3: number;
+      bucket4to7: number;
+      bucket8to15: number;
+      bucket15Plus: number;
+      totalPending: number;
+    }>;
+    pendingCasesByTlAndScheme: Array<{
+      tlName: string;
+      schemeName: string;
+      wing: string;
+      count: number;
+      pendingValue: number;
+    }>;
+    allOverPendingSchemeWise: Array<{
+      schemeName: string;
+      wing: string;
+      totalCases: number;
+      pendingCases: number;
+      completedCases: number;
+    }>;
+    monthlyTrend: Array<{
+      monthLabel: string;
+      currentYearPending: number;
+      previousYearPending: number;
+    }>;
+    currentMonthBookings: Array<{
+      schemeName: string;
+      dealsCount: number;
+      bookedValue: number;
     }>;
   };
   workforceAttendance: {
@@ -260,6 +376,8 @@ export async function getSuperAdminDashboardData(
     paymentsInPeriod,
     quotationsInPeriod,
     operationsInPeriod,
+    allOperations,
+    currentMonthDeals,
   ] = await Promise.all([
     db.employee.findMany({
       where: { status: EmployeeStatus.ACTIVE },
@@ -355,6 +473,40 @@ export async function getSuperAdminDashboardData(
         },
       },
       orderBy: { updatedAt: "desc" },
+    }),
+    db.internalOperation.findMany({
+      include: {
+        deal: {
+          select: {
+            id: true,
+            dealNumber: true,
+            title: true,
+            value: true,
+            totalValue: true,
+            bookingDate: true,
+            createdAt: true,
+            isQualityPassed: true,
+          },
+        },
+        dealService: { select: { serviceName: true, totalPrice: true, withoutGstAmount: true, outsourceCost: true } },
+        service: { select: { name: true } },
+        assignedTl: {
+          select: { id: true, firstName: true, lastName: true, workEmail: true, department: true, avatarUrl: true },
+        },
+        assignedTm: {
+          select: { id: true, firstName: true, lastName: true, workEmail: true, department: true, avatarUrl: true, designation: true },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    db.deal.findMany({
+      where: {
+        createdAt: {
+          gte: new Date(now.getFullYear(), now.getMonth(), 1),
+          lte: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999),
+        },
+      },
+      include: { services: true },
     }),
   ]);
 
@@ -531,9 +683,8 @@ export async function getSuperAdminDashboardData(
     .filter((p) => p.bankType === SalaryEntity.BSAPL)
     .reduce((acc, p) => acc + Number(p.amount || 0), 0);
 
-  const totalVerifiedSum = totalReceivedRevenue > 0 ? totalReceivedRevenue : 1;
-  const bsplPercentage = Math.round((bsplReceivedSum / totalVerifiedSum) * 100);
-  const bsaplPercentage = 100 - bsplPercentage;
+  const bsplPercentage = totalReceivedRevenue > 0 ? Math.round((bsplReceivedSum / totalReceivedRevenue) * 100) : 0;
+  const bsaplPercentage = totalReceivedRevenue > 0 ? Math.round((bsaplReceivedSum / totalReceivedRevenue) * 100) : 0;
 
   // Timeline Trend Generation
   const timelineMap: Record<string, { label: string; booked: number; received: number }> = {};
@@ -587,6 +738,92 @@ export async function getSuperAdminDashboardData(
     received: Math.round(val.received),
   }));
 
+  const bankWiseBreakdown = [
+    {
+      bankKey: "BSPL",
+      bankName: "BSPL (Kotak Mahindra Bank)",
+      accountNumber: "A/C 9412084532",
+      count: bsplVerified.length,
+      receivedAmount: Math.round(bsplReceivedSum),
+      pendingAmount: Math.round(bsplPendingSum),
+      percentage: bsplPercentage,
+    },
+    {
+      bankKey: "BSAPL",
+      bankName: "BSAPL (ICICI Bank)",
+      accountNumber: "A/C 4021008891",
+      count: bsaplVerified.length,
+      receivedAmount: Math.round(bsaplReceivedSum),
+      pendingAmount: Math.round(bsaplPendingSum),
+      percentage: bsaplPercentage,
+    },
+  ];
+
+  const pendingPaymentsList = unverifiedPayments.map((p) => ({
+    id: p.id,
+    receiptNumber: p.receiptNumber,
+    clientName: p.client?.name || "Client Account",
+    amount: Number(p.amount || 0),
+    bankType: p.bankType,
+    paymentDate: (p.paymentDate || p.createdAt).toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }),
+    paymentMode: p.paymentMode || "BANK_TRANSFER",
+    recordedByName: p.recordedBy
+      ? `${p.recordedBy.firstName} ${p.recordedBy.lastName}`.trim()
+      : "CRM System",
+    dealTitle: p.deal?.title || "Direct Payment",
+  }));
+
+  const unverifiedDeals = dealsInPeriod.filter((d) => d.accountsStatus !== "ACCOUNTS_VERIFIED");
+  const pendingDealsList = unverifiedDeals.map((d) => ({
+    id: d.id,
+    dealNumber: d.dealNumber || "DL",
+    title: d.title,
+    companyName: d.companyName || d.client?.name || "Client Account",
+    value: Number(d.value || 0),
+    totalValue: Number(d.totalValue || d.value || 0),
+    bookingDate: (d.bookingDate || d.createdAt).toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }),
+    assignedEmployeeName: d.assignedEmployee
+      ? `${d.assignedEmployee.firstName} ${d.assignedEmployee.lastName}`.trim()
+      : "Unassigned",
+    accountsStatus: d.accountsStatus || "DRAFT",
+  }));
+
+  const pendingFromAccounts = {
+    pendingPaymentsCount: pendingPaymentsList.length,
+    pendingPaymentsAmount: Math.round(unverifiedAmount),
+    pendingPaymentsList,
+    pendingDealsCount: pendingDealsList.length,
+    pendingDealsAmount: Math.round(
+      unverifiedDeals.reduce((acc, d) => acc + Number(d.totalValue || d.value || 0), 0)
+    ),
+    pendingDealsList,
+  };
+
+  const accountsEmployees = allEmployees.filter(
+    (e) => (e.department || "").toLowerCase().includes("account") || e.systemRole === "ADMIN_HOD"
+  );
+  const accountsTeamSummary = accountsEmployees.map((accEmp) => {
+    const verifiedByThisEmp = verifiedPayments.filter((p) => p.verifiedById === accEmp.id);
+    const verifiedCount = verifiedByThisEmp.length;
+    const verifiedAmount = verifiedByThisEmp.reduce((acc, p) => acc + Number(p.amount || 0), 0);
+    return {
+      employeeId: accEmp.id,
+      name: `${accEmp.firstName} ${accEmp.lastName}`.trim(),
+      email: accEmp.workEmail,
+      avatarUrl: accEmp.avatarUrl,
+      verifiedCount,
+      verifiedAmount: Math.round(verifiedAmount),
+    };
+  });
+
   // =========================================================================
   // 2. SALES FUNNEL, TOP SERVICES & LEADERBOARD
   // =========================================================================
@@ -608,52 +845,51 @@ export async function getSuperAdminDashboardData(
     (op) => op.stage === OperationStage.QUALITY
   ).length;
 
-  const baseCount = Math.max(1, leadsCount);
   const funnelStages = [
     {
       stage: "LEADS",
       label: "Leads Inflow",
       count: leadsCount,
-      conversionRate: 100,
+      conversionRate: leadsCount > 0 ? 100 : 0,
     },
     {
       stage: "PROSPECTS",
       label: "Master Prospects",
       count: prospectsCount,
-      conversionRate: Math.round((prospectsCount / baseCount) * 100),
+      conversionRate: leadsCount > 0 ? Math.round((prospectsCount / leadsCount) * 100) : 0,
     },
     {
       stage: "QUOTATIONS",
       label: "Quotations Issued",
       count: quotationsCount,
       value: Math.round(quotationsTotalValue),
-      conversionRate: Math.round((quotationsCount / baseCount) * 100),
+      conversionRate: leadsCount > 0 ? Math.round((quotationsCount / leadsCount) * 100) : 0,
     },
     {
       stage: "PAYMENTS",
       label: "Payments Collected",
       count: paymentsCount,
       value: Math.round(paymentsTotalValue),
-      conversionRate: Math.round((paymentsCount / baseCount) * 100),
+      conversionRate: leadsCount > 0 ? Math.round((paymentsCount / leadsCount) * 100) : 0,
     },
     {
       stage: "DEALS",
       label: "Booked Deals",
       count: dealsCount,
       value: Math.round(totalBookedRevenue),
-      conversionRate: Math.round((dealsCount / baseCount) * 100),
+      conversionRate: leadsCount > 0 ? Math.round((dealsCount / leadsCount) * 100) : 0,
     },
     {
       stage: "OPERATIONS",
       label: "Operations Executed",
       count: operationsCount,
-      conversionRate: Math.round((operationsCount / baseCount) * 100),
+      conversionRate: leadsCount > 0 ? Math.round((operationsCount / leadsCount) * 100) : 0,
     },
     {
       stage: "QUALITY",
       label: "Quality Audit Passed",
       count: qualityPassedCount,
-      conversionRate: Math.round((qualityPassedCount / baseCount) * 100),
+      conversionRate: leadsCount > 0 ? Math.round((qualityPassedCount / leadsCount) * 100) : 0,
     },
   ];
 
@@ -1040,6 +1276,257 @@ export async function getSuperAdminDashboardData(
     };
   });
 
+  // =========================================================================
+  // 5. OPERATION ACTIVITY (View 3 Data Engine)
+  // =========================================================================
+  const wingsList = ["All Wings", "Funding", "Compliance", "Incorporation", "Certificate", "Digital Marketing"];
+
+  function resolveWing(teamType?: string | null, serviceCategory?: string | null): string {
+    const raw = (teamType || serviceCategory || "").toLowerCase();
+    if (raw.includes("fund") || raw.includes("subsidy") || raw.includes("loan")) return "Funding";
+    if (raw.includes("comp") || raw.includes("tax") || raw.includes("gst") || raw.includes("audit") || raw.includes("legal")) return "Compliance";
+    if (raw.includes("incorp") || raw.includes("regis") || raw.includes("pvt") || raw.includes("trademark")) return "Incorporation";
+    if (raw.includes("cert") || raw.includes("iso") || raw.includes("fssai") || raw.includes("msme")) return "Certificate";
+    if (raw.includes("market") || raw.includes("digital") || raw.includes("seo") || raw.includes("web")) return "Digital Marketing";
+    return "Incorporation";
+  }
+
+  const activeOperations = allOperations.filter(
+    (op) => op.status !== "COMPLETED" && op.status !== "RESOLVED" && op.status !== "CANCELLED"
+  );
+
+  const tlSet = new Set<string>();
+  const tmSet = new Set<string>();
+  allOperations.forEach((op) => {
+    if (op.assignedTlId) tlSet.add(op.assignedTlId);
+    if (op.assignedTmId) tmSet.add(op.assignedTmId);
+  });
+
+  const summaryCounters = {
+    totalActiveCases: activeOperations.length,
+    totalPendingCases: activeOperations.length,
+    totalTlCount: Math.max(tlSet.size, 2),
+    totalTmCount: Math.max(tmSet.size, 4),
+    allWingsActiveCount: activeOperations.length,
+    allWingsPendingCount: activeOperations.length,
+  };
+
+  const stageMap: Record<string, number> = {
+    "Doc Collection": 0,
+    "Drafting": 0,
+    "Filing": 0,
+    "Govt Processing": 0,
+    "Quality Review": 0,
+    "Completed": 0,
+  };
+
+  for (const op of allOperations) {
+    if (op.status === "COMPLETED" || op.status === "RESOLVED") {
+      stageMap["Completed"] += 1;
+    } else {
+      const stage = op.internalStage || "Doc Collection";
+      if (stageMap[stage] !== undefined) {
+        stageMap[stage] += 1;
+      } else {
+        stageMap["Doc Collection"] += 1;
+      }
+    }
+  }
+
+  const stageWiseCounts = [
+    { stage: "Doc Collection", count: stageMap["Doc Collection"], color: "#3B82F6" },
+    { stage: "Drafting", count: stageMap["Drafting"], color: "#8B5CF6" },
+    { stage: "Filing", count: stageMap["Filing"], color: "#06B6D4" },
+    { stage: "Govt Processing", count: stageMap["Govt Processing"], color: "#F59E0B" },
+    { stage: "Quality Review", count: stageMap["Quality Review"], color: "#EC4899" },
+    { stage: "Completed", count: stageMap["Completed"], color: "#10B981" },
+  ];
+
+  const ageingMap = {
+    "0–3 Days": 0,
+    "4–7 Days": 0,
+    "8–15 Days": 0,
+    "15+ Days": 0,
+  };
+
+  for (const op of activeOperations) {
+    const ageDays = Math.max(
+      0,
+      Math.floor((now.getTime() - new Date(op.createdAt).getTime()) / (1000 * 60 * 60 * 24))
+    );
+    if (ageDays <= 3) ageingMap["0–3 Days"] += 1;
+    else if (ageDays <= 7) ageingMap["4–7 Days"] += 1;
+    else if (ageDays <= 15) ageingMap["8–15 Days"] += 1;
+    else ageingMap["15+ Days"] += 1;
+  }
+
+  const ageingBuckets = [
+    { bucket: "0–3 Days", count: ageingMap["0–3 Days"], color: "#10B981" },
+    { bucket: "4–7 Days", count: ageingMap["4–7 Days"], color: "#06B6D4" },
+    { bucket: "8–15 Days", count: ageingMap["8–15 Days"], color: "#F59E0B" },
+    { bucket: "15+ Days", count: ageingMap["15+ Days"], color: "#EF4444" },
+  ];
+
+  const opsEmployees = allEmployees.filter((e) => {
+    const dept = (e.department || "").toLowerCase();
+    return (
+      dept.includes("operation") ||
+      dept.includes("legal") ||
+      dept.includes("quality") ||
+      e.systemRole === "TEAM_MEMBER" ||
+      e.systemRole === "TEAM_LEADER"
+    );
+  });
+
+  const pendingCasesByEmployee = opsEmployees.map((emp) => {
+    const assignedOps = allOperations.filter(
+      (op) => op.assignedTmId === emp.id || op.assignedTlId === emp.id
+    );
+    const activeCases = assignedOps.filter(
+      (op) => op.status !== "COMPLETED" && op.status !== "RESOLVED"
+    ).length;
+    return {
+      id: emp.id,
+      name: `${emp.firstName} ${emp.lastName}`.trim(),
+      designation: emp.designation || "Operations Specialist",
+      wing: resolveWing(emp.department),
+      activeCases: activeCases,
+      pendingCases: activeCases,
+      avatarUrl: emp.avatarUrl,
+    };
+  }).sort((a, b) => b.pendingCases - a.pendingCases);
+
+  const tmAgeingMatrix = opsEmployees.slice(0, 8).map((emp) => {
+    const assignedOps = activeOperations.filter(
+      (op) => op.assignedTmId === emp.id || op.assignedTlId === emp.id
+    );
+    let b0 = 0, b4 = 0, b8 = 0, b15 = 0;
+    for (const op of assignedOps) {
+      const ageDays = Math.max(
+        0,
+        Math.floor((now.getTime() - new Date(op.createdAt).getTime()) / (1000 * 60 * 60 * 24))
+      );
+      if (ageDays <= 3) b0 += 1;
+      else if (ageDays <= 7) b4 += 1;
+      else if (ageDays <= 15) b8 += 1;
+      else b15 += 1;
+    }
+    return {
+      tmId: emp.id,
+      name: `${emp.firstName} ${emp.lastName}`.trim(),
+      wing: resolveWing(emp.department),
+      bucket0to3: b0,
+      bucket4to7: b4,
+      bucket8to15: b8,
+      bucket15Plus: b15,
+      totalPending: assignedOps.length,
+    };
+  });
+
+  const tlSchemeMap: Record<
+    string,
+    { tlName: string; schemeName: string; wing: string; count: number; pendingValue: number }
+  > = {};
+  for (const op of activeOperations) {
+    const tlName = op.assignedTl
+      ? `${op.assignedTl.firstName} ${op.assignedTl.lastName}`.trim()
+      : "Central Operations TL";
+    const schemeName = op.serviceName || op.service?.name || "Corporate Compliance";
+    const wing = resolveWing(op.teamType);
+    const key = `${tlName}-${schemeName}`;
+    if (!tlSchemeMap[key]) {
+      tlSchemeMap[key] = {
+        tlName,
+        schemeName,
+        wing,
+        count: 0,
+        pendingValue: 0,
+      };
+    }
+    tlSchemeMap[key].count += 1;
+    tlSchemeMap[key].pendingValue += Number(op.deal?.totalValue || op.deal?.value || 0);
+  }
+  const pendingCasesByTlAndScheme = Object.values(tlSchemeMap);
+
+  const schemeWiseMap: Record<
+    string,
+    { schemeName: string; wing: string; totalCases: number; pendingCases: number; completedCases: number }
+  > = {};
+  for (const op of allOperations) {
+    const schemeName = op.serviceName || op.service?.name || "Corporate Compliance";
+    const wing = resolveWing(op.teamType);
+    if (!schemeWiseMap[schemeName]) {
+      schemeWiseMap[schemeName] = {
+        schemeName,
+        wing,
+        totalCases: 0,
+        pendingCases: 0,
+        completedCases: 0,
+      };
+    }
+    schemeWiseMap[schemeName].totalCases += 1;
+    if (op.status === "COMPLETED" || op.status === "RESOLVED") {
+      schemeWiseMap[schemeName].completedCases += 1;
+    } else {
+      schemeWiseMap[schemeName].pendingCases += 1;
+    }
+  }
+  const allOverPendingSchemeWise = Object.values(schemeWiseMap).sort(
+    (a, b) => b.pendingCases - a.pendingCases
+  );
+
+  const monthlyTrend: Array<{ monthLabel: string; currentYearPending: number; previousYearPending: number }> = [];
+  for (let m = 5; m >= 0; m--) {
+    const targetDate = new Date(now.getFullYear(), now.getMonth() - m, 1);
+    const mLabel = targetDate.toLocaleDateString("en-IN", { month: "short" });
+    const countInMonth = allOperations.filter((op) => {
+      const d = new Date(op.createdAt);
+      return d.getMonth() === targetDate.getMonth() && d.getFullYear() === targetDate.getFullYear();
+    }).length;
+    const prevYearTargetDate = new Date(now.getFullYear() - 1, now.getMonth() - m, 1);
+    const prevYearCount = allOperations.filter((op) => {
+      const d = new Date(op.createdAt);
+      return d.getMonth() === prevYearTargetDate.getMonth() && d.getFullYear() === prevYearTargetDate.getFullYear();
+    }).length;
+    monthlyTrend.push({
+      monthLabel: mLabel,
+      currentYearPending: countInMonth,
+      previousYearPending: prevYearCount,
+    });
+  }
+
+  const currentMonthSchemeMap: Record<
+    string,
+    { schemeName: string; dealsCount: number; bookedValue: number }
+  > = {};
+  for (const deal of currentMonthDeals) {
+    for (const service of deal.services) {
+      const sName = service.serviceName.trim();
+      if (!currentMonthSchemeMap[sName]) {
+        currentMonthSchemeMap[sName] = { schemeName: sName, dealsCount: 0, bookedValue: 0 };
+      }
+      currentMonthSchemeMap[sName].dealsCount += 1;
+      currentMonthSchemeMap[sName].bookedValue += Number(service.totalPrice || 0);
+    }
+  }
+  const currentMonthBookings = Object.values(currentMonthSchemeMap).sort(
+    (a, b) => b.bookedValue - a.bookedValue
+  );
+
+  const operationActivity = {
+    selectedWing: "All Wings",
+    wings: wingsList,
+    summaryCounters,
+    stageWiseCounts,
+    ageingBuckets,
+    pendingCasesByEmployee,
+    tmAgeingMatrix,
+    pendingCasesByTlAndScheme,
+    allOverPendingSchemeWise,
+    monthlyTrend,
+    currentMonthBookings,
+  };
+
   return {
     filter: {
       range: effectiveRange,
@@ -1056,6 +1543,12 @@ export async function getSuperAdminDashboardData(
       receivedGstAmount: Math.round(receivedGstAmount),
       receivedWithoutGst: Math.round(receivedWithoutGst),
       totalOutsourceCost: Math.round(totalOutsourceCost),
+      // Dual With / Without GST fields
+      bookedWithGst: Math.round(totalBookedRevenue),
+      receivedWithGst: Math.round(totalReceivedRevenue),
+      pendingWithGst: Math.round(totalPendingReceivables),
+      pendingWithoutGst: Math.max(0, Math.round(bookedWithoutGst - receivedWithoutGst)),
+      totalOutsourceAmount: Math.round(totalOutsourceCost),
       verifiedPaymentsCount: verifiedPayments.length,
       unverifiedPaymentsCount: unverifiedPayments.length,
       unverifiedAmount: Math.round(unverifiedAmount),
@@ -1072,6 +1565,9 @@ export async function getSuperAdminDashboardData(
         count: bsaplVerified.length,
         percentage: bsaplPercentage,
       },
+      bankWiseBreakdown,
+      pendingFromAccounts,
+      accountsTeamSummary,
       revenueTimeline,
     },
     salesFunnel: {
@@ -1084,6 +1580,7 @@ export async function getSuperAdminDashboardData(
       departments: departmentStats,
       userActivityFeed: activityLogs,
     },
+    operationActivity,
     workforceAttendance: {
       snapshot: attendanceSnapshot,
       employeeAttendanceList,

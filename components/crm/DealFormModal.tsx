@@ -433,13 +433,14 @@ export default function DealFormModal({
     if (!s) return;
 
     const minPrice = s.minimumPrice || 10000;
-    const outsource = s.outsourcePrice || 0;
+    const outsource = s.outsourceCost ?? s.outsourcePrice ?? ((s.govtFee || 0) + (s.profFee || 0));
     const gstRate = 0.18;
     const gstAmt = Math.round(minPrice * gstRate * 100) / 100;
     const totAmt = Math.round((minPrice + gstAmt) * 100) / 100;
+    const displayName = s.remarks ? `${s.name} — ${s.remarks}` : s.name;
 
     setValue(`services.${index}.serviceId`, s.id);
-    setValue(`services.${index}.serviceName`, s.name);
+    setValue(`services.${index}.serviceName`, displayName);
     setValue(`services.${index}.minimumPrice`, minPrice);
     setValue(`services.${index}.outsourceCost`, outsource);
     setValue(`services.${index}.totalAmount`, totAmt);
@@ -996,7 +997,7 @@ export default function DealFormModal({
                           </option>
                           {masterData.services.map((s) => (
                             <option key={s.id} value={s.id}>
-                              {s.name} (Min: ₹{s.minimumPrice})
+                              {s.remarks ? `${s.name} — ${s.remarks}` : s.name} (Min: ₹{s.minimumPrice})
                             </option>
                           ))}
                         </select>

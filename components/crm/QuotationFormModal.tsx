@@ -283,9 +283,10 @@ export default function QuotationFormModal({
     const gstRate = (selected.defaultGstRate || 18) / 100;
     const gstAmt = Math.round(basePrice * gstRate * 100) / 100;
     const totalAmt = Math.round((basePrice + gstAmt) * 100) / 100;
+    const displayName = selected.remarks ? `${selected.name} — ${selected.remarks}` : selected.name;
 
     setValue(`services.${index}.serviceId`, selected.id);
-    setValue(`services.${index}.serviceName`, selected.name);
+    setValue(`services.${index}.serviceName`, displayName);
     setValue(`services.${index}.withoutGstAmount`, basePrice);
     setValue(`services.${index}.gstAmount`, gstAmt);
     setValue(`services.${index}.totalAmount`, totalAmt);
@@ -563,7 +564,7 @@ export default function QuotationFormModal({
                           </option>
                           {masterData.services.map((s) => (
                             <option key={s.id} value={s.id}>
-                              {s.name} (₹{s.minimumPrice})
+                              {s.remarks ? `${s.name} — ${s.remarks}` : s.name} (₹{s.minimumPrice})
                             </option>
                           ))}
                         </select>
