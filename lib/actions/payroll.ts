@@ -1,23 +1,76 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter } from "@/lib/auth/rbac";
 import {
   PayrollPaymentStatus,
   NotificationType,
-  ReimbursementStatus,
-  HrmsWorkflowModule,
-  WorkflowTriggerAction,
 } from "@prisma/client";
-import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
-import { evaluateHrmsWorkflow } from "@/lib/hrms/workflow-engine";
+import { createNotification } from "@/lib/actions/notifications";
+import {
+  getOrCreatePayrollConfig,
+  runMonthlyPayrollEngine,
+} from "@/lib/hrms/payroll-engine";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
   data?: T;
   error?: string;
+}
+
+const payrollConfigSchema = z.object({
+  minDailyTtMinutes: z.coerce.number().min(0).max(1440),
+  minMonthlyTtMinutes: z.coerce.number().min(0).max(40000),
+  ttPenaltyRatePerMinute: z.coerce.number().min(0).max(5000),
+  shortfallDeductionPercentage: z.coerce.number().min(0).max(100),
+  professionalTax: z.coerce.number().min(0).max(5000),
+});
+
+const employeeSalarySchema = z.object({
+  employeeId: z.string().uuid(),
+  fixedSalary: z.coerce.number().min(0),
+  variableSalary: z.coerce.number().min(0),
+});
+
+function serializePayrollRecord(r: any) {
+  return {
+    id: r.id,
+    employeeDbId: r.employeeId,
+    employeeName: r.employee
+      ? `${r.employee.firstName} ${r.employee.lastName}`
+      : undefined,
+    employeeId: r.employee?.employeeId,
+    department: r.employee?.department,
+    designation: r.employee?.designation,
+    branch: r.employee?.branch,
+    pfApplicable: r.employee?.pfApplicable,
+    pfNumber: r.employee?.pfNumber,
+    bankDetails: r.employee?.bankName
+      ? `${r.employee.bankName} (${(r.employee.bankAccountNumber || "").slice(-4)})`
+      : undefined,
+    month: r.month,
+    year: r.year,
+    baseSalary: Number(r.baseSalary || 0),
+    fixedPay: Number(r.fixedPay || 0),
+    variablePay: Number(r.variablePay || 0),
+    attendanceDeduction: Number(r.attendanceDeduction || 0),
+    ttDeduction: Number(r.ttDeduction || 0),
+    shortfallDeduction: Number(r.shortfallDeduction || 0),
+    pfDeduction: Number(r.pfDeduction || 0),
+    professionalTax: Number(r.professionalTax ?? 200),
+    deductions: Number(r.deductions || 0),
+    reimbursementsAdded: Number(r.reimbursementsAdded || 0),
+    netPayable: Number(r.netPayable || 0),
+    breakdown: r.breakdown || null,
+    paymentStatus: r.paymentStatus,
+    paidAt: r.paidAt?.toISOString() || null,
+    paymentReference: r.remarks,
+    payslipUrl: r.payslipUrl,
+    createdAt: r.createdAt.toISOString(),
+  };
 }
 
 /**
@@ -31,24 +84,27 @@ export async function getMyPayrollsAction(): Promise<ActionResult<any[]>> {
     const records = await db.payrollRecord.findMany({
       where: { employeeId: user.id },
       orderBy: [{ year: "desc" }, { month: "desc" }],
+      include: {
+        employee: {
+          select: {
+            firstName: true,
+            lastName: true,
+            employeeId: true,
+            department: true,
+            designation: true,
+            branch: true,
+            pfApplicable: true,
+            pfNumber: true,
+            bankName: true,
+            bankAccountNumber: true,
+          },
+        },
+      },
     });
 
     return {
       success: true,
-      data: records.map((r) => ({
-        id: r.id,
-        month: r.month,
-        year: r.year,
-        baseSalary: r.baseSalary,
-        deductions: r.deductions,
-        reimbursementsAdded: r.reimbursementsAdded,
-        netPayable: r.netPayable,
-        paymentStatus: r.paymentStatus,
-        paidAt: r.paidAt?.toISOString() || null,
-        paymentReference: r.remarks,
-        payslipUrl: r.payslipUrl,
-        createdAt: r.createdAt.toISOString(),
-      })),
+      data: records.map(serializePayrollRecord),
     };
   } catch (error) {
     console.error("Error fetching my payroll:", error);
@@ -74,17 +130,20 @@ export async function getAllPayrollsAction(params: {
 
     const scope = await getScopeFilter(user, "hrms");
     if (!scope.isHrAdmin && !scope.isSuperAdmin) {
-      return { success: false, error: "Access Denied: Only HR Admin and Super Admin can access payroll desk." };
+      return {
+        success: false,
+        error: "Access Denied: Only HR Admin and Super Admin can access payroll desk.",
+      };
     }
 
-    const where: any = {};
+    const where: Record<string, unknown> = {};
     if (params.month) where.month = Number(params.month);
     if (params.year) where.year = Number(params.year);
     if (params.status && params.status !== "ALL") {
       where.paymentStatus = params.status as PayrollPaymentStatus;
     }
     if (params.department && params.department !== "ALL") {
-      where.employee = { department: params.department };
+      where.employee = { department: { contains: params.department, mode: "insensitive" } };
     }
 
     const records = await db.payrollRecord.findMany({
@@ -98,6 +157,9 @@ export async function getAllPayrollsAction(params: {
             employeeId: true,
             department: true,
             designation: true,
+            branch: true,
+            pfApplicable: true,
+            pfNumber: true,
             bankAccountNumber: true,
             bankName: true,
             ifscCode: true,
@@ -108,25 +170,7 @@ export async function getAllPayrollsAction(params: {
 
     return {
       success: true,
-      data: records.map((r) => ({
-        id: r.id,
-        employeeName: `${r.employee.firstName} ${r.employee.lastName}`,
-        employeeId: r.employee.employeeId,
-        department: r.employee.department,
-        designation: r.employee.designation,
-        bankDetails: `${r.employee.bankName} (${r.employee.bankAccountNumber.slice(-4)})`,
-        month: r.month,
-        year: r.year,
-        baseSalary: r.baseSalary,
-        deductions: r.deductions,
-        reimbursementsAdded: r.reimbursementsAdded,
-        netPayable: r.netPayable,
-        paymentStatus: r.paymentStatus,
-        paidAt: r.paidAt?.toISOString() || null,
-        paymentReference: r.remarks,
-        payslipUrl: r.payslipUrl,
-        createdAt: r.createdAt.toISOString(),
-      })),
+      data: records.map(serializePayrollRecord),
     };
   } catch (error) {
     console.error("Error fetching all payrolls:", error);
@@ -138,7 +182,189 @@ export async function getAllPayrollsAction(params: {
 }
 
 /**
- * Bulk Generates Monthly Payroll for all active employees
+ * Fetches Payroll Rules Configuration & Active Staff Salary Structure (HR Admin / Super Admin)
+ */
+export async function getPayrollRulesAndSalariesAction(): Promise<
+  ActionResult<{
+    config: {
+      id: string;
+      minDailyTtMinutes: number;
+      minMonthlyTtMinutes: number;
+      ttPenaltyRatePerMinute: number;
+      shortfallDeductionPercentage: number;
+      professionalTax: number;
+    };
+    staffSalaries: {
+      id: string;
+      employeeId: string;
+      name: string;
+      department: string;
+      designation: string;
+      branch: string;
+      fixedSalary: number;
+      variableSalary: number;
+      pfApplicable: boolean;
+      pfNumber: string | null;
+    }[];
+  }>
+> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const scope = await getScopeFilter(user, "hrms");
+    if (!scope.isHrAdmin && !scope.isSuperAdmin) {
+      return { success: false, error: "Access Denied." };
+    }
+
+    const [config, staff] = await Promise.all([
+      getOrCreatePayrollConfig(),
+      db.employee.findMany({
+        where: { status: "ACTIVE" },
+        select: {
+          id: true,
+          employeeId: true,
+          firstName: true,
+          lastName: true,
+          department: true,
+          designation: true,
+          branch: true,
+          fixedSalary: true,
+          variableSalary: true,
+          pfApplicable: true,
+          pfNumber: true,
+        },
+        orderBy: [{ department: "asc" }, { firstName: "asc" }],
+      }),
+    ]);
+
+    return {
+      success: true,
+      data: {
+        config: {
+          id: config.id,
+          minDailyTtMinutes: config.minDailyTtMinutes,
+          minMonthlyTtMinutes: config.minMonthlyTtMinutes,
+          ttPenaltyRatePerMinute: config.ttPenaltyRatePerMinute,
+          shortfallDeductionPercentage: config.shortfallDeductionPercentage,
+          professionalTax: config.professionalTax,
+        },
+        staffSalaries: staff.map((s) => ({
+          id: s.id,
+          employeeId: s.employeeId,
+          name: `${s.firstName} ${s.lastName}`.trim(),
+          department: s.department,
+          designation: s.designation,
+          branch: s.branch,
+          fixedSalary: Number(s.fixedSalary || 0),
+          variableSalary: Number(s.variableSalary || 0),
+          pfApplicable: s.pfApplicable,
+          pfNumber: s.pfNumber,
+        })),
+      },
+    };
+  } catch (error) {
+    console.error("Error fetching payroll rules:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to load payroll configuration.",
+    };
+  }
+}
+
+/**
+ * Updates HR Payroll Rules Configuration (TT thresholds, shortfall %, PT)
+ */
+export async function updatePayrollConfigAction(input: {
+  minDailyTtMinutes: number;
+  minMonthlyTtMinutes: number;
+  ttPenaltyRatePerMinute: number;
+  shortfallDeductionPercentage: number;
+  professionalTax: number;
+}): Promise<ActionResult<{ success: boolean }>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const scope = await getScopeFilter(user, "hrms");
+    if (!scope.isHrAdmin && !scope.isSuperAdmin) {
+      return { success: false, error: "Access Denied." };
+    }
+
+    const parsed = payrollConfigSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid payroll configuration.",
+      };
+    }
+
+    const existing = await getOrCreatePayrollConfig();
+    await db.payrollConfig.update({
+      where: { id: existing.id },
+      data: {
+        ...parsed.data,
+        updatedById: user.id,
+      },
+    });
+
+    revalidatePath("/hrms/payroll");
+    return { success: true, data: { success: true } };
+  } catch (error) {
+    console.error("Error updating payroll config:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to save payroll rules.",
+    };
+  }
+}
+
+/**
+ * Updates an employee's Fixed Salary & Variable Salary structure
+ */
+export async function updateEmployeeSalaryStructureAction(input: {
+  employeeId: string;
+  fixedSalary: number;
+  variableSalary: number;
+}): Promise<ActionResult<{ success: boolean }>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const scope = await getScopeFilter(user, "hrms");
+    if (!scope.isHrAdmin && !scope.isSuperAdmin) {
+      return { success: false, error: "Access Denied." };
+    }
+
+    const parsed = employeeSalarySchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid salary structure.",
+      };
+    }
+
+    await db.employee.update({
+      where: { id: parsed.data.employeeId },
+      data: {
+        fixedSalary: parsed.data.fixedSalary,
+        variableSalary: parsed.data.variableSalary,
+      },
+    });
+
+    revalidatePath("/hrms/payroll");
+    return { success: true, data: { success: true } };
+  } catch (error) {
+    console.error("Error updating employee salary:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to update employee salary.",
+    };
+  }
+}
+
+/**
+ * Bulk Generates / Recalculates Monthly Payroll for all active employees using the Automated Engine
  */
 export async function generateMonthlyPayrollAction(input: {
   month: number;
@@ -153,62 +379,15 @@ export async function generateMonthlyPayrollAction(input: {
       return { success: false, error: "Access Denied." };
     }
 
-    const employees = await db.employee.findMany({
-      where: { status: "ACTIVE" },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        department: true,
-        reimbursements: {
-          where: {
-            status: ReimbursementStatus.APPROVED,
-          },
-          select: { id: true, amount: true },
-        },
-      },
+    const res = await runMonthlyPayrollEngine({
+      month: Number(input.month),
+      year: Number(input.year),
     });
-
-    let count = 0;
-    for (const emp of employees) {
-      // Default base salary calculation (standard ₹35,000 or custom)
-      const baseSalary = 35000;
-      const approvedReimbursements = emp.reimbursements.reduce((sum, r) => sum + r.amount, 0);
-      const deductions = 1800; // Standard PF / PT statutory deduction
-      const netPayable = Math.max(0, baseSalary - deductions + approvedReimbursements);
-
-      await db.payrollRecord.upsert({
-        where: {
-          employeeId_month_year: {
-            employeeId: emp.id,
-            month: input.month,
-            year: input.year,
-          },
-        },
-        update: {
-          baseSalary,
-          deductions,
-          reimbursementsAdded: approvedReimbursements,
-          netPayable,
-        },
-        create: {
-          employeeId: emp.id,
-          month: input.month,
-          year: input.year,
-          baseSalary,
-          deductions,
-          reimbursementsAdded: approvedReimbursements,
-          netPayable,
-          paymentStatus: PayrollPaymentStatus.PENDING,
-        },
-      });
-      count++;
-    }
 
     revalidatePath("/hrms/payroll");
     revalidatePath("/hrms/inbox");
 
-    return { success: true, data: { generatedCount: count } };
+    return { success: true, data: { generatedCount: res.generatedCount } };
   } catch (error) {
     console.error("Error generating monthly payroll:", error);
     return {
@@ -229,6 +408,11 @@ export async function updatePayrollStatusAction(input: {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const scope = await getScopeFilter(user, "hrms");
+    if (!scope.isHrAdmin && !scope.isSuperAdmin) {
+      return { success: false, error: "Access Denied." };
+    }
 
     const record = await db.payrollRecord.findUnique({
       where: { id: input.payrollId },
@@ -251,7 +435,9 @@ export async function updatePayrollStatusAction(input: {
         recipientUserId: record.employeeId,
         recipientEmail: record.employee.workEmail,
         title: `Salary Credited for ${record.month}/${record.year}`,
-        message: `Your net salary of ₹${record.netPayable} for ${record.month}/${record.year} has been credited.${input.paymentReference ? ` Ref: ${input.paymentReference}` : ""}`,
+        message: `Your net salary of ₹${record.netPayable.toLocaleString("en-IN")} for ${record.month}/${record.year} has been credited.${
+          input.paymentReference ? ` Ref: ${input.paymentReference}` : ""
+        }`,
         type: NotificationType.SUCCESS,
         actionUrl: "/hrms/payroll",
       });
@@ -278,7 +464,6 @@ export async function getPriorMonthPendingSalaryAction(): Promise<
 > {
   try {
     const now = new Date();
-    // Prior month calculation
     const priorMonth = now.getMonth() === 0 ? 12 : now.getMonth();
     const priorYear = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
 

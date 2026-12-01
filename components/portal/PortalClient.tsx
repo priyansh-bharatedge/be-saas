@@ -35,6 +35,8 @@ export function PortalClient({ initialUser }: PortalClientProps) {
   const crmAllowed = canAccessModule(user, "crm");
   const hrmsAllowed = canAccessModule(user, "hrms");
   const supportAllowed = canAccessModule(user, "support");
+  const isAdminOrSuperAdmin =
+    user.role === "Admin" || user.systemRole === "SUPER_ADMIN";
 
   const gateways = [
     {
@@ -42,7 +44,7 @@ export function PortalClient({ initialUser }: PortalClientProps) {
       title: "CRM",
       subtitle: "Customer Relationship Management",
       description: "Deals, pipelines, and revenue workflows",
-      href: "/crm",
+      href: isAdminOrSuperAdmin ? "/admin" : "/crm/leads",
       isAllowed: crmAllowed,
       icon: Building2,
       accentColor: "#F0944D", // Brand orange

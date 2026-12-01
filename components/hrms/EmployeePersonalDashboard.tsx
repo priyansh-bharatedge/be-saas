@@ -14,7 +14,11 @@ import {
   ShieldCheck,
   User,
   Users,
+  Cake,
+  PartyPopper,
+  Sparkles,
 } from "lucide-react";
+import type { BirthdayPerson } from "@/lib/hrms/birthdays";
 import PageTransition from "@/components/animations/PageTransition";
 import HoverCard from "@/components/animations/HoverCard";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -73,6 +77,7 @@ interface EmployeePersonalDashboardProps {
   pendingRequestsCount: number;
   recentLeaveRequests: RecentLeaveRequestItem[];
   recentAttendanceLogs: RecentAttendanceItem[];
+  todaysBirthdays?: BirthdayPerson[];
 }
 
 export function EmployeePersonalDashboard({
@@ -86,7 +91,9 @@ export function EmployeePersonalDashboard({
   pendingRequestsCount,
   recentLeaveRequests,
   recentAttendanceLogs,
+  todaysBirthdays = [],
 }: EmployeePersonalDashboardProps) {
+  const isMyBirthdayToday = todaysBirthdays.some((b) => b.id === employee.id);
   // Extract specific leave balances for Paid Leave and Short Leave
   const paidBal = leaveBalances.find((b) => b.leaveType === "PAID_LEAVE")?.remainingDays ?? 12;
   const shortBal = leaveBalances.find((b) => b.leaveType === "SHORT_LEAVE")?.remainingDays ?? 0;
@@ -145,6 +152,79 @@ export function EmployeePersonalDashboard({
   return (
     <PageTransition>
       <div className="space-y-6">
+        {/* Personal Celebratory Birthday Greeting Banner */}
+        {isMyBirthdayToday && (
+          <div className="relative overflow-hidden rounded-[28px] bg-gradient-to-r from-[#F0944D]/20 via-amber-100/70 to-[#ACCAD5]/30 dark:from-[#F0944D]/25 dark:via-amber-900/25 dark:to-[#ACCAD5]/20 border border-[#F0944D]/40 p-5 sm:p-6 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-[#F0944D] to-rose-500 text-white flex items-center justify-center shadow-md shrink-0">
+                  <PartyPopper className="h-6 w-6" />
+                </div>
+                <div>
+                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                    Happy Birthday, {employee.firstName}! 🎂
+                    <Sparkles className="h-4 w-4 text-[#F0944D]" />
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                    Warmest wishes from everyone at BharatEdge Services! Have an extraordinary year ahead.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Today's Birthdays Celebration Card */}
+        {todaysBirthdays.length > 0 && (
+          <div className="rounded-[28px] bg-white/75 dark:bg-slate-900/75 backdrop-blur-xl border border-amber-200/70 dark:border-amber-800/40 shadow-[0_8px_30px_rgba(0,0,0,0.02)] p-5 sm:p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/50 text-[#F0944D] flex items-center justify-center shrink-0">
+                  <Cake className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Today&apos;s Birthdays
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Join us in wishing {todaysBirthdays.length === 1 ? "our colleague" : "our colleagues"} a wonderful birthday!
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {todaysBirthdays.map((person) => (
+                  <div
+                    key={person.id}
+                    className="flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-gradient-to-r from-amber-50/90 to-orange-50/80 dark:from-slate-800 dark:to-slate-800/80 border border-amber-200/70 dark:border-slate-700 text-xs"
+                  >
+                    {person.avatarUrl ? (
+                      <img
+                        src={person.avatarUrl}
+                        alt={person.firstName}
+                        className="h-7 w-7 rounded-full object-cover border border-amber-300"
+                      />
+                    ) : (
+                      <div className="h-7 w-7 rounded-full bg-gradient-to-br from-[#F0944D] to-rose-400 text-white text-[10px] font-bold flex items-center justify-center">
+                        {person.firstName.charAt(0)}
+                        {person.lastName.charAt(0)}
+                      </div>
+                    )}
+                    <div>
+                      <div className="font-bold text-slate-900 dark:text-slate-100 leading-tight">
+                        {person.firstName} {person.lastName}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {person.department} • {person.designation}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* 1. Employee Profile & Shift Summary Header */}
         <div className="rounded-[32px] bg-white/75 backdrop-blur-2xl border border-white/90 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 sm:p-8">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">

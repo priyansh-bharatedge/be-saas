@@ -13,13 +13,15 @@ import {
   Zap,
   Briefcase,
   Users,
+  Monitor,
+  Smartphone,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useIdleTracker } from "@/hooks/useIdleTracker";
 import {
   TodayAttendanceState,
   getTodayAttendanceAction,
-  clockInAction,
   clockOutAction,
   updateTrackerStatusAction,
   startMeetingModeAction,
@@ -46,6 +48,24 @@ export default function ClockWidget({
   );
   const [breakElapsedSeconds, setBreakElapsedSeconds] = useState<number>(0);
   const [showSessionLog, setShowSessionLog] = useState(false);
+  const [isMobileOrTablet, setIsMobileOrTablet] = useState(false);
+
+  // Detect mobile/tablet devices (viewport, coarse touch pointer, or mobile UA)
+  useEffect(() => {
+    const checkDevice = () => {
+      const isSmallViewport = window.innerWidth < 1024;
+      const isCoarsePointer = window.matchMedia("(pointer: coarse)").matches;
+      const isMobileUA =
+        /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk|Kindle/i.test(
+          navigator.userAgent || ""
+        );
+      setIsMobileOrTablet(isSmallViewport || isCoarsePointer || isMobileUA);
+    };
+
+    checkDevice();
+    window.addEventListener("resize", checkDevice);
+    return () => window.removeEventListener("resize", checkDevice);
+  }, []);
 
   // Sync initialData changes
   useEffect(() => {
@@ -70,9 +90,15 @@ export default function ClockWidget({
 
   const currentStatus = data?.currentStatus || "CLOCKED_OUT";
 
-  // Real-time ticking counter (every 1 second when ACTIVE or MEETING_MODE)
+  // Real-time ticking counter (keeps running uninterrupted during ACTIVE, MEETING_MODE, and ON_BREAK)
   useEffect(() => {
-    if (currentStatus !== "ACTIVE" && currentStatus !== "MEETING_MODE") return;
+    if (
+      currentStatus !== "ACTIVE" &&
+      currentStatus !== "MEETING_MODE" &&
+      currentStatus !== "ON_BREAK"
+    ) {
+      return;
+    }
 
     const interval = setInterval(() => {
       setLiveActiveSeconds((prev) => prev + 1);
@@ -174,13 +200,34 @@ export default function ClockWidget({
     onAutoResume: handleAutoResume,
   });
 
-  // Clock In handler
+  // Clock In handler (calls Desktop-enforced API endpoint)
   const handleClockIn = () => {
+    if (isMobileOrTablet) {
+      toast.error("Time Tracker can only be started from a Desktop or Laptop.");
+      return;
+    }
+
     startTransition(async () => {
-      const res = await clockInAction(data?.employeeId || employeeId);
-      if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(res.data.totalActiveSeconds);
+      try {
+        const response = await fetch("/api/hrms/attendance/clock-in", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ employeeId: data?.employeeId || employeeId }),
+        });
+        const res = await response.json();
+        if (response.ok && res.success && res.data) {
+          setData(res.data);
+          setLiveActiveSeconds(res.data.totalActiveSeconds);
+          if (res.data.lateReason) {
+            toast.warning(res.data.lateReason);
+          } else {
+            toast.success("Clocked in successfully.");
+          }
+        } else {
+          toast.error(res.error || "Time Tracker can only be started from a Desktop or Laptop.");
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to clock in.");
       }
     });
   };
@@ -370,14 +417,26 @@ export default function ClockWidget({
         {/* Action Toggle Buttons */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
           {currentStatus === "CLOCKED_OUT" ? (
-            <Button
-              onClick={handleClockIn}
-              disabled={isPending}
-              className="bg-[#588594] hover:bg-[#466C78] text-white shadow-md shadow-[#588594]/20 font-semibold px-6 py-5 rounded-2xl flex items-center justify-center gap-2 text-xs transition-all hover:scale-[1.02] active:scale-[0.98]"
-            >
-              <Play className="h-4 w-4 fill-white" />
-              {isPending ? "Connecting..." : "Clock In for Today"}
-            </Button>
+            <div className="flex flex-col items-stretch sm:items-end gap-2">
+              <Button
+                onClick={handleClockIn}
+                disabled={isPending || isMobileOrTablet}
+                className="bg-[#588594] hover:bg-[#466C78] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white shadow-md shadow-[#588594]/20 font-semibold px-6 py-5 rounded-2xl flex items-center justify-center gap-2 text-xs transition-all hover:scale-[1.02] active:scale-[0.98]"
+              >
+                {isMobileOrTablet ? (
+                  <Monitor className="h-4 w-4" />
+                ) : (
+                  <Play className="h-4 w-4 fill-white" />
+                )}
+                {isPending ? "Connecting..." : "Clock In for Today"}
+              </Button>
+              {isMobileOrTablet && (
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
+                  <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>Time Tracker can only be started from a Desktop or Laptop.</span>
+                </div>
+              )}
+            </div>
           ) : (
             <>
               {currentStatus === "IDLE" && (
@@ -481,6 +540,29 @@ export default function ClockWidget({
         </div>
       </div>
 
+      {/* Morning Late-Coming / Half-Day Automated Evaluation Banner */}
+      {data?.lateReason && (
+        <div
+          className={`mb-4 p-3.5 rounded-2xl border flex items-center justify-between gap-3 text-xs ${
+            data.isHalfDay
+              ? "bg-rose-50/90 border-rose-200 text-rose-800"
+              : "bg-amber-50/90 border-amber-200 text-amber-900"
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle
+              className={`h-4 w-4 shrink-0 ${data.isHalfDay ? "text-rose-600" : "text-amber-600"}`}
+            />
+            <div>
+              <span className="font-bold uppercase tracking-wider text-[10px] mr-2 px-2 py-0.5 rounded-full bg-white/80 border border-current/20">
+                {data.attendanceStatus.replace(/_/g, " ")}
+              </span>
+              <span className="font-medium">{data.lateReason}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Dynamic Break Notice Banner */}
       <AnimatePresence>
         {currentStatus === "ON_BREAK" && (
@@ -506,7 +588,7 @@ export default function ClockWidget({
                     </span>
                   </div>
                   <div className="text-[11px] text-amber-700 mt-0.5">
-                    Working hours accumulation and idle detection are paused. HR Admins and Team Leader have been notified.
+                    Working hours continue counting uninterrupted while 5-minute idle auto-pause is suppressed. Break duration is logged separately.
                   </div>
                 </div>
               </div>

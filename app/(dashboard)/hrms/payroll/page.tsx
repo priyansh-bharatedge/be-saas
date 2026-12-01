@@ -6,13 +6,15 @@ import PayrollView from "@/components/payroll/PayrollView";
 import {
   getMyPayrollsAction,
   getAllPayrollsAction,
+  getPayrollRulesAndSalariesAction,
 } from "@/lib/actions/payroll";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "Payroll & Salaries • BharatEdge HRMS",
-  description: "Monthly salary generation, deductions, approved reimbursement additions, and payslip downloads",
+  description:
+    "Automated monthly payroll calculation, configurable TT/Target/PF rules, and itemized payslips",
 };
 
 export default async function HRMSPayrollPage() {
@@ -29,9 +31,14 @@ export default async function HRMSPayrollPage() {
   const currentMonth = now.getMonth() + 1;
   const currentYear = now.getFullYear();
 
-  const [myRes, allRes] = await Promise.all([
+  const [myRes, allRes, rulesRes] = await Promise.all([
     getMyPayrollsAction(),
-    isHrAdmin ? getAllPayrollsAction({ month: currentMonth, year: currentYear }) : Promise.resolve({ success: true, data: [] }),
+    isHrAdmin
+      ? getAllPayrollsAction({ month: currentMonth, year: currentYear })
+      : Promise.resolve({ success: true, data: [] }),
+    isHrAdmin
+      ? getPayrollRulesAndSalariesAction()
+      : Promise.resolve({ success: true, data: undefined }),
   ]);
 
   const initialMyRecords = myRes.success && myRes.data ? myRes.data : [];
@@ -42,6 +49,10 @@ export default async function HRMSPayrollPage() {
       <PayrollView
         initialMyRecords={initialMyRecords}
         initialAllRecords={initialAllRecords}
+        initialConfig={rulesRes.success && rulesRes.data ? rulesRes.data.config : null}
+        initialStaffSalaries={
+          rulesRes.success && rulesRes.data ? rulesRes.data.staffSalaries : []
+        }
         isHrAdmin={isHrAdmin}
         currentMonth={currentMonth}
         currentYear={currentYear}

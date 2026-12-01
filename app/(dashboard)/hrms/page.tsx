@@ -4,7 +4,7 @@ import PageTransition from "@/components/animations/PageTransition";
 import HoverCard from "@/components/animations/HoverCard";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Users, UserCheck, CalendarDays, ShieldCheck, UserPlus, Clock } from "lucide-react";
+import { Users, UserCheck, CalendarDays, ShieldCheck, UserPlus, Clock, Cake, PartyPopper } from "lucide-react";
 import Link from "next/link";
 import ClockWidget from "@/components/attendance/ClockWidget";
 import { getTodayAttendanceAction } from "@/lib/actions/attendance";
@@ -12,6 +12,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { isHrAdminRole } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import EmployeePersonalDashboard from "@/components/hrms/EmployeePersonalDashboard";
+import { getTodaysBirthdaysAndNotify } from "@/lib/hrms/birthdays";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ export default async function HRMSOverviewPage() {
 
   const attendanceRes = await getTodayAttendanceAction();
   const initialClockData = attendanceRes.success ? attendanceRes.data : null;
+  const { birthdays: todaysBirthdays } = await getTodaysBirthdaysAndNotify();
 
   const isHrOrAdmin = isHrAdminRole(user);
 
@@ -134,6 +136,7 @@ export default async function HRMSOverviewPage() {
         pendingRequestsCount={pendingRequestsCount}
         recentLeaveRequests={recentLeaveRequests as any}
         recentAttendanceLogs={recentAttendanceLogs as any}
+        todaysBirthdays={todaysBirthdays}
       />
     );
   }
@@ -210,6 +213,44 @@ export default async function HRMSOverviewPage() {
       <div className="mb-8">
         <ClockWidget initialData={initialClockData} />
       </div>
+
+      {/* Today's Birthdays Highlight for HR / Super Admin Overview */}
+      {todaysBirthdays.length > 0 && (
+        <div className="mb-8 rounded-[28px] bg-gradient-to-r from-amber-50/90 via-orange-50/80 to-rose-50/80 dark:from-amber-950/30 dark:via-orange-950/20 dark:to-rose-950/20 border border-amber-200/80 dark:border-amber-800/50 p-5 sm:p-6 shadow-xs">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-3">
+              <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-[#F0944D] to-rose-500 text-white flex items-center justify-center shadow-sm">
+                <Cake className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  Today&apos;s Birthdays
+                  <PartyPopper className="h-4 w-4 text-[#F0944D]" />
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Automated birthday wish notifications sent to {todaysBirthdays.length} team member
+                  {todaysBirthdays.length === 1 ? "" : "s"}.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {todaysBirthdays.map((b) => (
+                <div
+                  key={b.id}
+                  className="px-3.5 py-2 rounded-2xl bg-white/90 dark:bg-slate-900/80 border border-amber-200/80 dark:border-amber-800/40 text-xs shadow-2xs"
+                >
+                  <span className="font-bold text-slate-900 dark:text-slate-100">
+                    {b.firstName} {b.lastName}
+                  </span>
+                  <span className="text-slate-400 ml-1.5">
+                    • {b.department} ({b.branch})
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card>

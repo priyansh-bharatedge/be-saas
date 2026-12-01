@@ -243,6 +243,7 @@ export function UnifiedSuperAdminDashboard({
                     data={bentoData}
                     selection={bentoSelection}
                     onSelectSubordinate={handleSelectSubordinate}
+                    onRefresh={handleRefresh}
                   />
                 </>
               ) : (

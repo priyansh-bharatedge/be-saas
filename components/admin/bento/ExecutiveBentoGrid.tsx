@@ -34,6 +34,7 @@ import {
   BentoTLData,
   BentoTMData,
   BentoRosterMember,
+  BentoCrmSalesTelemetry,
 } from "@/lib/actions/super-admin-bento";
 import { BentoHierarchySelection } from "./TierHierarchyDrillDown";
 import { formatINR, formatCompactINR } from "./bento-utils";
@@ -49,6 +50,7 @@ import { WeeklyRevenueCard } from "./WeeklyRevenueCard";
 import { TargetTrackerCard } from "./TargetTrackerCard";
 import { SalesFunnel3DCard } from "./SalesFunnel3DCard";
 import { TeamPerformanceSection } from "./TeamPerformanceSection";
+import { AdminCrmSalesTelemetrySection } from "./AdminCrmSalesTelemetrySection";
 
 // Helper to format names into proper Title Case (e.g. "mishal bhatia" -> "Mishal Bhatia")
 function toTitleCase(str?: string | null): string {
@@ -162,12 +164,14 @@ interface ExecutiveBentoGridProps {
   data: SuperAdminBentoData;
   selection: BentoHierarchySelection;
   onSelectSubordinate: (member: BentoRosterMember) => void;
+  onRefresh?: () => void;
 }
 
 export function ExecutiveBentoGrid({
   data,
   selection,
   onSelectSubordinate,
+  onRefresh,
 }: ExecutiveBentoGridProps) {
   // Telemetry Popups State (Reference Images 3 & 4: Self Telemetry vs Team Roll-Up)
   const [selectedIndividual, setSelectedIndividual] = useState<IndividualTelemetryData | null>(null);
@@ -430,6 +434,10 @@ export function ExecutiveBentoGrid({
     isOnline: h.isOnline,
     formattedActiveHours: h.formattedActiveHours,
     monthlyAttendanceRate: h.monthlyAttendanceRate,
+    dailyCalls: h.dailyCalls,
+    dailyTalkTimeMinutes: h.dailyTalkTimeMinutes,
+    monthlyCalls: h.monthlyCalls,
+    monthlyTalkTimeMinutes: h.monthlyTalkTimeMinutes,
     details: h.details,
   });
 
@@ -448,6 +456,10 @@ export function ExecutiveBentoGrid({
     teamTotalStaffCount: h.teamTotalStaffCount,
     teamDealsClosedCount: h.teamDealsClosedCount,
     teamTotalDealsCount: h.teamTotalDealsCount,
+    dailyCalls: h.dailyCalls,
+    dailyTalkTimeMinutes: h.dailyTalkTimeMinutes,
+    monthlyCalls: h.monthlyCalls,
+    monthlyTalkTimeMinutes: h.monthlyTalkTimeMinutes,
     subordinates: h.teamLeaders.map((tl) => ({
       id: tl.id,
       name: tl.name,
@@ -483,6 +495,10 @@ export function ExecutiveBentoGrid({
     isOnline: tl.isOnline,
     formattedActiveHours: tl.formattedActiveHours,
     monthlyAttendanceRate: tl.monthlyAttendanceRate,
+    dailyCalls: tl.dailyCalls,
+    dailyTalkTimeMinutes: tl.dailyTalkTimeMinutes,
+    monthlyCalls: tl.monthlyCalls,
+    monthlyTalkTimeMinutes: tl.monthlyTalkTimeMinutes,
     details: tl.details,
   });
 
@@ -501,6 +517,10 @@ export function ExecutiveBentoGrid({
     teamTotalStaffCount: tl.teamTotalStaffCount,
     teamDealsClosedCount: tl.teamDealsClosedCount,
     teamTotalDealsCount: tl.teamTotalDealsCount,
+    dailyCalls: tl.dailyCalls,
+    dailyTalkTimeMinutes: tl.dailyTalkTimeMinutes,
+    monthlyCalls: tl.monthlyCalls,
+    monthlyTalkTimeMinutes: tl.monthlyTalkTimeMinutes,
     subordinates: tl.teamMembers.map((tm) => ({
       id: tm.id,
       name: tm.name,
@@ -534,6 +554,10 @@ export function ExecutiveBentoGrid({
     isOnline: tm.isOnline,
     formattedActiveHours: tm.formattedActiveHours,
     monthlyAttendanceRate: tm.monthlyAttendanceRate,
+    dailyCalls: tm.dailyCalls,
+    dailyTalkTimeMinutes: tm.dailyTalkTimeMinutes,
+    monthlyCalls: tm.monthlyCalls,
+    monthlyTalkTimeMinutes: tm.monthlyTalkTimeMinutes,
     details: tm.details,
     activeDealsChecklist: tm.activeDealsChecklist,
   });
@@ -600,191 +624,47 @@ export function ExecutiveBentoGrid({
   const pendingPct = Math.min(100 - receivedPct, Math.round((pendingReceivables / totalFinancialBase) * 100));
   const gapPct = Math.max(0, 100 - (receivedPct + pendingPct));
 
+  const activeCrmSalesTelemetry: BentoCrmSalesTelemetry =
+    (activeTM?.crmSalesTelemetry) ||
+    (activeTL?.crmSalesTelemetry) ||
+    (activeHOD?.crmSalesTelemetry) ||
+    (activeBranch?.crmSalesTelemetry) ||
+    data.company.crmSalesTelemetry || {
+      targetAmount,
+      achievedAmount: bookedRevenue,
+      achievedDealsCount: dealsClosed,
+      shortfallAmount: Math.max(0, targetAmount - bookedRevenue),
+      achievementRate: targetAmount > 0 ? Math.round((bookedRevenue / targetAmount) * 1000) / 10 : 0,
+      bookedDealAmount: bookedRevenue,
+      totalWithoutGst: bookedRevenueExclGst,
+      totalGst: Math.max(0, bookedRevenue - bookedRevenueExclGst),
+      receivedWithoutGst: receivedRevenueExclGst,
+      receivedGst: Math.max(0, receivedRevenue - receivedRevenueExclGst),
+      totalOutsourceCost: 0,
+      dailyCalls: 0,
+      dailyTalkTimeMinutes: 0,
+      monthlyCalls: 0,
+      monthlyTalkTimeMinutes: 0,
+      totalPaymentRecords: 0,
+      totalRevenue: receivedRevenue,
+      verifiedRevenue: receivedRevenue,
+      unverifiedRevenue: 0,
+      crmPendingCount: 0,
+      totalQuotations: 0,
+    };
+
+  const crmScopeBadgeLabel = isIndividualTM
+    ? `${activeTM?.name || "Member"} Attainment`
+    : isTL
+      ? `${activeTL?.name || "Team"} Attainment`
+      : isHOD
+        ? `${activeHOD?.name || "HOD"} Team Attainment`
+        : isBranch
+          ? `${activeBranch?.name || "Branch"} Sales Attainment`
+          : "Organization Sales Attainment";
+
   return (
-    <div className="space-y-4">
-      {/* =========================================================================
-          TOP FINANCIAL TELEMETRY SUMMARY STRIP (Booked Value 3-Part + Total Revenue)
-         ========================================================================= */}
-      <div className="p-4 md:p-5 rounded-3xl bg-white/60 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        {/* Left: Segmented Progress Bar */}
-        <div className="flex-1 space-y-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-slate-800 tracking-tight">
-                Financial Telemetry Split
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium">
-                ({selection.tier === "all" ? "Organization" : profileName})
-              </span>
-            </div>
-            <span className="text-[11px] font-bold text-slate-500">
-              Target: {formatCompactINR(targetAmount)}
-            </span>
-          </div>
-
-          {/* Segmented Bar */}
-          <div className="h-4 w-full rounded-full bg-slate-100 p-0.5 flex gap-1 overflow-hidden shadow-inner">
-            <div
-              style={{ width: `${Math.max(receivedPct, 5)}%` }}
-              className="h-full rounded-full bg-emerald-500 transition-all duration-700 ease-out flex items-center justify-center text-[9px] font-black text-white px-1 shadow-xs"
-              title={`Verified Received: ${formatINR(receivedRevenue)} (Incl. GST) • ${formatINR(receivedRevenueExclGst)} (Excl. GST) (${receivedPct}%)`}
-            >
-              {receivedPct > 10 ? `${receivedPct}%` : ""}
-            </div>
-            <div
-              style={{ width: `${Math.max(pendingPct, 4)}%` }}
-              className="h-full rounded-full bg-[#E86C2C] transition-all duration-700 ease-out flex items-center justify-center text-[9px] font-black text-white px-1 shadow-xs"
-              title={`Pending Receivables: ${formatINR(pendingReceivables)} (Incl. GST) • ${formatINR(pendingReceivablesExclGst)} (Excl. GST) (${pendingPct}%)`}
-            >
-              {pendingPct > 10 ? `${pendingPct}%` : ""}
-            </div>
-            <div
-              style={{ width: `${Math.max(gapPct, 3)}%` }}
-              className="h-full rounded-full bg-slate-200/90 transition-all duration-700 ease-out flex items-center justify-center text-[9px] font-bold text-slate-500 px-1"
-              title={`Target Gap: ${gapPct}%`}
-            >
-              {gapPct > 12 ? `Gap ${gapPct}%` : ""}
-            </div>
-          </div>
-
-          {/* Legend Badges with Dual GST Breakdown */}
-          <div className="flex items-center flex-wrap gap-x-5 gap-y-1.5 text-[11px]">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-              <span className="text-slate-500 font-medium">Verified Received:</span>
-              <span className="font-bold text-slate-900 font-mono">{formatCompactINR(receivedRevenue)}</span>
-              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50/90 border border-emerald-200/70 px-1.5 py-0.2 rounded font-sans">
-                Incl. GST
-              </span>
-              <span className="text-slate-300">•</span>
-              <span className="font-bold text-slate-700 font-mono">{formatCompactINR(receivedRevenueExclGst)}</span>
-              <span className="text-[10px] font-medium text-slate-400">Excl. GST</span>
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#E86C2C] shrink-0" />
-              <span className="text-slate-500 font-medium">Pending Receivables:</span>
-              <span className="font-bold text-slate-900 font-mono">{formatCompactINR(pendingReceivables)}</span>
-              <span className="text-[10px] font-bold text-amber-700 bg-amber-50/90 border border-amber-200/70 px-1.5 py-0.2 rounded font-sans">
-                Incl. GST
-              </span>
-              {pendingReceivables > 0 && (
-                <>
-                  <span className="text-slate-300">•</span>
-                  <span className="font-bold text-slate-700 font-mono">{formatCompactINR(pendingReceivablesExclGst)}</span>
-                  <span className="text-[10px] font-medium text-slate-400">Excl. GST</span>
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0" />
-              <span className="text-slate-500 font-medium">Target Gap:</span>
-              <span className="font-bold text-slate-800">{gapPct}%</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Summary Stat Counters (Booked Value Dual GST + Total Revenue Dual GST) */}
-        <div className="flex items-center flex-wrap gap-5 lg:border-l lg:border-slate-200/70 lg:pl-6 shrink-0">
-          {/* Stat 1: Booked Value (Dual GST: Incl. GST & Excl. GST + Rcvd & Pend Sub-Pills) */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                <Briefcase className="w-3.5 h-3.5 text-blue-500" />
-                <span>Booked Value</span>
-              </div>
-              <span className="text-[9px] font-bold text-blue-600 bg-blue-50/90 border border-blue-200/70 px-1.5 py-0.2 rounded">
-                Incl. GST
-              </span>
-            </div>
-
-            <div className="flex items-baseline gap-2">
-              <div className="text-2xl font-black text-slate-900 tracking-tight font-mono">
-                {formatCompactINR(bookedRevenue)}
-              </div>
-              <div className="text-[11px] font-semibold text-slate-500 font-mono" title="Pre-Tax Excl. GST Amount">
-                <span className="text-[10px] text-slate-400 font-sans mr-0.5">Excl.</span>
-                {formatCompactINR(bookedRevenueExclGst)}
-              </div>
-            </div>
-
-            {/* Rcvd and Pend pills cleanly aligned right underneath */}
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold">
-              <span
-                className="text-emerald-700 bg-emerald-50/80 px-1.5 py-0.5 rounded border border-emerald-200/60 font-mono"
-                title={`Received: ${formatCompactINR(receivedRevenue)} (Incl. GST) • ${formatCompactINR(receivedRevenueExclGst)} (Excl. GST)`}
-              >
-                Rcvd: {formatCompactINR(receivedRevenue)}
-              </span>
-              <span
-                className="text-amber-700 bg-amber-50/80 px-1.5 py-0.5 rounded border border-amber-200/60 font-mono"
-                title={`Pending: ${formatCompactINR(pendingReceivables)} (Incl. GST) • ${formatCompactINR(pendingReceivablesExclGst)} (Excl. GST)`}
-              >
-                Pend: {formatCompactINR(pendingReceivables)}
-              </span>
-            </div>
-          </div>
-
-          {/* Stat 2: Total Revenue (Dual GST: Incl. GST & Excl. GST + % of Target) */}
-          <div className="space-y-1 border-l border-slate-100 pl-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                <IndianRupee className="w-3.5 h-3.5 text-[#E86C2C]" />
-                <span>Total Revenue</span>
-              </div>
-              <span className="text-[9px] font-bold text-[#E86C2C] bg-orange-50/90 border border-orange-200/70 px-1.5 py-0.2 rounded">
-                Incl. GST
-              </span>
-            </div>
-
-            <div className="flex items-baseline gap-2">
-              <div className="text-2xl font-black text-slate-900 tracking-tight font-mono">
-                {formatCompactINR(receivedRevenue)}
-              </div>
-              <div className="text-[11px] font-semibold text-slate-500 font-mono" title="Net Pre-Tax Excl. GST Revenue">
-                <span className="text-[10px] text-slate-400 font-sans mr-0.5">Excl.</span>
-                {formatCompactINR(receivedRevenueExclGst)}
-              </div>
-            </div>
-
-            <div className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" />
-              <span>{Math.round((receivedRevenue / Math.max(targetAmount, 1)) * 100)}% of Target</span>
-            </div>
-          </div>
-
-          {/* Stat 3: Deals Closed */}
-          <div className="space-y-1 border-l border-slate-100 pl-5">
-            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              <Sparkles className="w-3.5 h-3.5 text-purple-500" />
-              <span>Deals Closed</span>
-            </div>
-            <div className="text-2xl font-black text-slate-900 tracking-tight">
-              {dealsClosed} <span className="text-xs font-semibold text-slate-400">/ {totalDeals}</span>
-            </div>
-            <div className="text-[10px] text-slate-500 font-semibold">
-              {totalDeals > 0 ? Math.round((dealsClosed / totalDeals) * 100) : 0}% Conversion
-            </div>
-          </div>
-
-          {/* Stat 4: Active Staff */}
-          <div className="space-y-1 border-l border-slate-100 pl-5">
-            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              <Users className="w-3.5 h-3.5 text-emerald-500" />
-              <span>Active Staff</span>
-            </div>
-            <div className="text-2xl font-black text-slate-900 tracking-tight">
-              {activeStaff} <span className="text-xs font-semibold text-slate-400">/ {totalStaff}</span>
-            </div>
-            <div className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>{totalStaff > 0 ? Math.round((activeStaff / totalStaff) * 100) : 100}% Online</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
+    <div className="space-y-6">
       {/* =========================================================================
           ROW 1: PRIMARY EXECUTIVE BENTO CARDS (Full-Width 3-Column Grid)
          ========================================================================= */}
@@ -877,6 +757,19 @@ export function ExecutiveBentoGrid({
           className="w-full"
         />
       </div>
+
+      {/* =========================================================================
+          ROW 1B: CRM SALES & TARGETS TELEMETRY (Attainment, 50/50 Revenue, Calls, Payments)
+         ========================================================================= */}
+      <AdminCrmSalesTelemetrySection
+        metrics={activeCrmSalesTelemetry}
+        scopeBadgeLabel={crmScopeBadgeLabel}
+        periodLabel={data.filter.label}
+        targetMonth={data.activePeriodTargetMonth || new Date().getMonth() + 1}
+        targetYear={data.activePeriodTargetYear || new Date().getFullYear()}
+        bdmsList={data.salesBdmsList || []}
+        onTargetAssigned={onRefresh}
+      />
 
       {/* =========================================================================
           ROW 2: HIERARCHY ROLL-UP / SUBORDINATE TEAM ROSTER (Full-Width Horizontal Section)

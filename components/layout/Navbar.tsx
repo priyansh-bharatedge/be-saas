@@ -78,6 +78,15 @@ export function Navbar({ user }: NavbarProps) {
     if (pathname.startsWith("/hrms/attendance")) {
       return { parent: "HRMS", title: "Attendance & Logs", icon: Clock };
     }
+    if (pathname.startsWith("/hrms/social")) {
+      return { parent: "HRMS", title: "Social Wall", icon: Users };
+    }
+    if (pathname.startsWith("/hrms/calendar")) {
+      return { parent: "HRMS", title: "Company Calendar", icon: CalendarCheck };
+    }
+    if (pathname.startsWith("/hrms/policies")) {
+      return { parent: "HRMS", title: "Company Policies", icon: FileText };
+    }
     if (pathname.startsWith("/hrms/departments")) {
       return { parent: "HRMS", title: "Department Access", icon: ShieldCheck };
     }
@@ -92,6 +101,9 @@ export function Navbar({ user }: NavbarProps) {
     }
     if (pathname.startsWith("/crm/prospects")) {
       return { parent: "CRM", title: "Prospect Master Sheets", icon: Building2 };
+    }
+    if (pathname.startsWith("/crm/sales-funnel")) {
+      return { parent: "CRM", title: "Sales Funnel", icon: Activity };
     }
     if (pathname.startsWith("/crm/quotations")) {
       return { parent: "CRM", title: "Quotations Engine", icon: Briefcase };
@@ -110,6 +122,9 @@ export function Navbar({ user }: NavbarProps) {
     }
     if (pathname.startsWith("/crm/services")) {
       return { parent: "CRM", title: "Services Catalog", icon: Briefcase };
+    }
+    if (pathname.startsWith("/crm/sales-reports")) {
+      return { parent: "CRM", title: "Sales Call & TT Reports", icon: Activity };
     }
     if (pathname.startsWith("/crm/workflows")) {
       return { parent: "CRM", title: "Sales Workflows", icon: Briefcase };

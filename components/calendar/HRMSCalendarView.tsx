@@ -17,11 +17,11 @@ import {
   Clock,
   Trash2,
   Calendar as CalendarIcon,
-  Sparkles,
-  Info,
   Edit,
   UploadCloud,
+  MapPin,
 } from "lucide-react";
+import { COMPANY_BRANCHES } from "@/lib/constants/branches";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -60,13 +60,16 @@ export default function HRMSCalendarView({
   const [attendanceDays, setAttendanceDays] = useState<SerializedEmployeeAttendanceDay[]>(initialAttendance);
   const [isPending, startTransition] = useTransition();
 
-  // Floating Event Creation Modal State (matching reference screenshot design)
+  // Floating Event Creation Modal State
   const [modalOpen, setModalOpen] = useState(false);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [selectedDateStr, setSelectedDateStr] = useState("");
   const [eventTitle, setEventTitle] = useState("");
   const [eventType, setEventType] = useState<CalendarEventType>(CalendarEventType.EVENT);
+  const [isAllBranches, setIsAllBranches] = useState(true);
+  const [selectedBranches, setSelectedBranches] = useState<string[]>([...COMPANY_BRANCHES]);
+  const [branchFilter, setBranchFilter] = useState("ALL");
   const [startTime, setStartTime] = useState("10:00");
   const [endTime, setEndTime] = useState("11:30");
   const [description, setDescription] = useState("");
@@ -92,7 +95,11 @@ export default function HRMSCalendarView({
     setCurrentYear(newYear);
 
     startTransition(async () => {
-      const res = await getCalendarDataAction({ month: newMonth, year: newYear });
+      const res = await getCalendarDataAction({
+        month: newMonth,
+        year: newYear,
+        branch: branchFilter,
+      });
       if (res.success && res.data) {
         setEvents(res.data.events);
         setAttendanceDays(res.data.attendanceDays);
@@ -103,7 +110,26 @@ export default function HRMSCalendarView({
   const handleYearChange = (year: number) => {
     setCurrentYear(year);
     startTransition(async () => {
-      const res = await getCalendarDataAction({ month: currentMonth, year });
+      const res = await getCalendarDataAction({
+        month: currentMonth,
+        year,
+        branch: branchFilter,
+      });
+      if (res.success && res.data) {
+        setEvents(res.data.events);
+        setAttendanceDays(res.data.attendanceDays);
+      }
+    });
+  };
+
+  const handleBranchFilterChange = (branch: string) => {
+    setBranchFilter(branch);
+    startTransition(async () => {
+      const res = await getCalendarDataAction({
+        month: currentMonth,
+        year: currentYear,
+        branch,
+      });
       if (res.success && res.data) {
         setEvents(res.data.events);
         setAttendanceDays(res.data.attendanceDays);
@@ -176,6 +202,8 @@ export default function HRMSCalendarView({
     setSelectedDateStr(dateStr);
     setEventTitle("");
     setEventType(CalendarEventType.EVENT);
+    setIsAllBranches(true);
+    setSelectedBranches([...COMPANY_BRANCHES]);
     setStartTime("11:30");
     setEndTime("13:00");
     setDescription("");
@@ -188,6 +216,19 @@ export default function HRMSCalendarView({
     setSelectedDateStr(event.date);
     setEventTitle(event.title);
     setEventType(event.type);
+    const tb = (event.targetBranches || "ALL").trim();
+    if (!tb || tb.toUpperCase() === "ALL") {
+      setIsAllBranches(true);
+      setSelectedBranches([...COMPANY_BRANCHES]);
+    } else {
+      setIsAllBranches(false);
+      setSelectedBranches(
+        tb
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      );
+    }
     setStartTime(event.startTime || "10:00");
     setEndTime(event.endTime || "11:30");
     setDescription(event.description || "");
@@ -202,6 +243,13 @@ export default function HRMSCalendarView({
       return;
     }
 
+    if (!isAllBranches && selectedBranches.length === 0) {
+      toast.error("Please select at least one branch or choose All Branches.");
+      return;
+    }
+
+    const targetBranchesStr = isAllBranches ? "ALL" : selectedBranches.join(", ");
+
     startTransition(async () => {
       let res;
       if (editingEventId) {
@@ -210,6 +258,7 @@ export default function HRMSCalendarView({
           title: eventTitle,
           date: selectedDateStr,
           type: eventType,
+          targetBranches: targetBranchesStr,
           startTime,
           endTime,
           description,
@@ -219,6 +268,7 @@ export default function HRMSCalendarView({
           title: eventTitle,
           date: selectedDateStr,
           type: eventType,
+          targetBranches: targetBranchesStr,
           startTime,
           endTime,
           description,
@@ -229,12 +279,16 @@ export default function HRMSCalendarView({
         toast.success(
           editingEventId
             ? "Calendar event updated successfully!"
-            : "Calendar event saved and broadcasted to enterprise schedule!"
+            : "Calendar event saved and broadcasted!"
         );
         setModalOpen(false);
         setEditingEventId(null);
         // Refresh calendar
-        const refreshRes = await getCalendarDataAction({ month: currentMonth, year: currentYear });
+        const refreshRes = await getCalendarDataAction({
+          month: currentMonth,
+          year: currentYear,
+          branch: branchFilter,
+        });
         if (refreshRes.success && refreshRes.data) {
           setEvents(refreshRes.data.events);
         }
@@ -317,6 +371,23 @@ export default function HRMSCalendarView({
                 ▼
               </span>
             </div>
+
+            {isHRAdmin && (
+              <div className="relative">
+                <select
+                  value={branchFilter}
+                  onChange={(e) => handleBranchFilterChange(e.target.value)}
+                  className="bg-white font-semibold text-slate-700 text-xs px-3.5 py-2.5 rounded-2xl border border-slate-200/80 shadow-2xs hover:border-[#ACCAD5] cursor-pointer focus:outline-none"
+                >
+                  <option value="ALL">All Branches</option>
+                  {COMPANY_BRANCHES.map((branch) => (
+                    <option key={branch} value={branch}>
+                      {branch}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Right Action: Previous/Next Month, Export, Import, & Add Event Button */}
@@ -509,11 +580,64 @@ export default function HRMSCalendarView({
             <div>
               <Label className="text-xs font-semibold text-slate-600">Title / Subject</Label>
               <Input
-                placeholder="e.g. Brainstorm Session, Q4 Town Hall"
+                placeholder="e.g. Uttarayan Regional Holiday, Q4 Town Hall"
                 value={eventTitle}
                 onChange={(e) => setEventTitle(e.target.value)}
                 className="mt-1 h-10 rounded-2xl bg-slate-50 border-slate-200 text-xs font-medium"
               />
+            </div>
+
+            {/* Target Branches Selector (All vs Specific Branches) */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-[#588594]" />
+                  Applicable Branches
+                </Label>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isAllBranches}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setIsAllBranches(checked);
+                      if (checked) {
+                        setSelectedBranches([...COMPANY_BRANCHES]);
+                      }
+                    }}
+                    className="rounded border-slate-300 text-[#588594] focus:ring-[#588594]"
+                  />
+                  All Branches (Common)
+                </label>
+              </div>
+
+              {!isAllBranches && (
+                <div className="grid grid-cols-1 gap-1.5 pt-1">
+                  {COMPANY_BRANCHES.map((branch) => {
+                    const checked = selectedBranches.includes(branch);
+                    return (
+                      <label
+                        key={branch}
+                        className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer bg-white px-2.5 py-1.5 rounded-xl border border-slate-200/70"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setSelectedBranches((prev) =>
+                              prev.includes(branch)
+                                ? prev.filter((b) => b !== branch)
+                                : [...prev, branch]
+                            );
+                          }}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D]"
+                        />
+                        <span className="font-medium">{branch}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Hours Start & End */}
@@ -580,11 +704,19 @@ export default function HRMSCalendarView({
         <DialogContent className="sm:max-w-[400px] rounded-[32px] bg-white/95 backdrop-blur-2xl border border-white/80 p-6">
           {detailEvent && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-[#EBF3F6] text-[#588594] font-bold">
-                  {detailEvent.type}
-                </span>
-                <span className="text-xs text-slate-400">{detailEvent.date}</span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full bg-[#EBF3F6] text-[#588594] font-bold">
+                    {detailEvent.type}
+                  </span>
+                  <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-orange-50 text-[#C66318] border border-[#F0944D]/30 font-semibold flex items-center gap-1">
+                    <MapPin className="h-2.5 w-2.5" />
+                    {detailEvent.targetBranches === "ALL"
+                      ? "All Branches"
+                      : detailEvent.targetBranches}
+                  </span>
+                </div>
+                <span className="text-xs text-slate-400 shrink-0">{detailEvent.date}</span>
               </div>
 
               <h3 className="text-base font-bold text-slate-900">{detailEvent.title}</h3>

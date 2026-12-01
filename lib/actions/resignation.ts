@@ -12,6 +12,7 @@ import {
 } from "@prisma/client";
 import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
 import { evaluateHrmsWorkflow } from "@/lib/hrms/workflow-engine";
+import { ensureExitChecklist } from "@/lib/hrms/lifecycle-helpers";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -288,6 +289,15 @@ export async function reviewResignationAction(
       },
     });
 
+    // Automatically initialize the Exit Process Checklist when Resignation is approved
+    if (input.status === ResignationStatus.APPROVED) {
+      await ensureExitChecklist(
+        record.employeeId,
+        `${record.employee.firstName} ${record.employee.lastName}`,
+        actualLWD
+      );
+    }
+
     // Notify employee
     await createNotification({
       recipientUserId: record.employeeId,
@@ -295,10 +305,12 @@ export async function reviewResignationAction(
       title: `Resignation ${input.status.toLowerCase()}`,
       message: `Your resignation notice was marked ${input.status}. Official Last Working Day: ${actualLWD.toISOString().split("T")[0]}.${input.exitComments ? ` Remarks: "${input.exitComments}"` : ""}`,
       type: input.status === ResignationStatus.APPROVED ? NotificationType.INFO : NotificationType.WARNING,
-      actionUrl: "/hrms/resignations",
+      actionUrl: input.status === ResignationStatus.APPROVED ? "/hrms/lifecycle" : "/hrms/resignations",
     });
 
     revalidatePath("/hrms/resignations");
+    revalidatePath("/hrms/lifecycle");
+    revalidatePath("/hrms/inbox");
     revalidatePath("/hrms");
 
     return { success: true, data: { success: true } };

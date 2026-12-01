@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
+import { standardizeBranchLabel } from "@/lib/constants/branches";
+import { ensureOnboardingChecklist } from "@/lib/hrms/lifecycle-helpers";
 import { Role, SystemRole, Prisma, LeadStatus, QuotationStatus, SalaryEntity, PaymentType, PaymentVerificationStatus, DealStage, OperationStage, TrackerStatus, LeaveType, ApprovalStatus, CalendarEventType, EmployeeStatus } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
@@ -635,14 +637,14 @@ export async function POST(
                 workEmail: String(r.workEmail).toLowerCase().trim(),
                 contactNumber: r.contactNumber ? String(r.contactNumber).trim() : "",
                 personalEmail: r.personalEmail ? String(r.personalEmail).trim() : "",
-                dateOfBirth: r.dateOfBirth ? new Date(r.dateOfBirth) : new Date("2000-01-01"),
+                dateOfBirth: r.dateOfBirth ? new Date(r.dateOfBirth) : null,
                 gender: r.gender ? String(r.gender).trim() : "Male",
                 dateOfJoining: r.dateOfJoining ? new Date(r.dateOfJoining) : new Date(),
                 department: r.department ? String(r.department).trim() : "Operations",
                 designation: r.designation ? String(r.designation).trim() : "Associate",
                 systemRole: (r.systemRole as SystemRole) || SystemRole.TEAM_MEMBER,
                 employmentType: r.employmentType ? String(r.employmentType).trim() : "Full-Time",
-                branch: r.branch ? String(r.branch).trim() : "Headquarters - Ahmedabad",
+                branch: standardizeBranchLabel(r.branch ? String(r.branch).trim() : undefined),
                 permanentAddress: r.permanentAddress ? String(r.permanentAddress).trim() : "",
                 currentAddress: r.currentAddress ? String(r.currentAddress).trim() : "",
                 emergencyFirstName: r.emergencyFirstName ? String(r.emergencyFirstName).trim() : "",
@@ -663,14 +665,18 @@ export async function POST(
               },
             });
 
-            // Auto-seed default annual leave balances
+            // Auto-seed default annual leave balances & Onboarding checklist
             await db.leaveBalance.createMany({
               data: [
-                { employeeId: employee.id, leaveType: "CASUAL", allocatedDays: 12, usedDays: 0, remainingDays: 12, year: new Date().getFullYear() },
-                { employeeId: employee.id, leaveType: "SICK", allocatedDays: 12, usedDays: 0, remainingDays: 12, year: new Date().getFullYear() },
-                { employeeId: employee.id, leaveType: "EARNED", allocatedDays: 15, usedDays: 0, remainingDays: 15, year: new Date().getFullYear() },
+                { employeeId: employee.id, leaveType: "PAID_LEAVE", allocatedDays: 12, usedDays: 0, remainingDays: 12, year: new Date().getFullYear() },
+                { employeeId: employee.id, leaveType: "SHORT_LEAVE", allocatedDays: 0, usedDays: 0, remainingDays: 0, year: new Date().getFullYear() },
               ],
             });
+
+            await ensureOnboardingChecklist(
+              employee.id,
+              `${employee.firstName} ${employee.lastName}`.trim()
+            );
 
             createdCount++;
           } catch (e: any) {

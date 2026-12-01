@@ -1,5 +1,6 @@
 import Sidebar from "@/components/layout/Sidebar";
 import Navbar from "@/components/layout/Navbar";
+import GlobalChatWidget from "@/components/chat/GlobalChatWidget";
 import { getCurrentUser } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
@@ -31,6 +32,9 @@ export default async function DashboardLayout({
           </main>
         </div>
       </div>
+
+      {/* Persistent LinkedIn-style Bottom-Right Global Messaging Dock (auto-hidden on /chat) */}
+      <GlobalChatWidget user={user} />
     </div>
   );
 }

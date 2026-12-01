@@ -16,7 +16,15 @@ import {
   Layers,
   ChevronRight,
   PieChart,
+  PhoneCall,
 } from "lucide-react";
+
+function formatTt(mins?: number): string {
+  const m = Math.round(mins || 0);
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return h === 0 ? `${rem}m` : `${h}h ${rem}m`;
+}
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -260,6 +268,83 @@ export default function SalesDashboardView({
         </div>
       </div>
 
+      {/* 2B. DAILY & MONTHLY CALLS & TALK-TIME (TT) TELEMETRY */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Card className="bg-white/75 backdrop-blur-md border-slate-200/80 shadow-xs">
+          <CardContent className="p-3.5 flex items-center justify-between">
+            <div>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Today&apos;s Total Calls
+              </p>
+              <h4 className="text-xl font-extrabold text-slate-900 mt-0.5">
+                {(metrics.dailyCalls || 0).toLocaleString("en-IN")}
+              </h4>
+              <p className="text-[10px] text-slate-400 mt-0.5">Daily cumulative snapshot</p>
+            </div>
+            <div className="h-9 w-9 rounded-xl bg-orange-50 text-[#F0944D] flex items-center justify-center">
+              <PhoneCall className="h-4 w-4" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="bg-white/75 backdrop-blur-md border-slate-200/80 shadow-xs">
+          <CardContent className="p-3.5 flex items-center justify-between">
+            <div>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Today&apos;s Talk Time
+              </p>
+              <h4 className="text-xl font-extrabold text-[#588594] mt-0.5">
+                {formatTt(metrics.dailyTalkTimeMinutes)}
+              </h4>
+              <p className="text-[10px] text-slate-400 mt-0.5">
+                {(metrics.dailyTalkTimeMinutes || 0).toFixed(0)} mins logged today
+              </p>
+            </div>
+            <div className="h-9 w-9 rounded-xl bg-[#EBF3F6] text-[#588594] flex items-center justify-center">
+              <Clock className="h-4 w-4" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="bg-white/75 backdrop-blur-md border-slate-200/80 shadow-xs">
+          <CardContent className="p-3.5 flex items-center justify-between">
+            <div>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Monthly Total Calls
+              </p>
+              <h4 className="text-xl font-extrabold text-slate-900 mt-0.5">
+                {(metrics.monthlyCalls || 0).toLocaleString("en-IN")}
+              </h4>
+              <p className="text-[10px] text-emerald-600 font-medium mt-0.5">
+                {monthName} {selectedYear} cumulative
+              </p>
+            </div>
+            <div className="h-9 w-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <PhoneCall className="h-4 w-4" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="bg-white/75 backdrop-blur-md border-slate-200/80 shadow-xs">
+          <CardContent className="p-3.5 flex items-center justify-between">
+            <div>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Monthly Talk Time
+              </p>
+              <h4 className="text-xl font-extrabold text-[#F0944D] mt-0.5">
+                {formatTt(metrics.monthlyTalkTimeMinutes)}
+              </h4>
+              <p className="text-[10px] text-slate-500 font-medium mt-0.5">
+                {(metrics.monthlyTalkTimeMinutes || 0).toFixed(0)} mins in {monthName}
+              </p>
+            </div>
+            <div className="h-9 w-9 rounded-xl bg-orange-50 text-[#F0944D] flex items-center justify-center">
+              <Clock className="h-4 w-4" />
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
       {/* 3. PAYMENT RECEIPTS, QUOTATIONS & CRM PENDING STATUS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Payments Recorded */}
@@ -366,6 +451,8 @@ export default function SalesDashboardView({
                     <th className="py-3 px-4">Deals Won</th>
                     <th className="py-3 px-4">Attainment %</th>
                     <th className="py-3 px-4">Shortfall (₹)</th>
+                    <th className="py-3 px-4">Calls (Day/Mo)</th>
+                    <th className="py-3 px-4">TT (Day/Mo)</th>
                     <th className="py-3 px-4">Quotations</th>
                     <th className="py-3 px-4">CRM Pending</th>
                   </tr>
@@ -382,7 +469,7 @@ export default function SalesDashboardView({
                     if (list.length === 0) {
                       return (
                         <tr>
-                          <td colSpan={9} className="py-8 text-center text-slate-400">
+                          <td colSpan={11} className="py-8 text-center text-slate-400">
                             No team member metrics available.
                           </td>
                         </tr>
@@ -431,6 +518,12 @@ export default function SalesDashboardView({
                             ) : (
                               <span className="text-emerald-600 font-semibold">Surpassed</span>
                             )}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-slate-700 font-semibold">
+                            {m.dailyCalls || 0} / {m.monthlyCalls || 0}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-[#588594] font-semibold">
+                            {formatTt(m.dailyTalkTimeMinutes)} / {formatTt(m.monthlyTalkTimeMinutes)}
                           </td>
                           <td className="py-3 px-4 text-slate-600 font-medium">
                             {m.totalQuotations}

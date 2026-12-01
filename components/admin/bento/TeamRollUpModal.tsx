@@ -44,6 +44,10 @@ export interface TeamRollUpData {
   teamTotalStaffCount: number;
   teamDealsClosedCount: number;
   teamTotalDealsCount: number;
+  dailyCalls?: number;
+  dailyTalkTimeMinutes?: number;
+  monthlyCalls?: number;
+  monthlyTalkTimeMinutes?: number;
   subordinates: TeamSubordinateMember[];
 }
 
@@ -183,6 +187,24 @@ export function TeamRollUpModal({
               <div className="text-[10px] text-slate-500 truncate">
                 {team.teamTotalDealsCount > 0 ? Math.round((team.teamDealsClosedCount / team.teamTotalDealsCount) * 100) : 0}% Win Rate
               </div>
+            </div>
+          </div>
+
+          {/* Team Call & Talk-Time Strip */}
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-2xl bg-[#EBF3F6]/70 border border-[#ACCAD5]/50 flex items-center justify-between">
+              <span className="font-bold text-[#3D6472]">Team Today Calls / TT</span>
+              <span className="font-black text-slate-900">
+                {team.dailyCalls || 0} • {Math.floor((team.dailyTalkTimeMinutes || 0) / 60)}h{" "}
+                {Math.round((team.dailyTalkTimeMinutes || 0) % 60)}m
+              </span>
+            </div>
+            <div className="p-3 rounded-2xl bg-orange-50/80 border border-[#F0944D]/35 flex items-center justify-between">
+              <span className="font-bold text-[#C66318]">Team Monthly Calls / TT</span>
+              <span className="font-black text-slate-900">
+                {team.monthlyCalls || 0} • {Math.floor((team.monthlyTalkTimeMinutes || 0) / 60)}h{" "}
+                {Math.round((team.monthlyTalkTimeMinutes || 0) % 60)}m
+              </span>
             </div>
           </div>
 

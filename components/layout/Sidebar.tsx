@@ -150,9 +150,24 @@ export function Sidebar({ user }: SidebarProps) {
           ],
         },
         {
+          section: "CRM Modules",
+          items: [
+            { title: "Leads", href: "/crm/leads", icon: UserPlus },
+            { title: "Prospects", href: "/crm/prospects", icon: Table2 },
+            { title: "Sales Funnel", href: "/crm/sales-funnel", icon: Filter },
+            { title: "Quotations", href: "/crm/quotations", icon: FileText },
+            { title: "Payment Records", href: "/crm/payments", icon: IndianRupee },
+            { title: "Deals", href: "/crm/deals", icon: Briefcase },
+            { title: "Internal Operations", href: "/crm/operations", icon: GitBranch },
+            { title: "Sales Reports", href: "/crm/sales-reports", icon: Activity },
+            { title: "Clients", href: "/crm/clients", icon: Users },
+            { title: "Companies", href: "/crm/companies", icon: Building2 },
+            { title: "Services", href: "/crm/services", icon: Layers },
+          ],
+        },
+        {
           section: "Enterprise Modules",
           items: [
-            { title: "CRM Suite", href: "/crm", icon: Briefcase },
             { title: "HRMS Portal", href: "/hrms", icon: Users },
             { title: "Support Desk", href: "/support", icon: MessageSquare },
             { title: "Team Chat", href: "/chat", icon: MessageSquare },
@@ -169,19 +184,23 @@ export function Sidebar({ user }: SidebarProps) {
     }
 
     if (isCRM) {
-      const crmItems: NavItem[] = [
-        {
+      const crmItems: NavItem[] = [];
+      if (isSuperAdmin) {
+        crmItems.push({
           title: "Dashboard",
-          href: isSuperAdmin ? "/admin" : "/crm",
+          href: "/admin",
           icon: LayoutDashboard,
           shortcut: "⌘D",
-        },
+        });
+      }
+      crmItems.push(
         { title: "Leads", href: "/crm/leads", icon: UserPlus },
         { title: "Prospects", href: "/crm/prospects", icon: Table2 },
+        { title: "Sales Funnel", href: "/crm/sales-funnel", icon: Filter },
         { title: "Quotations", href: "/crm/quotations", icon: FileText },
         { title: "Payment Records", href: "/crm/payments", icon: IndianRupee },
-        { title: "Deals", href: "/crm/deals", icon: Briefcase },
-      ];
+        { title: "Deals", href: "/crm/deals", icon: Briefcase }
+      );
 
       // Internal Operations is strictly hidden from the Sales department
       if (!isSalesDepartment) {
@@ -193,6 +212,7 @@ export function Sidebar({ user }: SidebarProps) {
       }
 
       crmItems.push(
+        { title: "Sales Reports", href: "/crm/sales-reports", icon: Activity },
         { title: "Clients", href: "/crm/clients", icon: Users },
         { title: "Companies", href: "/crm/companies", icon: Building2 },
         { title: "Services", href: "/crm/services", icon: Layers }
@@ -233,6 +253,7 @@ export function Sidebar({ user }: SidebarProps) {
       }
       hrmsItems.push(
         { title: "Overview", href: "/hrms", icon: Compass, shortcut: "⌘M" },
+        { title: "Social Wall", href: "/hrms/social", icon: Award },
         { title: "Directory", href: "/hrms/directory", icon: Users },
         { title: "Attendance", href: "/hrms/attendance", icon: Clock },
         { title: "Leave & Off", href: "/hrms/leave", icon: CalendarCheck },
@@ -324,8 +345,10 @@ export function Sidebar({ user }: SidebarProps) {
           icon: LayoutDashboard,
         });
       }
+      if (!isSuperAdmin) {
+        enterpriseModules.push({ title: "CRM Suite", href: "/crm/leads", icon: Briefcase });
+      }
       enterpriseModules.push(
-        { title: "CRM Suite", href: "/crm", icon: Briefcase },
         { title: "HRMS Portal", href: "/hrms", icon: Users },
         { title: "Support Desk", href: "/support", icon: MessageSquare }
       );
@@ -353,9 +376,11 @@ export function Sidebar({ user }: SidebarProps) {
     if (isSuperAdmin) {
       fallbackMain.push({ title: "Dashboard", href: "/admin", icon: LayoutDashboard });
     }
+    fallbackMain.push({ title: "Overview", href: "/portal", icon: Compass });
+    if (!isSuperAdmin) {
+      fallbackMain.push({ title: "CRM Suite", href: "/crm/leads", icon: Briefcase });
+    }
     fallbackMain.push(
-      { title: "Overview", href: "/portal", icon: Compass },
-      { title: "CRM Suite", href: "/crm", icon: Briefcase },
       { title: "HRMS Portal", href: "/hrms", icon: Users },
       { title: "Support Desk", href: "/support", icon: MessageSquare }
     );

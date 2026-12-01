@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { triggerScheduledBriefing, BriefingType } from "@/lib/ai/briefings";
+import { getTodaysBirthdaysAndNotify } from "@/lib/hrms/birthdays";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +66,12 @@ async function handleReportTrigger(
     const force = searchParams.get("force") === "true";
 
     const result = await triggerScheduledBriefing(briefingType, { force });
+
+    if (briefingType === "MORNING_GREETING") {
+      await getTodaysBirthdaysAndNotify().catch((e) =>
+        console.error("[BirthdayCronCheck Error]:", e)
+      );
+    }
 
     return NextResponse.json({
       success: true,

@@ -1,11 +1,23 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter } from "@/lib/auth/rbac";
-import { TrackerStatus, Role, NotificationType, BreakType } from "@prisma/client";
+import {
+  TrackerStatus,
+  AttendanceStatus,
+  Role,
+  NotificationType,
+  BreakType,
+} from "@prisma/client";
 import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
+import {
+  evaluateMorningClockInRule,
+  getIstComponents,
+  isMobileRequestHeaders,
+} from "@/lib/hrms/attendance-rules";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -47,15 +59,18 @@ export interface TodayAttendanceState {
   breaksCount: number;
   currentBreak: BreakData | null;
   totalBreakMinutes: number;
+  attendanceStatus: AttendanceStatus;
+  isLateComing: boolean;
+  isHalfDay: boolean;
+  lateReason: string | null;
+  lopDays: number;
 }
 
 /**
- * Normalizes a date to UTC midnight for consistent daily attendance indexing
+ * Normalizes a date to IST midnight (stored as UTC midnight Date object for @db.Date consistency)
  */
 function getNormalizedDate(date = new Date()): Date {
-  const d = new Date(date);
-  d.setUTCHours(0, 0, 0, 0);
-  return d;
+  return getIstComponents(date).normalizedDate;
 }
 
 /**
@@ -95,7 +110,8 @@ async function resolveEmployee(employeeId?: string) {
 }
 
 /**
- * Calculates total active minutes from a list of sessions
+ * Calculates total active minutes from a list of sessions.
+ * Working hours remain uninterrupted during ACTIVE, MEETING_MODE, and ON_BREAK sessions.
  */
 function calculateTotalActiveMinutes(
   sessions: { status: TrackerStatus; startTime: Date; endTime: Date | null }[]
@@ -104,7 +120,11 @@ function calculateTotalActiveMinutes(
   const now = new Date();
 
   for (const session of sessions) {
-    if (session.status === TrackerStatus.ACTIVE || session.status === TrackerStatus.MEETING_MODE) {
+    if (
+      session.status === TrackerStatus.ACTIVE ||
+      session.status === TrackerStatus.MEETING_MODE ||
+      session.status === TrackerStatus.ON_BREAK
+    ) {
       const end = session.endTime || now;
       const diffMs = Math.max(0, end.getTime() - session.startTime.getTime());
       totalMinutes += diffMs / (1000 * 60);
@@ -165,6 +185,11 @@ export async function getTodayAttendanceAction(
           breaksCount: 0,
           currentBreak: null,
           totalBreakMinutes: 0,
+          attendanceStatus: AttendanceStatus.PRESENT,
+          isLateComing: false,
+          isHalfDay: false,
+          lateReason: null,
+          lopDays: 0,
         },
       };
     }
@@ -229,6 +254,11 @@ export async function getTodayAttendanceAction(
         breaksCount: breaksList.length,
         currentBreak,
         totalBreakMinutes,
+        attendanceStatus: attendance.status,
+        isLateComing: attendance.isLateComing,
+        isHalfDay: attendance.isHalfDay,
+        lateReason: attendance.lateReason || null,
+        lopDays: attendance.lopDays || 0,
       },
     };
   } catch (error) {
@@ -241,19 +271,32 @@ export async function getTodayAttendanceAction(
 }
 
 /**
- * Clocks in the employee for the day, initiating an ACTIVE session
+ * Clocks in the employee for the day, initiating an ACTIVE session.
+ * Enforces Desktop-only Clock-In & automated IST morning late-coming/half-day rules.
  */
 export async function clockInAction(
   employeeId?: string
 ): Promise<ActionResult<TodayAttendanceState>> {
   try {
+    // Backend Desktop-Only Check
+    const reqHeaders = await headers();
+    const userAgent = reqHeaders.get("user-agent");
+    const secChUaMobile = reqHeaders.get("sec-ch-ua-mobile");
+    if (isMobileRequestHeaders(userAgent, secChUaMobile)) {
+      return {
+        success: false,
+        error: "Time Tracker can only be started from a Desktop or Laptop.",
+      };
+    }
+
     const employee = await resolveEmployee(employeeId);
     if (!employee) {
       return { success: false, error: "Employee record not found." };
     }
 
-    const todayDate = getNormalizedDate();
     const now = new Date();
+    const ist = getIstComponents(now);
+    const todayDate = ist.normalizedDate;
 
     // Find or create today's attendance record
     let attendance = await db.attendance.findUnique({
@@ -266,7 +309,18 @@ export async function clockInAction(
       include: { sessions: true },
     });
 
+    const isFirstClockInOfDay = !attendance || !attendance.clockInTime;
+
     if (!attendance) {
+      // Evaluate Morning Late-Coming & Half-Day rule on first clock-in of the day
+      const morningEval = await evaluateMorningClockInRule({
+        employeeId: employee.id,
+        employeeWorkEmail: employee.workEmail,
+        employeeBranch: employee.branch,
+        now,
+        ist,
+      });
+
       attendance = await db.attendance.create({
         data: {
           employeeId: employee.id,
@@ -275,17 +329,45 @@ export async function clockInAction(
           clockOutTime: null,
           currentStatus: TrackerStatus.ACTIVE,
           totalActiveHours: 0,
+          status: morningEval.status,
+          isLateComing: morningEval.isLateComing,
+          isHalfDay: morningEval.isHalfDay,
+          lateReason: morningEval.lateReason,
+          autoShortLeaveId: morningEval.autoShortLeaveId,
+          lopDays: morningEval.lopDays,
+          remarks: morningEval.lateReason || undefined,
         },
         include: { sessions: true },
       });
     } else {
-      // If already clocked in and not clocked out, check currentStatus
-      if (attendance.currentStatus === TrackerStatus.CLOCKED_OUT) {
+      let extraUpdate: Record<string, unknown> = {};
+      if (isFirstClockInOfDay) {
+        const morningEval = await evaluateMorningClockInRule({
+          employeeId: employee.id,
+          employeeWorkEmail: employee.workEmail,
+          employeeBranch: employee.branch,
+          now,
+          ist,
+        });
+        extraUpdate = {
+          clockInTime: now,
+          status: morningEval.status,
+          isLateComing: morningEval.isLateComing,
+          isHalfDay: morningEval.isHalfDay,
+          lateReason: morningEval.lateReason,
+          autoShortLeaveId: morningEval.autoShortLeaveId,
+          lopDays: morningEval.lopDays,
+          ...(morningEval.lateReason ? { remarks: morningEval.lateReason } : {}),
+        };
+      }
+
+      if (attendance.currentStatus === TrackerStatus.CLOCKED_OUT || isFirstClockInOfDay) {
         attendance = await db.attendance.update({
           where: { id: attendance.id },
           data: {
             clockOutTime: null, // Re-opened shift
             currentStatus: TrackerStatus.ACTIVE,
+            ...extraUpdate,
           },
           include: { sessions: true },
         });
@@ -444,13 +526,15 @@ export async function clockOutAction(
       });
     }
 
-    // Re-fetch all sessions to calculate exact net working hours
-    const allSessions = await db.attendanceSession.findMany({
-      where: { attendanceId: attendance.id },
-    });
+    // Re-fetch all sessions & breaks to calculate exact net working hours & break minutes
+    const [allSessions, allBreaks] = await Promise.all([
+      db.attendanceSession.findMany({ where: { attendanceId: attendance.id } }),
+      db.attendanceBreak.findMany({ where: { attendanceId: attendance.id } }),
+    ]);
 
     const totalActiveMinutes = calculateTotalActiveMinutes(allSessions);
     const totalActiveHours = Number((totalActiveMinutes / 60).toFixed(2));
+    const totalBreakMinutes = allBreaks.reduce((acc, b) => acc + (b.durationMinutes || 0), 0);
 
     await db.attendance.update({
       where: { id: attendance.id },
@@ -458,6 +542,7 @@ export async function clockOutAction(
         clockOutTime: now,
         currentStatus: TrackerStatus.CLOCKED_OUT,
         totalActiveHours,
+        totalBreakMinutes,
       },
     });
 
@@ -1067,18 +1152,21 @@ export async function breakOutAction(
       },
     });
 
-    // Re-calculate total active hours
-    const allSessions = await db.attendanceSession.findMany({
-      where: { attendanceId: attendance.id },
-    });
+    // Re-calculate total active hours & total break minutes
+    const [allSessions, allBreaks] = await Promise.all([
+      db.attendanceSession.findMany({ where: { attendanceId: attendance.id } }),
+      db.attendanceBreak.findMany({ where: { attendanceId: attendance.id } }),
+    ]);
     const totalActiveMinutes = calculateTotalActiveMinutes(allSessions);
     const totalActiveHours = Number((totalActiveMinutes / 60).toFixed(2));
+    const totalBreakMinutes = allBreaks.reduce((acc, b) => acc + (b.durationMinutes || 0), 0);
 
     await db.attendance.update({
       where: { id: attendance.id },
       data: {
         currentStatus: TrackerStatus.ACTIVE,
         totalActiveHours,
+        totalBreakMinutes,
       },
     });
 
@@ -1228,6 +1316,11 @@ export interface AttendanceRecordRow {
   clockOutTime: string | null;
   totalActiveHours: number;
   currentStatus: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK";
+  attendanceStatus: AttendanceStatus;
+  isLateComing: boolean;
+  isHalfDay: boolean;
+  lateReason: string | null;
+  lopDays: number;
   sessionsCount: number;
   totalBreakMinutes: number;
 }
@@ -1306,7 +1399,20 @@ export async function getAttendanceReportAction(
     const employeeWhere: Record<string, unknown> = {};
 
     if (department && department !== "ALL") {
-      employeeWhere.department = department;
+      if (department === "Other") {
+        employeeWhere.NOT = [
+          { department: { contains: "Sales", mode: "insensitive" } },
+          { department: { contains: "Account", mode: "insensitive" } },
+          { department: { contains: "Legal", mode: "insensitive" } },
+          { department: { contains: "Operation", mode: "insensitive" } },
+          { department: { contains: "Quality", mode: "insensitive" } },
+          { department: { contains: "IT", mode: "insensitive" } },
+          { department: { contains: "HR", mode: "insensitive" } },
+          { department: { contains: "Executive Management", mode: "insensitive" } },
+        ];
+      } else {
+        employeeWhere.department = { contains: department, mode: "insensitive" };
+      }
     }
 
     if (search.trim()) {
@@ -1371,9 +1477,17 @@ export async function getAttendanceReportAction(
     let sumHours = 0;
 
     for (const r of allTodayRecords) {
-      if (r.currentStatus === TrackerStatus.ACTIVE) activeNow++;
-      else if (r.currentStatus === TrackerStatus.IDLE) idleNow++;
-      else clockedOut++;
+      if (
+        r.currentStatus === TrackerStatus.ACTIVE ||
+        r.currentStatus === TrackerStatus.MEETING_MODE ||
+        r.currentStatus === TrackerStatus.ON_BREAK
+      ) {
+        activeNow++;
+      } else if (r.currentStatus === TrackerStatus.IDLE) {
+        idleNow++;
+      } else {
+        clockedOut++;
+      }
       sumHours += r.totalActiveHours;
     }
 
@@ -1414,6 +1528,11 @@ export async function getAttendanceReportAction(
         clockOutTime: r.clockOutTime ? r.clockOutTime.toISOString() : null,
         totalActiveHours: computedHours,
         currentStatus: r.currentStatus as "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK",
+        attendanceStatus: r.status,
+        isLateComing: r.isLateComing,
+        isHalfDay: r.isHalfDay,
+        lateReason: r.lateReason || null,
+        lopDays: r.lopDays || 0,
         sessionsCount: r.sessions.length,
         totalBreakMinutes,
       };

@@ -103,7 +103,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
       employmentType: "Full-Time",
       previousEmployer: "",
       totalExperience: "2 Years",
-      branch: "Headquarters - Ahmedabad",
+      branch: "Ahmedabad (Head Office)",
       systemRole: "TEAM_MEMBER",
       teamLeaderId: "",
       reportingManagerId: "",
@@ -940,11 +940,14 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Branch Location
                     </label>
-                    <input
+                    <select
                       {...register("branch")}
-                      placeholder="Headquarters - Ahmedabad"
                       className="w-full px-4 py-2.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 text-xs text-slate-900 focus:bg-white focus:border-[#F0944D] focus:ring-2 focus:ring-[#F0944D]/20 transition-all outline-none"
-                    />
+                    >
+                      <option value="Ahmedabad (Head Office)">Ahmedabad (Head Office)</option>
+                      <option value="Jaipur">Jaipur</option>
+                      <option value="Chennai">Chennai</option>
+                    </select>
                   </div>
                 </div>
 

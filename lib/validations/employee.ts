@@ -83,7 +83,7 @@ export const step4DepartmentSchema = z.object({
   employmentType: z.string().trim().optional().default("Full-Time"),
   previousEmployer: z.string().trim().optional(),
   totalExperience: z.string().trim().optional(),
-  branch: z.string().trim().optional().default("Headquarters - Ahmedabad"),
+  branch: z.string().trim().optional().default("Ahmedabad (Head Office)"),
   systemRole: SystemRoleEnum.optional().default("TEAM_MEMBER"),
   teamLeaderId: z.string().optional().nullable(),
   reportingManagerId: z.string().optional().nullable(),

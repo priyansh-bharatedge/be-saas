@@ -6,10 +6,39 @@ import {
   Role,
   SystemRole,
   PaymentVerificationStatus,
+  PaymentType,
   TrackerStatus,
   LeaveType,
 } from "@prisma/client";
 import { resolveDateFilter } from "./super-admin";
+import {
+  getAggregatedSalesCallStats,
+  formatTalkTimeDisplay,
+} from "@/lib/hrms/sales-reports";
+
+export interface BentoCrmSalesTelemetry {
+  targetAmount: number;
+  achievedAmount: number;
+  achievedDealsCount: number;
+  shortfallAmount: number;
+  achievementRate: number;
+  bookedDealAmount: number;
+  totalWithoutGst: number;
+  totalGst: number;
+  receivedWithoutGst: number;
+  receivedGst: number;
+  totalOutsourceCost: number;
+  dailyCalls: number;
+  dailyTalkTimeMinutes: number;
+  monthlyCalls: number;
+  monthlyTalkTimeMinutes: number;
+  totalPaymentRecords: number;
+  totalRevenue: number;
+  verifiedRevenue: number;
+  unverifiedRevenue: number;
+  crmPendingCount: number;
+  totalQuotations: number;
+}
 
 export interface BentoDealItem {
   id: string;
@@ -96,6 +125,10 @@ export interface BentoTMData {
   activeHoursToday: number;
   formattedActiveHours: string;
   monthlyAttendanceRate: number;
+  dailyCalls?: number;
+  dailyTalkTimeMinutes?: number;
+  monthlyCalls?: number;
+  monthlyTalkTimeMinutes?: number;
   // Accordion & details
   details: BentoAccordionDetails;
   // TM checklist
@@ -103,6 +136,7 @@ export interface BentoTMData {
   activityTimeline: BentoTimelineBar[];
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
+  crmSalesTelemetry?: BentoCrmSalesTelemetry;
 }
 
 export interface BentoTLData {
@@ -139,12 +173,17 @@ export interface BentoTLData {
   activeHoursToday: number;
   formattedActiveHours: string;
   monthlyAttendanceRate: number;
+  dailyCalls?: number;
+  dailyTalkTimeMinutes?: number;
+  monthlyCalls?: number;
+  monthlyTalkTimeMinutes?: number;
   details: BentoAccordionDetails;
   teamMembers: BentoTMData[];
   subordinateRoster: BentoRosterMember[];
   activityTimeline: BentoTimelineBar[];
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
+  crmSalesTelemetry?: BentoCrmSalesTelemetry;
 }
 
 export interface BentoHODData {
@@ -179,12 +218,17 @@ export interface BentoHODData {
   activeHoursToday: number;
   formattedActiveHours: string;
   monthlyAttendanceRate: number;
+  dailyCalls?: number;
+  dailyTalkTimeMinutes?: number;
+  monthlyCalls?: number;
+  monthlyTalkTimeMinutes?: number;
   details: BentoAccordionDetails;
   teamLeaders: BentoTLData[];
   subordinateRoster: BentoRosterMember[];
   activityTimeline: BentoTimelineBar[];
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
+  crmSalesTelemetry?: BentoCrmSalesTelemetry;
 }
 
 export interface BentoFunnelStage {
@@ -280,6 +324,7 @@ export interface BentoBranchData {
   targetTracker: BentoTargetTracker;
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
+  crmSalesTelemetry?: BentoCrmSalesTelemetry;
 }
 
 export interface BentoCompanyRollUp {
@@ -302,6 +347,7 @@ export interface BentoCompanyRollUp {
   targetTracker: BentoTargetTracker;
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
+  crmSalesTelemetry?: BentoCrmSalesTelemetry;
 }
 
 export interface SuperAdminBentoData {
@@ -311,6 +357,9 @@ export interface SuperAdminBentoData {
     endDate: string;
     label: string;
   };
+  activePeriodTargetMonth: number;
+  activePeriodTargetYear: number;
+  salesBdmsList: Array<{ id: string; name: string; department: string }>;
   company: BentoCompanyRollUp;
   branches: BentoBranchData[];
   allEmployeesLookup: Array<{
@@ -363,6 +412,8 @@ export async function getSuperAdminBentoData(params?: {
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
   const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const targetMonth = endDate.getMonth() + 1;
+  const targetYear = endDate.getFullYear();
 
   // Parallel fetch from PostgreSQL Prisma
   const [
@@ -382,6 +433,10 @@ export async function getSuperAdminBentoData(params?: {
     executedOpsCount,
     qaPassedCount,
     allDealServices,
+    callStatsMap,
+    salesTargetsInPeriod,
+    quotationsInPeriod,
+    crmDealsWithServices,
   ] = await Promise.all([
     db.employee.findMany({
       where: {
@@ -399,6 +454,7 @@ export async function getSuperAdminBentoData(params?: {
         department: true,
         branch: true,
         systemRole: true,
+        status: true,
         monthlyTarget: true,
         teamLeaderId: true,
         reportingManagerId: true,
@@ -488,6 +544,30 @@ export async function getSuperAdminBentoData(params?: {
     db.deal.count({ where: { isQualityPassed: true } }),
     db.dealService.findMany({
       include: { deal: true },
+    }),
+    getAggregatedSalesCallStats({
+      month: targetMonth,
+      year: targetYear,
+      startDate,
+      endDate,
+    }),
+    db.salesTarget.findMany({
+      where: { month: targetMonth, year: targetYear },
+    }),
+    db.quotation.findMany({
+      where: { createdAt: { gte: startDate, lte: endDate } },
+      select: { id: true, preparedById: true, createdAt: true },
+    }),
+    db.deal.findMany({
+      where: {
+        OR: [
+          { bookingDate: { gte: startDate, lte: endDate } },
+          { createdAt: { gte: startDate, lte: endDate } },
+        ],
+      },
+      include: {
+        services: true,
+      },
     }),
   ]);
 
@@ -729,6 +809,171 @@ export async function getSuperAdminBentoData(params?: {
     return milestones;
   }
 
+  // Filter CRM deals & payments strictly inside active period [startDate, endDate]
+  const periodDealsTelemetry = crmDealsWithServices.filter((d) => {
+    const dt = new Date(d.bookingDate || d.createdAt);
+    return dt >= startDate && dt <= endDate;
+  });
+
+  const periodPaymentsTelemetry = allPaymentsList.filter((p) => {
+    const dt = new Date(p.paymentDate || p.createdAt);
+    return dt >= startDate && dt <= endDate;
+  });
+
+  const targetByEmpMap = new Map<string, number>();
+  for (const t of salesTargetsInPeriod) {
+    targetByEmpMap.set(t.bdmId, Number(t.targetAmount || 0));
+  }
+
+  const salesBdmsList = allEmployees
+    .filter(
+      (e) =>
+        (e.department || "").toLowerCase().includes("sales") &&
+        (e.status === "ACTIVE" || !e.status)
+    )
+    .map((e) => ({
+      id: e.id,
+      name: `${e.firstName} ${e.lastName}`.trim(),
+      department: e.department || "Sales",
+    }));
+
+  function computeScopeCrmTelemetry(
+    scopeEmpIds: Set<string> | null
+  ): BentoCrmSalesTelemetry {
+    let bookedDealAmount = 0;
+    let totalWithoutGst = 0;
+    let totalGst = 0;
+    let receivedWithoutGst = 0;
+    let receivedGst = 0;
+    let totalOutsourceCost = 0;
+    let achievedDealsCount = 0;
+
+    for (const d of periodDealsTelemetry) {
+      let factor = 0;
+      if (scopeEmpIds === null) {
+        factor = 1.0;
+      } else if (d.partnerBdmId) {
+        if (d.assignedEmployeeId && scopeEmpIds.has(d.assignedEmployeeId)) factor += 0.5;
+        if (scopeEmpIds.has(d.partnerBdmId)) factor += 0.5;
+      } else if (d.assignedEmployeeId && scopeEmpIds.has(d.assignedEmployeeId)) {
+        factor = 1.0;
+      }
+
+      if (factor > 0) {
+        bookedDealAmount += Number(d.totalValue || d.value || 0) * factor;
+        totalGst += Number(d.gstAmount || 0) * factor;
+        totalWithoutGst += Number(d.subTotal || 0) * factor;
+        receivedGst +=
+          d.services.reduce((acc, s) => acc + Number(s.receivedGst || 0), 0) * factor;
+        receivedWithoutGst +=
+          d.services.reduce((acc, s) => acc + Number(s.receivedWithoutGst || 0), 0) * factor;
+        totalOutsourceCost +=
+          d.services.reduce((acc, s) => acc + Number(s.outsourceCost || 0), 0) * factor;
+        achievedDealsCount += 1;
+      }
+    }
+
+    const scopedPayments =
+      scopeEmpIds === null
+        ? periodPaymentsTelemetry
+        : periodPaymentsTelemetry.filter(
+            (p) =>
+              (p.recordedById ? scopeEmpIds.has(p.recordedById) : false) ||
+              (p.deal?.assignedEmployeeId
+                ? scopeEmpIds.has(p.deal.assignedEmployeeId)
+                : false) ||
+              (p.deal?.partnerBdmId ? scopeEmpIds.has(p.deal.partnerBdmId) : false)
+          );
+
+    const totalPaymentRecords = scopedPayments.length;
+    const totalRevenue = scopedPayments.reduce((acc, p) => acc + Number(p.amount || 0), 0);
+    const verifiedRevenue = scopedPayments
+      .filter((p) => p.status === PaymentVerificationStatus.VERIFIED)
+      .reduce((acc, p) => acc + Number(p.amount || 0), 0);
+    const unverifiedRevenue = scopedPayments
+      .filter((p) => p.status === PaymentVerificationStatus.UNVERIFIED)
+      .reduce((acc, p) => acc + Number(p.amount || 0), 0);
+    const crmPendingCount = scopedPayments.filter(
+      (p) => p.paymentType === PaymentType.FIRST_PAYMENT && !p.dealId
+    ).length;
+
+    const totalQuotations =
+      scopeEmpIds === null
+        ? quotationsInPeriod.length
+        : quotationsInPeriod.filter((q) =>
+            q.preparedById ? scopeEmpIds.has(q.preparedById) : false
+          ).length;
+
+    let dailyCalls = 0;
+    let dailyTalkTimeMinutes = 0;
+    let monthlyCalls = 0;
+    let monthlyTalkTimeMinutes = 0;
+
+    if (scopeEmpIds === null) {
+      for (const stats of callStatsMap.values()) {
+        dailyCalls += stats.dailyCalls || 0;
+        dailyTalkTimeMinutes += stats.dailyTalkTimeMinutes || 0;
+        monthlyCalls += stats.monthlyCalls || 0;
+        monthlyTalkTimeMinutes += stats.monthlyTalkTimeMinutes || 0;
+      }
+    } else {
+      for (const id of scopeEmpIds) {
+        const stats = callStatsMap.get(id);
+        if (stats) {
+          dailyCalls += stats.dailyCalls || 0;
+          dailyTalkTimeMinutes += stats.dailyTalkTimeMinutes || 0;
+          monthlyCalls += stats.monthlyCalls || 0;
+          monthlyTalkTimeMinutes += stats.monthlyTalkTimeMinutes || 0;
+        }
+      }
+    }
+
+    const targetEmployees =
+      scopeEmpIds === null
+        ? allEmployees
+        : allEmployees.filter((e) => scopeEmpIds.has(e.id));
+
+    let targetAmount = 0;
+    for (const emp of targetEmployees) {
+      const explicitTarget = targetByEmpMap.get(emp.id);
+      targetAmount +=
+        explicitTarget !== undefined ? explicitTarget : Number(emp.monthlyTarget || 0);
+    }
+
+    const achievedAmount = bookedDealAmount;
+    const shortfallAmount = Math.max(0, targetAmount - achievedAmount);
+    const achievementRate =
+      targetAmount > 0
+        ? Math.round((achievedAmount / targetAmount) * 1000) / 10
+        : achievedAmount > 0
+          ? 100
+          : 0;
+
+    return {
+      targetAmount: Math.round(targetAmount),
+      achievedAmount: Math.round(achievedAmount),
+      achievedDealsCount,
+      shortfallAmount: Math.round(shortfallAmount),
+      achievementRate,
+      bookedDealAmount: Math.round(bookedDealAmount),
+      totalWithoutGst: Math.round(totalWithoutGst),
+      totalGst: Math.round(totalGst),
+      receivedWithoutGst: Math.round(receivedWithoutGst),
+      receivedGst: Math.round(receivedGst),
+      totalOutsourceCost: Math.round(totalOutsourceCost),
+      dailyCalls,
+      dailyTalkTimeMinutes: Number(dailyTalkTimeMinutes.toFixed(2)),
+      monthlyCalls,
+      monthlyTalkTimeMinutes: Number(monthlyTalkTimeMinutes.toFixed(2)),
+      totalPaymentRecords,
+      totalRevenue: Math.round(totalRevenue),
+      verifiedRevenue: Math.round(verifiedRevenue),
+      unverifiedRevenue: Math.round(unverifiedRevenue),
+      crmPendingCount,
+      totalQuotations,
+    };
+  }
+
   // -------------------------------------------------------------------------
   // DEFINE THE 3 CORE BRANCHES (Jaipur, Ahmedabad, Chennai)
   // -------------------------------------------------------------------------
@@ -801,6 +1046,7 @@ export async function getSuperAdminBentoData(params?: {
       const target = Number(tm.monthlyTarget || 0);
       const attainment = target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 0;
       const leaves = leaveMap.get(tm.id) || { casual: 0, sick: 0 };
+      const tmCallStats = callStatsMap.get(tm.id);
 
       const tmNode: BentoTMData = {
         id: tm.id,
@@ -828,16 +1074,20 @@ export async function getSuperAdminBentoData(params?: {
         activeHoursToday: att.hours,
         formattedActiveHours: formatHoursToHHMM(att.hours),
         monthlyAttendanceRate: attRate,
+        dailyCalls: tmCallStats?.dailyCalls || 0,
+        dailyTalkTimeMinutes: tmCallStats?.dailyTalkTimeMinutes || 0,
+        monthlyCalls: tmCallStats?.monthlyCalls || 0,
+        monthlyTalkTimeMinutes: tmCallStats?.monthlyTalkTimeMinutes || 0,
         details: {
           employeeId: tm.employeeId,
           branch: branchDef.name,
           employmentType: tm.employmentType || "Full-Time",
           dateOfJoining: tm.dateOfJoining
             ? new Date(tm.dateOfJoining).toLocaleDateString("en-IN", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              })
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })
             : "—",
           shift: "General Shift (09:30 AM - 06:30 PM)",
           casualLeaveRemaining: leaves.casual,
@@ -853,6 +1103,7 @@ export async function getSuperAdminBentoData(params?: {
           tm.avatarUrl
         ),
         recentDeals: s.deals,
+        crmSalesTelemetry: computeScopeCrmTelemetry(new Set([tm.id])),
       };
 
       tmMap.set(tm.id, tmNode);
@@ -950,6 +1201,14 @@ export async function getSuperAdminBentoData(params?: {
       const teamAttainment =
         teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 0;
 
+      const tlAtt = att;
+      const tlCallStats = callStatsMap.get(tl.id);
+      const tlDailyCalls = (tlCallStats?.dailyCalls || 0) + assignedTMs.reduce((sum, tm) => sum + (tm.dailyCalls || 0), 0);
+      const tlDailyTt = Number(((tlCallStats?.dailyTalkTimeMinutes || 0) + assignedTMs.reduce((sum, tm) => sum + (tm.dailyTalkTimeMinutes || 0), 0)).toFixed(2));
+      const tlMonthlyCalls = (tlCallStats?.monthlyCalls || 0) + assignedTMs.reduce((sum, tm) => sum + (tm.monthlyCalls || 0), 0);
+      const tlMonthlyTt = Number(((tlCallStats?.monthlyTalkTimeMinutes || 0) + assignedTMs.reduce((sum, tm) => sum + (tm.monthlyTalkTimeMinutes || 0), 0)).toFixed(2));
+      void tlAtt;
+
       const tlNode: BentoTLData = {
         id: tl.id,
         employeeId: tl.employeeId,
@@ -981,16 +1240,20 @@ export async function getSuperAdminBentoData(params?: {
         activeHoursToday: att.hours,
         formattedActiveHours: formatHoursToHHMM(att.hours),
         monthlyAttendanceRate: attRate,
+        dailyCalls: tlDailyCalls,
+        dailyTalkTimeMinutes: tlDailyTt,
+        monthlyCalls: tlMonthlyCalls,
+        monthlyTalkTimeMinutes: tlMonthlyTt,
         details: {
           employeeId: tl.employeeId,
           branch: branchDef.name,
           employmentType: tl.employmentType || "Full-Time",
           dateOfJoining: tl.dateOfJoining
             ? new Date(tl.dateOfJoining).toLocaleDateString("en-IN", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              })
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })
             : "—",
           shift: "General Shift (09:30 AM - 06:30 PM)",
           casualLeaveRemaining: leaves.casual,
@@ -1007,6 +1270,9 @@ export async function getSuperAdminBentoData(params?: {
           tl.avatarUrl
         ),
         recentDeals: s.deals,
+        crmSalesTelemetry: computeScopeCrmTelemetry(
+          new Set([tl.id, ...assignedTMs.map((m) => m.id)])
+        ),
       };
 
       tlNodeList.push(tlNode);
@@ -1119,6 +1385,12 @@ export async function getSuperAdminBentoData(params?: {
       const teamAttainment =
         teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 0;
 
+      const hodCallStats = callStatsMap.get(hod.id);
+      const hodDailyCalls = (hodCallStats?.dailyCalls || 0) + fullRoster.filter((r) => r.id !== hod.id).reduce((sum, r) => sum + (callStatsMap.get(r.id)?.dailyCalls || 0), 0);
+      const hodDailyTt = Number(((hodCallStats?.dailyTalkTimeMinutes || 0) + fullRoster.filter((r) => r.id !== hod.id).reduce((sum, r) => sum + (callStatsMap.get(r.id)?.dailyTalkTimeMinutes || 0), 0)).toFixed(2));
+      const hodMonthlyCalls = (hodCallStats?.monthlyCalls || 0) + fullRoster.filter((r) => r.id !== hod.id).reduce((sum, r) => sum + (callStatsMap.get(r.id)?.monthlyCalls || 0), 0);
+      const hodMonthlyTt = Number(((hodCallStats?.monthlyTalkTimeMinutes || 0) + fullRoster.filter((r) => r.id !== hod.id).reduce((sum, r) => sum + (callStatsMap.get(r.id)?.monthlyTalkTimeMinutes || 0), 0)).toFixed(2));
+
       const hodNode: BentoHODData = {
         id: hod.id,
         employeeId: hod.employeeId,
@@ -1149,16 +1421,20 @@ export async function getSuperAdminBentoData(params?: {
         activeHoursToday: att.hours,
         formattedActiveHours: formatHoursToHHMM(att.hours),
         monthlyAttendanceRate: attRate,
+        dailyCalls: hodDailyCalls,
+        dailyTalkTimeMinutes: hodDailyTt,
+        monthlyCalls: hodMonthlyCalls,
+        monthlyTalkTimeMinutes: hodMonthlyTt,
         details: {
           employeeId: hod.employeeId,
           branch: branchDef.name,
           employmentType: hod.employmentType || "Full-Time",
           dateOfJoining: hod.dateOfJoining
             ? new Date(hod.dateOfJoining).toLocaleDateString("en-IN", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              })
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })
             : "—",
           shift: "Executive Shift (09:00 AM - 07:00 PM)",
           casualLeaveRemaining: leaves.casual,
@@ -1175,6 +1451,9 @@ export async function getSuperAdminBentoData(params?: {
           hod.avatarUrl
         ),
         recentDeals: s.deals,
+        crmSalesTelemetry: computeScopeCrmTelemetry(
+          new Set([hod.id, ...fullRoster.map((r) => r.id)])
+        ),
       };
 
       hodNodeList.push(hodNode);
@@ -1250,6 +1529,9 @@ export async function getSuperAdminBentoData(params?: {
       },
       recentMilestones: generateRecentMilestones(branchRecentDeals, `${branchDef.name} Branch`),
       recentDeals: branchRecentDeals,
+      crmSalesTelemetry: computeScopeCrmTelemetry(
+        new Set(branchEmps.map((e) => e.id))
+      ),
     };
 
     branchDataList.push(branchData);
@@ -1372,6 +1654,7 @@ export async function getSuperAdminBentoData(params?: {
     },
     recentMilestones: generateRecentMilestones(companyRecentDeals, "BharatEdge Enterprise"),
     recentDeals: companyRecentDeals,
+    crmSalesTelemetry: computeScopeCrmTelemetry(null),
   };
 
   const funnel3D: BentoFunnelStage[] = [
@@ -1507,6 +1790,7 @@ export async function getSuperAdminBentoData(params?: {
     const attainRate = targetAmt > 0 ? Math.round((achievedRev / targetAmt) * 100) : 0;
     const shortfall = Math.max(0, targetAmt - achievedRev);
 
+    const empCallStats = callStatsMap.get(emp.id);
     bdmPerformanceTable.push({
       id: emp.id,
       name: `${emp.firstName} ${emp.lastName}`.trim(),
@@ -1518,8 +1802,8 @@ export async function getSuperAdminBentoData(params?: {
       achievedRevenue: achievedRev,
       attainmentRate: attainRate,
       shortfallAmount: shortfall,
-      totalCalls: 0,
-      totalTT: "—",
+      totalCalls: empCallStats?.monthlyCalls || 0,
+      totalTT: empCallStats ? formatTalkTimeDisplay(empCallStats.monthlyTalkTimeMinutes) : "0m",
     });
   }
 
@@ -1556,6 +1840,9 @@ export async function getSuperAdminBentoData(params?: {
       endDate: endDate.toISOString(),
       label,
     },
+    activePeriodTargetMonth: targetMonth,
+    activePeriodTargetYear: targetYear,
+    salesBdmsList,
     company,
     branches: branchDataList,
     allEmployeesLookup,

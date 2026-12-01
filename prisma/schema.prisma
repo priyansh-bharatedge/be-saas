@@ -87,6 +87,7 @@ enum TicketPriority {
 enum AttendanceStatus {
   PRESENT
   LATE
+  LATE_COMING
   HALF_DAY
   ON_LEAVE
   ABSENT
@@ -821,7 +822,14 @@ model Attendance {
   clockInTime      DateTime?
   clockOutTime     DateTime?
   totalActiveHours Float               @default(0)
+  totalBreakMinutes Int                @default(0)
   currentStatus    TrackerStatus       @default(CLOCKED_OUT)
+  status           AttendanceStatus    @default(PRESENT)
+  isLateComing     Boolean             @default(false)
+  lateReason       String?
+  isHalfDay        Boolean             @default(false)
+  autoShortLeaveId String?
+  lopDays          Float               @default(0)
   sessions         AttendanceSession[]
   breaks           AttendanceBreak[]
   regularizations  AttendanceRegularization[] @relation("AttendanceRegularizations")
@@ -893,7 +901,7 @@ model Employee {
   firstName        String
   middleName       String?
   lastName         String
-  dateOfBirth      DateTime  @db.Date
+  dateOfBirth      DateTime? @db.Date
   gender           String
   nationality      String    @default("Indian")
   maritalStatus    String    @default("Single")
@@ -935,6 +943,10 @@ model Employee {
   reportingManagerId String?
   reportingManager   Employee?  @relation("ManagerRelation", fields: [reportingManagerId], references: [id], onDelete: SetNull)
   subordinates       Employee[] @relation("ManagerRelation")
+
+  branchManagerId    String?
+  branchManager      Employee?  @relation("BranchManagerRelation", fields: [branchManagerId], references: [id], onDelete: SetNull)
+  branchSubordinates Employee[] @relation("BranchManagerRelation")
 
   // Attendance Records
   attendances      Attendance[]
@@ -1022,6 +1034,24 @@ model Employee {
   assignedCaCs2Operations InternalOperation[] @relation("AssignedCaCs2Operations")
   salesTargets          SalesTarget[]       @relation("BdmSalesTargets")
   salesTargetsSet       SalesTarget[]       @relation("HodSalesTargetsSet")
+
+  // Enterprise HRMS Expansion Relations
+  policyAcknowledgments PolicyAcknowledgment[]
+  salesCallReports      SalesCallReport[]      @relation("EmployeeSalesCallReports")
+  importedSalesReports  SalesCallReport[]      @relation("ImportedSalesCallReports")
+  socialPosts           SocialPost[]
+  socialReactions       SocialReaction[]
+  socialComments        SocialComment[]
+
+  // CRM Sales Funnel Relations
+  ownedFunnelSheet      SalesFunnelSheet?  @relation("OwnedFunnelSheet")
+  createdFunnelSheets   SalesFunnelSheet[] @relation("CreatedFunnelSheets")
+  bdmFunnelEntries      SalesFunnelEntry[] @relation("BdmFunnelEntries")
+
+  // Compensation & Birthday Automation
+  fixedSalary          Float @default(0)
+  variableSalary       Float @default(0)
+  lastBirthdayWishYear Int?
 
   // Bank & Statutory Details
   bankAccountNumber      String
@@ -1346,9 +1376,17 @@ model PayrollRecord {
   month               Int                  // 1 - 12
   year                Int                  // e.g. 2026
   baseSalary          Float
+  fixedPay            Float                @default(0)
+  variablePay         Float                @default(0)
+  attendanceDeduction Float                @default(0)
+  ttDeduction         Float                @default(0)
+  shortfallDeduction  Float                @default(0)
+  pfDeduction         Float                @default(0)
+  professionalTax     Float                @default(200)
   deductions          Float                @default(0)
   reimbursementsAdded Float                @default(0)
   netPayable          Float
+  breakdown           Json?
   paymentStatus       PayrollPaymentStatus @default(PENDING)
   paidAt              DateTime?
   payslipUrl          String?
@@ -1437,16 +1475,17 @@ model HrmsSurveyResponse {
 }
 
 model CalendarEvent {
-  id          String            @id @default(uuid())
-  title       String
-  date        DateTime          @db.Date
-  type        CalendarEventType @default(EVENT)
-  startTime   String?
-  endTime     String?
-  description String?
-  createdBy   String?
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
+  id             String            @id @default(uuid())
+  title          String
+  date           DateTime          @db.Date
+  type           CalendarEventType @default(EVENT)
+  targetBranches String            @default("ALL") // "ALL" or comma-separated branch names
+  startTime      String?
+  endTime        String?
+  description    String?
+  createdBy      String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
 
   @@index([date])
   @@index([type])
@@ -1454,20 +1493,116 @@ model CalendarEvent {
 }
 
 model CompanyPolicy {
-  id            String       @id @default(uuid())
-  title         String
-  category      String
-  content       String       @db.Text
-  documentUrl   String?
-  effectiveDate DateTime     @db.Date
-  status        PolicyStatus @default(PUBLISHED)
-  createdBy     String?
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
+  id               String                 @id @default(uuid())
+  title            String
+  category         String
+  targetDepartment String                 @default("ALL") // "ALL" or specific department
+  content          String                 @db.Text
+  documentUrl      String?
+  effectiveDate    DateTime               @db.Date
+  status           PolicyStatus           @default(PUBLISHED)
+  createdBy        String?
+  acknowledgments  PolicyAcknowledgment[]
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
 
   @@index([category])
   @@index([status])
   @@map("company_policies")
+}
+
+model PolicyAcknowledgment {
+  id             String        @id @default(uuid())
+  policyId       String
+  policy         CompanyPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  employeeId     String
+  employee       Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  acknowledgedAt DateTime      @default(now())
+
+  @@unique([policyId, employeeId])
+  @@index([policyId])
+  @@index([employeeId])
+  @@map("policy_acknowledgments")
+}
+
+model SocialPost {
+  id        String           @id @default(uuid())
+  content   String           @db.Text
+  mediaUrls Json             @default("[]")
+  isPinned  Boolean          @default(false)
+  authorId  String
+  author    Employee         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  reactions SocialReaction[]
+  comments  SocialComment[]
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@index([authorId])
+  @@index([createdAt])
+  @@index([isPinned])
+  @@map("social_posts")
+}
+
+model SocialReaction {
+  id         String     @id @default(uuid())
+  postId     String
+  post       SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  employeeId String
+  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  emoji      String
+  createdAt  DateTime   @default(now())
+
+  @@unique([postId, employeeId, emoji])
+  @@index([postId])
+  @@index([employeeId])
+  @@map("social_reactions")
+}
+
+model SocialComment {
+  id         String     @id @default(uuid())
+  postId     String
+  post       SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  employeeId String
+  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  content    String     @db.Text
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([postId])
+  @@index([employeeId])
+  @@map("social_comments")
+}
+
+model SalesCallReport {
+  id                   String    @id @default(uuid())
+  employeeId           String
+  employee             Employee  @relation("EmployeeSalesCallReports", fields: [employeeId], references: [id], onDelete: Cascade)
+  reportDate           DateTime  @db.Date
+  totalCalls           Int       @default(0)
+  totalTalkTimeMinutes Float     @default(0)
+  importedById         String?
+  importedBy           Employee? @relation("ImportedSalesCallReports", fields: [importedById], references: [id], onDelete: SetNull)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([employeeId, reportDate])
+  @@index([employeeId])
+  @@index([reportDate])
+  @@map("sales_call_reports")
+}
+
+model PayrollConfig {
+  id                           String   @id @default(uuid())
+  minDailyTtMinutes            Float    @default(120)
+  minMonthlyTtMinutes          Float    @default(2600)
+  ttPenaltyRatePerMinute       Float    @default(2.5)
+  shortfallDeductionPercentage Float    @default(10)
+  professionalTax              Float    @default(200)
+  updatedById                  String?
+  updatedAt                    DateTime @updatedAt
+  createdAt                    DateTime @default(now())
+
+  @@map("payroll_configs")
 }
 
 model Notification {
@@ -1604,6 +1739,72 @@ model AiCronLog {
 
   @@unique([scheduleKey, date])
   @@map("ai_cron_logs")
+}
+
+// ==========================================
+// CRM SALES FUNNEL MODULE (AUTO-ROUTED + ESCALATIONS)
+// ==========================================
+
+enum SalesFunnelSheetType {
+  BDM_SHEET
+  MISSED_FOLLOWUP_COMMON
+}
+
+model SalesFunnelSheet {
+  id                    String               @id @default(uuid())
+  name                  String
+  sheetType             SalesFunnelSheetType @default(BDM_SHEET)
+  ownerBdmId            String?              @unique
+  ownerBdm              Employee?            @relation("OwnedFunnelSheet", fields: [ownerBdmId], references: [id], onDelete: SetNull)
+  createdById           String?
+  createdBy             Employee?            @relation("CreatedFunnelSheets", fields: [createdById], references: [id], onDelete: SetNull)
+  sharedWithEmployeeIds String[]             @default([])
+
+  entries SalesFunnelEntry[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sheetType])
+  @@index([ownerBdmId])
+  @@index([createdById])
+  @@map("sales_funnel_sheets")
+}
+
+model SalesFunnelEntry {
+  id                   String           @id @default(uuid())
+  sheetId              String
+  sheet                SalesFunnelSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  bdmId                String
+  bdm                  Employee         @relation("BdmFunnelEntries", fields: [bdmId], references: [id], onDelete: Cascade)
+  companyName          String
+  contactPersonName    String
+  phone                String
+  email                String?
+  cityState            String?
+  serviceInquired      String
+  ticketSize           Float            @default(0)
+  firstStatus          String?
+  talkTimeMinutes      Float            @default(0)
+  status               String           @default("Pending")
+  notInterestedReason  String?          @db.Text
+  followUpDate         DateTime?
+  remark               String?          @db.Text
+  isMissedFollowUp     Boolean          @default(false)
+  missedEscalationTier String?
+  missedDetectedAt     DateTime?
+  lastReminderSentAt   DateTime?
+  lastRemindedForDate  String?
+  lastEscalatedForDate String?
+  importedAt           DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  @@index([sheetId])
+  @@index([bdmId])
+  @@index([status])
+  @@index([followUpDate])
+  @@index([isMissedFollowUp])
+  @@map("sales_funnel_entries")
 }
 
 

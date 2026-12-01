@@ -24,6 +24,7 @@ import {
   LegalStatus,
   Role,
 } from "@prisma/client";
+import { getAggregatedSalesCallStats } from "@/lib/hrms/sales-reports";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -94,6 +95,7 @@ export async function upsertSalesTargetAction(
     }
 
     revalidatePath("/crm");
+    revalidatePath("/admin");
     return { success: true };
   } catch (error: any) {
     console.error("[upsertSalesTargetAction Error]:", error);
@@ -140,9 +142,10 @@ export async function getDashboardDataAction(params?: {
       allQuotations,
       salesTargets,
       allOperations,
+      callStatsMap,
     ] = await Promise.all([
       db.employee.findMany({
-        where: { department: "Sales", status: "ACTIVE" },
+        where: { department: { contains: "Sales", mode: "insensitive" }, status: "ACTIVE" },
         select: {
           id: true,
           firstName: true,
@@ -189,6 +192,7 @@ export async function getDashboardDataAction(params?: {
         },
         orderBy: { createdAt: "desc" },
       }),
+      getAggregatedSalesCallStats({ month: selectedMonth, year: selectedYear }),
     ]);
 
     // Active BDMs list for Target Setting modal
@@ -303,6 +307,13 @@ export async function getDashboardDataAction(params?: {
           ? 100
           : 0;
 
+      const callStats = callStatsMap.get(bdmId) || {
+        dailyCalls: 0,
+        dailyTalkTimeMinutes: 0,
+        monthlyCalls: 0,
+        monthlyTalkTimeMinutes: 0,
+      };
+
       return {
         totalQuotations,
         totalPaymentRecords,
@@ -322,6 +333,10 @@ export async function getDashboardDataAction(params?: {
         achievedDealsCount,
         shortfallAmount,
         achievementRate: Math.round(achievementRate * 10) / 10,
+        dailyCalls: callStats.dailyCalls,
+        dailyTalkTimeMinutes: callStats.dailyTalkTimeMinutes,
+        monthlyCalls: callStats.monthlyCalls,
+        monthlyTalkTimeMinutes: callStats.monthlyTalkTimeMinutes,
       };
     };
 
@@ -346,6 +361,10 @@ export async function getDashboardDataAction(params?: {
         achievedDealsCount: 0,
         shortfallAmount: 0,
         achievementRate: 0,
+        dailyCalls: 0,
+        dailyTalkTimeMinutes: 0,
+        monthlyCalls: 0,
+        monthlyTalkTimeMinutes: 0,
       };
 
       const result = kpisList.reduce((acc, curr) => ({
@@ -367,6 +386,14 @@ export async function getDashboardDataAction(params?: {
         achievedDealsCount: acc.achievedDealsCount + curr.achievedDealsCount,
         shortfallAmount: acc.shortfallAmount + curr.shortfallAmount,
         achievementRate: 0,
+        dailyCalls: (acc.dailyCalls || 0) + (curr.dailyCalls || 0),
+        dailyTalkTimeMinutes: Number(
+          ((acc.dailyTalkTimeMinutes || 0) + (curr.dailyTalkTimeMinutes || 0)).toFixed(2)
+        ),
+        monthlyCalls: (acc.monthlyCalls || 0) + (curr.monthlyCalls || 0),
+        monthlyTalkTimeMinutes: Number(
+          ((acc.monthlyTalkTimeMinutes || 0) + (curr.monthlyTalkTimeMinutes || 0)).toFixed(2)
+        ),
       }), initial);
 
       result.achievementRate =

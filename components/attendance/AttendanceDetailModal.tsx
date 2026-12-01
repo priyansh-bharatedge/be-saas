@@ -35,6 +35,11 @@ interface AttendanceRecord {
   totalIdleHours?: number;
   totalBreakMinutes?: number;
   currentStatus: string;
+  attendanceStatus?: string;
+  isLateComing?: boolean;
+  isHalfDay?: boolean;
+  lateReason?: string | null;
+  lopDays?: number;
 }
 
 interface AttendanceDetailModalProps {
@@ -135,6 +140,22 @@ export default function AttendanceDetailModal({
               <p className="text-xs font-semibold text-slate-800 mt-1">{formatTime(record.clockOutTime)}</p>
             </div>
           </div>
+
+          {/* Automated Attendance Rule / Status Reason */}
+          {record.lateReason && (
+            <div
+              className={`rounded-xl border p-3 text-xs ${
+                record.isHalfDay
+                  ? "bg-rose-50/80 border-rose-200 text-rose-800"
+                  : "bg-amber-50/80 border-amber-200 text-amber-900"
+              }`}
+            >
+              <span className="font-bold uppercase tracking-wider text-[10px] mr-2">
+                {record.attendanceStatus?.replace(/_/g, " ") || "STATUS NOTE"}:
+              </span>
+              <span className="font-medium">{record.lateReason}</span>
+            </div>
+          )}
 
           {/* Employee Details Card */}
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-4 space-y-2.5">

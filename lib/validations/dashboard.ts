@@ -32,6 +32,11 @@ export interface SalesKpiMetrics {
   achievedDealsCount: number;
   shortfallAmount: number;
   achievementRate: number;
+
+  dailyCalls?: number;
+  dailyTalkTimeMinutes?: number;
+  monthlyCalls?: number;
+  monthlyTalkTimeMinutes?: number;
 }
 
 export interface BdmPerformanceSummary {

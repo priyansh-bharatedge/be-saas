@@ -5,31 +5,16 @@ import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter } from "@/lib/auth/rbac";
 import { LifecycleType } from "@prisma/client";
+import {
+  ONBOARDING_CHECKLIST_TASKS,
+  EXIT_CHECKLIST_TASKS,
+} from "@/lib/hrms/lifecycle-helpers";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
   data?: T;
   error?: string;
 }
-
-const ONBOARDING_TEMPLATE_TASKS = [
-  "Complete Identity & Aadhaar Verification",
-  "Collect & File Signed Offer Letter & NDA",
-  "Provision Enterprise Google Workspace & Slack Account",
-  "Issue Workstation Laptop & Security Pass",
-  "HRMS Profile & Bank Account Setup",
-  "Department HOD & Team Welcome Introduction",
-  "Company Culture & Policy Orientation",
-];
-
-const EXIT_TEMPLATE_TASKS = [
-  "Conduct Official HR Exit Interview",
-  "Knowledge Transfer & Code/Client Handover Sign-off",
-  "Surrender Company Laptop, ID Card & Access Fobs",
-  "Revoke Enterprise Google Workspace & Cloud Access",
-  "Accounts Final Settlement & Gratuity Calculation",
-  "Issue Formal Relieving & Experience Letter",
-];
 
 /**
  * Fetches all lifecycle checklists for HR Admin or logged-in employee
@@ -117,8 +102,8 @@ export async function createChecklistAction(input: {
 
     const taskTemplates =
       input.type === LifecycleType.ONBOARDING
-        ? ONBOARDING_TEMPLATE_TASKS
-        : EXIT_TEMPLATE_TASKS;
+        ? ONBOARDING_CHECKLIST_TASKS
+        : EXIT_CHECKLIST_TASKS;
 
     const checklistTitle = `${input.type === LifecycleType.ONBOARDING ? "Onboarding" : "Exit Offboarding"} — ${employee.firstName} ${employee.lastName}`;
 
@@ -130,9 +115,9 @@ export async function createChecklistAction(input: {
         progressPercent: 0,
         isCompleted: false,
         tasks: {
-          create: taskTemplates.map((taskName) => ({
-            title: taskName,
-            category: "GENERAL",
+          create: taskTemplates.map((t) => ({
+            title: t.title,
+            category: t.category,
             isCompleted: false,
           })),
         },

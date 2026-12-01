@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { updateEmployeeAction, getHierarchyManagersAction } from "@/lib/actions/employee";
 import { DEPARTMENTS } from "@/lib/constants/departments";
+import { COMPANY_BRANCHES, standardizeBranchLabel } from "@/lib/constants/branches";
 import { SystemRole, SalaryEntity } from "@prisma/client";
 import { UserCheck, Edit, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
@@ -40,13 +41,14 @@ export default function EditEmployeeModal({
 
   const [employeeId, setEmployeeId] = useState("");
   const [dateOfJoining, setDateOfJoining] = useState("");
-  const [department, setDepartment] = useState("Human Resources");
+  const [department, setDepartment] = useState("Sales");
   const [designation, setDesignation] = useState("");
   const [workEmail, setWorkEmail] = useState("");
   const [systemRole, setSystemRole] = useState<SystemRole>(SystemRole.TEAM_MEMBER);
   const [teamLeaderId, setTeamLeaderId] = useState("");
   const [reportingManagerId, setReportingManagerId] = useState("");
   const [monthlyTarget, setMonthlyTarget] = useState<number | "">("");
+  const [branch, setBranch] = useState("Ahmedabad (Head Office)");
 
   const [bankAccountNumber, setBankAccountNumber] = useState("");
   const [bankName, setBankName] = useState("");
@@ -70,13 +72,14 @@ export default function EditEmployeeModal({
 
       setEmployeeId(employee.employeeId || "");
       setDateOfJoining(employee.dateOfJoining ? String(employee.dateOfJoining).split("T")[0] : "");
-      setDepartment(employee.department || "Human Resources");
+      setDepartment(employee.department || "Sales");
       setDesignation(employee.designation || "");
       setWorkEmail(employee.workEmail || "");
       setSystemRole(employee.systemRole || SystemRole.TEAM_MEMBER);
       setTeamLeaderId(employee.teamLeaderId || "");
       setReportingManagerId(employee.reportingManagerId || "");
       setMonthlyTarget(employee.monthlyTarget ?? "");
+      setBranch(standardizeBranchLabel(employee.branch));
 
       setBankAccountNumber(employee.bankAccountNumber || "");
       setBankName(employee.bankName || "");
@@ -115,15 +118,15 @@ export default function EditEmployeeModal({
         permanentAddress,
         currentAddress,
 
-        educationQualification: employee?.educationQualification || "Graduate",
+        educationQualification: employee?.educationQualification || undefined,
         professionalCertifications: employee?.professionalCertifications || undefined,
         keySkills: employee?.keySkills || undefined,
         languagesKnown: employee?.languagesKnown || ["English", "Hindi"],
 
-        emergencyFirstName: employee?.emergencyFirstName || "Emergency",
-        emergencyLastName: employee?.emergencyLastName || "Contact",
-        emergencyNumber: employee?.emergencyNumber || "9876543210",
-        emergencyRelationship: employee?.emergencyRelationship || "Family",
+        emergencyFirstName: employee?.emergencyFirstName || undefined,
+        emergencyLastName: employee?.emergencyLastName || undefined,
+        emergencyNumber: employee?.emergencyNumber || undefined,
+        emergencyRelationship: employee?.emergencyRelationship || undefined,
 
         employeeId,
         dateOfJoining,
@@ -133,7 +136,7 @@ export default function EditEmployeeModal({
         employmentType: employee?.employmentType || "Full-Time",
         previousEmployer: employee?.previousEmployer || undefined,
         totalExperience: employee?.totalExperience || undefined,
-        branch: employee?.branch || "Headquarters - Ahmedabad",
+        branch: branch || standardizeBranchLabel(employee?.branch),
         systemRole,
         monthlyTarget: monthlyTarget !== "" ? Number(monthlyTarget) : undefined,
         teamLeaderId: teamLeaderId || undefined,
@@ -152,6 +155,15 @@ export default function EditEmployeeModal({
         esicNumber: employee?.esicNumber || undefined,
         uanNumber: employee?.uanNumber || undefined,
         medicalInsuranceNumber: employee?.medicalInsuranceNumber || undefined,
+        passbookChequeUrl: employee?.passbookChequeUrl || undefined,
+        secondaryEduProofUrl: employee?.secondaryEduProofUrl || undefined,
+        graduationMarkSheetsUrl: employee?.graduationMarkSheetsUrl || undefined,
+        offerRelievingLettersUrl: employee?.offerRelievingLettersUrl || undefined,
+        panCardCopyUrl: employee?.panCardCopyUrl || undefined,
+        addressAgeProofUrl: employee?.addressAgeProofUrl || undefined,
+        bankStatementUrl: employee?.bankStatementUrl || undefined,
+        salarySlipsUrl: employee?.salarySlipsUrl || undefined,
+        passportPhotoUrl: employee?.passportPhotoUrl || undefined,
       };
 
       const res = await updateEmployeeAction(employee.id, payload);
@@ -186,7 +198,9 @@ export default function EditEmployeeModal({
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <Label className="text-xs font-semibold text-slate-700">First Name</Label>
+                <Label className="text-xs font-semibold text-slate-700">
+                  First Name <span className="text-rose-500">*</span>
+                </Label>
                 <Input
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
@@ -203,7 +217,9 @@ export default function EditEmployeeModal({
                 />
               </div>
               <div>
-                <Label className="text-xs font-semibold text-slate-700">Last Name</Label>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Last Name <span className="text-rose-500">*</span>
+                </Label>
                 <Input
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
@@ -220,7 +236,6 @@ export default function EditEmployeeModal({
                   value={contactNumber}
                   onChange={(e) => setContactNumber(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs"
-                  required
                 />
               </div>
               <div>
@@ -230,7 +245,6 @@ export default function EditEmployeeModal({
                   value={personalEmail}
                   onChange={(e) => setPersonalEmail(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs"
-                  required
                 />
               </div>
               <div>
@@ -240,7 +254,6 @@ export default function EditEmployeeModal({
                   value={dateOfBirth}
                   onChange={(e) => setDateOfBirth(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs"
-                  required
                 />
               </div>
             </div>
@@ -252,7 +265,6 @@ export default function EditEmployeeModal({
                   value={currentAddress}
                   onChange={(e) => setCurrentAddress(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs"
-                  required
                 />
               </div>
               <div>
@@ -261,7 +273,6 @@ export default function EditEmployeeModal({
                   value={permanentAddress}
                   onChange={(e) => setPermanentAddress(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs"
-                  required
                 />
               </div>
             </div>
@@ -274,7 +285,9 @@ export default function EditEmployeeModal({
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <Label className="text-xs font-semibold text-slate-700">Employee ID</Label>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Employee ID <span className="text-rose-500">*</span>
+                </Label>
                 <Input
                   value={employeeId}
                   onChange={(e) => setEmployeeId(e.target.value)}
@@ -289,6 +302,9 @@ export default function EditEmployeeModal({
                   onChange={(e) => setDepartment(e.target.value)}
                   className="mt-1 w-full h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 font-semibold"
                 >
+                  {department && !DEPARTMENTS.includes(department as any) && (
+                    <option value={department}>{department}</option>
+                  )}
                   {DEPARTMENTS.map((dept) => (
                     <option key={dept} value={dept}>
                       {dept === "Executive Management"
@@ -304,14 +320,15 @@ export default function EditEmployeeModal({
                   value={designation}
                   onChange={(e) => setDesignation(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs"
-                  required
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <Label className="text-xs font-semibold text-slate-700">Work Email</Label>
+                <Label className="text-xs font-semibold text-slate-700">
+                  Work Email <span className="text-rose-500">*</span>
+                </Label>
                 <Input
                   type="email"
                   value={workEmail}
@@ -341,12 +358,11 @@ export default function EditEmployeeModal({
                   value={dateOfJoining}
                   onChange={(e) => setDateOfJoining(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs"
-                  required
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <Label className="text-xs font-semibold text-slate-700">Team Leader</Label>
                 <select
@@ -362,6 +378,20 @@ export default function EditEmployeeModal({
                         {l.firstName} {l.lastName} ({l.designation})
                       </option>
                     ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Branch</Label>
+                <select
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  className="mt-1 w-full h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 font-semibold"
+                >
+                  {COMPANY_BRANCHES.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
@@ -389,7 +419,6 @@ export default function EditEmployeeModal({
                   value={bankName}
                   onChange={(e) => setBankName(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs"
-                  required
                 />
               </div>
               <div>
@@ -398,7 +427,6 @@ export default function EditEmployeeModal({
                   value={bankAccountNumber}
                   onChange={(e) => setBankAccountNumber(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs font-mono"
-                  required
                 />
               </div>
               <div>
@@ -407,7 +435,6 @@ export default function EditEmployeeModal({
                   value={ifscCode}
                   onChange={(e) => setIfscCode(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs font-mono"
-                  required
                 />
               </div>
             </div>
@@ -419,7 +446,6 @@ export default function EditEmployeeModal({
                   value={panNumber}
                   onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
                   className="mt-1 h-9 rounded-xl text-xs font-mono uppercase"
-                  required
                 />
               </div>
               <div>
@@ -428,7 +454,6 @@ export default function EditEmployeeModal({
                   value={aadhaarNumber}
                   onChange={(e) => setAadhaarNumber(e.target.value)}
                   className="mt-1 h-9 rounded-xl text-xs font-mono"
-                  required
                 />
               </div>
               <div>

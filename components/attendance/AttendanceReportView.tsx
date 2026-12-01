@@ -616,7 +616,26 @@ export default function AttendanceReportView({
 
                       {/* Total Working Hours */}
                       <td className="py-4 px-3 font-bold text-slate-900">
-                        {formatHoursDisplay(r.totalActiveHours)}
+                        <div>{formatHoursDisplay(r.totalActiveHours)}</div>
+                        {r.attendanceStatus && r.attendanceStatus !== "PRESENT" && (
+                          <div
+                            className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              r.attendanceStatus === "HALF_DAY"
+                                ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                : r.attendanceStatus === "LATE_COMING" || r.attendanceStatus === "LATE"
+                                ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                : "bg-slate-100 text-slate-600 border border-slate-200"
+                            }`}
+                            title={r.lateReason || undefined}
+                          >
+                            {r.attendanceStatus.replace(/_/g, " ")}
+                          </div>
+                        )}
+                        {r.lateReason && (
+                          <div className="text-[10px] font-normal text-slate-500 mt-0.5 max-w-[220px] truncate" title={r.lateReason}>
+                            {r.lateReason}
+                          </div>
+                        )}
                       </td>
 
                       {/* Total Break Time */}

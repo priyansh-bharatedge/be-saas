@@ -37,6 +37,10 @@ export interface IndividualTelemetryData {
   isOnline: boolean;
   formattedActiveHours: string;
   monthlyAttendanceRate: number;
+  dailyCalls?: number;
+  dailyTalkTimeMinutes?: number;
+  monthlyCalls?: number;
+  monthlyTalkTimeMinutes?: number;
   details?: {
     employeeId: string;
     branch: string;
@@ -213,6 +217,30 @@ export function IndividualTelemetryModal({
               </div>
               <div className="text-[10px] text-slate-500 font-medium">
                 {person.attainmentRate}% of monthly target
+              </div>
+            </div>
+          </div>
+
+          {/* Call & Talk-Time Telemetry Strip */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="p-3 rounded-2xl bg-[#EBF3F6]/70 border border-[#ACCAD5]/50 text-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#3D6472]">
+                Today&apos;s Calls / TT
+              </div>
+              <div className="text-sm font-black text-slate-900 mt-0.5">
+                {person.dailyCalls || 0} calls •{" "}
+                {Math.floor((person.dailyTalkTimeMinutes || 0) / 60)}h{" "}
+                {Math.round((person.dailyTalkTimeMinutes || 0) % 60)}m
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-orange-50/80 border border-[#F0944D]/35 text-xs">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-[#C66318]">
+                Monthly Calls / TT
+              </div>
+              <div className="text-sm font-black text-slate-900 mt-0.5">
+                {person.monthlyCalls || 0} calls •{" "}
+                {Math.floor((person.monthlyTalkTimeMinutes || 0) / 60)}h{" "}
+                {Math.round((person.monthlyTalkTimeMinutes || 0) % 60)}m
               </div>
             </div>
           </div>

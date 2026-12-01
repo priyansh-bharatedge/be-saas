@@ -271,6 +271,65 @@ All tasks in this document represent the definitive blueprint for engineering Bh
 
 ---
 
+## Enterprise HRMS, Sales Telemetry & Global Chat Expansion — 4-Phase Roadmap
+
+### Phase 1: Attendance & Tracker Rules (Break Logic, Late/Half-Day Automation & Desktop-Only Start)
+- [x] **Continuous Working Hours During Breaks (`/hrms/attendance`)**:
+  - [x] Keep working-hours counter running uninterrupted during `ON_BREAK` while suppressing 5-minute idle auto-pause.
+  - [x] Track separate break timer & log duration into `totalBreakMinutes` (preserving 2-break daily limit, HR notifications, and "Currently on Break" panel).
+  - [x] Display both Total Working Hours (uninterrupted) and Total Break Time cleanly across ClockWidget, Attendance Report table, and Detail Modal.
+- [x] **Automated Morning Late-Coming & Half-Day Rule (IST / `Asia/Kolkata`)**:
+  - [x] Schema updates on `AttendanceStatus` (`LATE_COMING`) and `Attendance` (`attendanceStatus`, `statusReason`, `totalBreakMinutes`, `isLate`, `isHalfDay`, `autoShortLeaveId`, `lopDays`).
+  - [x] First Clock-In evaluation skipping weekends, branch holidays, and approved Attendance Regularizations:
+    - [x] Up to 09:45 AM IST: `PRESENT`.
+    - [x] 09:46 AM – 11:00 AM IST: Flag `LATE_COMING`, auto-apply `SHORT_LEAVE` if monthly quota available (max 2 / 3.0 hrs), else mark `HALF_DAY` & deduct 0.5 `PAID_LEAVE` (or 0.5 LOP).
+    - [x] After 11:00 AM IST: Bypass short leave, mark `HALF_DAY` & deduct 0.5 `PAID_LEAVE` (or 0.5 LOP).
+  - [x] Persist exact `statusReason` and notify employee.
+- [x] **Desktop-Only Attendance Tracker Start**:
+  - [x] Frontend detection (viewport width, `pointer: coarse`, mobile User-Agent) disabling Clock-In with clear Desktop/Laptop notice.
+  - [x] Backend `/api/hrms/attendance/clock-in` route + Server Action inspecting `User-Agent` & `Sec-CH-UA-Mobile` and returning `403 Forbidden` on mobile devices.
+- [x] **Phase 1 Verification**: Schema push, TypeScript check (`npx tsc --noEmit`), and build check.
+
+### Phase 2: Department Policies + Acknowledgment, Branch Calendar, Birthdays, Social Wall & Lifecycle Audit
+- [x] **Department-Wise Policies & Employee Acknowledgment Report (`/hrms/policies`)**:
+  - [x] Add `targetDepartment` (`ALL` or specific department) on `CompanyPolicy` with targeted visibility and notifications.
+  - [x] Add `PolicyAcknowledgment` model (`policyId`, `employeeId`, `acknowledgedAt`, `@@unique([policyId, employeeId])`).
+  - [x] Employee "I Acknowledge This Policy" button + green badge, and HR Admin Acknowledgment Report modal with Total Targeted, Acknowledged (%), Pending tabs, and CSV export.
+- [x] **Branch-Wise Calendar & Flexible Holidays (`/hrms/calendar`)**:
+  - [x] Standardize branches (`Ahmedabad (Head Office)`, `Jaipur`, `Chennai`) and add `targetBranches` selector (`ALL` or specific branches) on `CalendarEvent`.
+  - [x] Filter Calendar UI, Notifications, Attendance holiday check, and Payroll holiday calculations per employee branch.
+- [x] **Automated Birthday Highlights & Wishes**:
+  - [x] Daily IST DOB match (safely skipping null/empty DOBs), "Today's Birthdays" card on Employee Dashboard, celebratory personal banner, and idempotent yearly Birthday Wish notification.
+- [x] **HRMS Social Wall / Internal Feed (`/hrms/social`)**:
+  - [x] Add `SocialPost`, `SocialReaction`, `SocialComment` models.
+  - [x] HR Admin / HR HOD / Super Admin create/edit/pin/delete posts with Cloudflare R2 multi-image/media uploads.
+  - [x] All authenticated employees view feed, toggle emoji reactions (Like, Celebrate, Heart, Clap), and post/delete own comments.
+- [x] **Onboarding Checklist & Exit Process Audit**:
+  - [x] Auto-initialize Onboarding Checklist on Employee creation (`createEmployeeAction` + Bulk Import).
+  - [x] Auto-initialize Exit Process Checklist (Notice Period, KT/Handover, IT Asset Return, Account Deactivation, Full & Final Clearance) on Resignation approval.
+- [x] **Phase 2 Verification**: Schema push, TypeScript check (`npx tsc --noEmit`), and typegen pass.
+
+### Phase 3: Sales Report Module (Daily Talk-Time & Calls Importer) + Automated Monthly Payroll
+- [x] **Sales Report Module (`/crm/sales-reports`)**:
+  - [x] Create `SalesCallReport` model (`employeeId`, `reportDate`, `totalCalls`, `totalTalkTimeMinutes`, `importedById`, `@@unique([employeeId, reportDate])`).
+  - [x] Authorized importer UI & API for Leads Handler, Sales HOD, HR Admin, Super Admin with HH:MM:SS / MM:SS / minutes parser, Zod validation, dry-run matched/unmatched preview, and same-day upsert/OVERWRITE rule.
+  - [x] Integrate Daily & Monthly aggregated Total Calls and Talk Time across BDM, TL, Sales HOD, and Super Admin dashboards + 1-on-1 Hierarchy Report Cards.
+- [x] **Automated Monthly Payroll Generation Engine (`/hrms/payroll`)**:
+  - [x] Add `PayrollRuleConfig` & extend `Employee` (`fixedSalary`, `variableSalary`) and `PayrollRecord` (itemized breakdown: `fixedPay`, `variablePay`, `attendanceDeduction`, `ttDeduction`, `shortfallDeduction`, `pfDeduction`, `professionalTax`, `reimbursementsAdded`, `netPayable`, `lopDays`, `presentDays`, `halfDays`, `holidayDays`).
+  - [x] HR Admin Payroll Rules & Salary Structure UI.
+  - [x] Idempotent payroll calculation engine + `/api/cron/hrms/generate-payroll` (`CRON_SECRET`) + HR "Generate / Recalculate Monthly Payroll" action + itemized payslip breakdown (including conditional PF only when `pfApplicable && pfNumber`, fixed ₹200 PT, 50/50 Partner BDM target shortfall split).
+- [x] **Phase 3 Verification**: Schema push, TypeScript check (`npx tsc --noEmit`), and build check.
+
+### Phase 4: Global LinkedIn-Style Floating Chat Widget
+- [x] **Persistent Bottom-Right Docked Messaging Widget**:
+  - [x] Mount globally across CRM, HRMS, Support Desk, and Portal Hub (auto-hidden on `/chat`).
+  - [x] Collapsed dock bar (avatar, "Messaging", total unread badge, search/new-chat icon, expand chevron).
+  - [x] Expanded Framer Motion slide-up drawer (1-on-1 DMs, Groups, pinned BharatEdge AI Chat for `SUPER_ADMIN` only, live search & unread counts).
+  - [x] Up to 2 docked floating mini-chat boxes on desktop (1 on mobile) with live messaging, R2 file/image attachments, minimize, pop-out to `/chat`, and close controls in Light & Dark glassmorphic themes.
+- [x] **Final Verification**: Full `npx tsc --noEmit`, `npm run build`, RBAC, and theme verification across all 4 phases.
+
+---
+
 ## Cloudflare R2 Credentials Checklist (.env)
 To connect your production Cloudflare R2 bucket for document storage, ensure the following keys are added to `.env`:
 ```env

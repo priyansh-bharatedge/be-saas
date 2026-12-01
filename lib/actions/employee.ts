@@ -9,6 +9,8 @@ import { getScopeFilter, canCreateEmployee } from "@/lib/auth/rbac";
 import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
 import bcrypt from "bcryptjs";
 import { decryptPassword } from "@/lib/security/encryption";
+import { standardizeBranchLabel } from "@/lib/constants/branches";
+import { ensureOnboardingChecklist } from "@/lib/hrms/lifecycle-helpers";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -69,10 +71,10 @@ export async function createEmployeeAction(
       };
     }
 
-    // Format dates properly for PostgreSQL with safe fallbacks
+    // Format dates properly for PostgreSQL (keep DOB null if omitted so birthdays skip cleanly)
     const dob = data.dateOfBirth && !isNaN(new Date(data.dateOfBirth).getTime())
       ? new Date(data.dateOfBirth)
-      : new Date("2000-01-01");
+      : null;
     const doj = data.dateOfJoining && !isNaN(new Date(data.dateOfJoining).getTime())
       ? new Date(data.dateOfJoining)
       : new Date();
@@ -143,7 +145,7 @@ export async function createEmployeeAction(
         employmentType: data.employmentType || "Full-Time",
         previousEmployer: data.previousEmployer?.trim() || null,
         totalExperience: data.totalExperience?.trim() || null,
-        branch: data.branch || "Headquarters - Ahmedabad",
+        branch: standardizeBranchLabel(data.branch),
         systemRole: (data.systemRole as SystemRole) || SystemRole.TEAM_MEMBER,
         teamLeaderId: data.teamLeaderId || null,
         reportingManagerId: data.reportingManagerId || null,
@@ -186,16 +188,17 @@ export async function createEmployeeAction(
       },
     });
 
-    // Initialize Default Leave Quota for New Staff
+    // Initialize Default Leave Quota & Onboarding Checklist for New Staff
     const currentYear = new Date().getFullYear();
     await db.leaveBalance.createMany({
       data: [
-        { employeeId: employee.id, leaveType: "CASUAL", year: currentYear, allocatedDays: 12, usedDays: 0, remainingDays: 12 },
-        { employeeId: employee.id, leaveType: "SICK", year: currentYear, allocatedDays: 10, usedDays: 0, remainingDays: 10 },
-        { employeeId: employee.id, leaveType: "EARNED", year: currentYear, allocatedDays: 15, usedDays: 0, remainingDays: 15 },
+        { employeeId: employee.id, leaveType: "PAID_LEAVE", year: currentYear, allocatedDays: 12, usedDays: 0, remainingDays: 12 },
+        { employeeId: employee.id, leaveType: "SHORT_LEAVE", year: currentYear, allocatedDays: 0, usedDays: 0, remainingDays: 0 },
       ],
       skipDuplicates: true,
     });
+
+    await ensureOnboardingChecklist(employee.id, `${employee.firstName} ${employee.lastName}`);
 
     // Send Welcome Notification
     await createNotification({
@@ -207,6 +210,8 @@ export async function createEmployeeAction(
     });
 
     revalidatePath("/hrms/directory");
+    revalidatePath("/hrms/lifecycle");
+    revalidatePath("/hrms/inbox");
     revalidatePath("/hrms");
 
     return {
@@ -518,9 +523,12 @@ export async function updateEmployeeAction(
       }
     }
 
-    const dob = data.dateOfBirth && !isNaN(new Date(data.dateOfBirth).getTime())
-      ? new Date(data.dateOfBirth)
-      : existing.dateOfBirth;
+    const dob =
+      data.dateOfBirth === ""
+        ? null
+        : data.dateOfBirth && !isNaN(new Date(data.dateOfBirth).getTime())
+          ? new Date(data.dateOfBirth)
+          : existing.dateOfBirth;
     const doj = data.dateOfJoining && !isNaN(new Date(data.dateOfJoining).getTime())
       ? new Date(data.dateOfJoining)
       : existing.dateOfJoining;
@@ -602,15 +610,15 @@ export async function updateEmployeeAction(
         uanNumber: data.uanNumber?.trim() || null,
         medicalInsuranceNumber: data.medicalInsuranceNumber?.trim() || null,
 
-        passbookChequeUrl: data.passbookChequeUrl || null,
-        secondaryEduProofUrl: data.secondaryEduProofUrl || null,
-        graduationMarkSheetsUrl: data.graduationMarkSheetsUrl || null,
-        offerRelievingLettersUrl: data.offerRelievingLettersUrl || null,
-        panCardCopyUrl: data.panCardCopyUrl || null,
-        addressAgeProofUrl: data.addressAgeProofUrl || null,
-        bankStatementUrl: data.bankStatementUrl || null,
-        salarySlipsUrl: data.salarySlipsUrl || null,
-        passportPhotoUrl: data.passportPhotoUrl || null,
+        passbookChequeUrl: data.passbookChequeUrl ?? existing.passbookChequeUrl ?? null,
+        secondaryEduProofUrl: data.secondaryEduProofUrl ?? existing.secondaryEduProofUrl ?? null,
+        graduationMarkSheetsUrl: data.graduationMarkSheetsUrl ?? existing.graduationMarkSheetsUrl ?? null,
+        offerRelievingLettersUrl: data.offerRelievingLettersUrl ?? existing.offerRelievingLettersUrl ?? null,
+        panCardCopyUrl: data.panCardCopyUrl ?? existing.panCardCopyUrl ?? null,
+        addressAgeProofUrl: data.addressAgeProofUrl ?? existing.addressAgeProofUrl ?? null,
+        bankStatementUrl: data.bankStatementUrl ?? existing.bankStatementUrl ?? null,
+        salarySlipsUrl: data.salarySlipsUrl ?? existing.salarySlipsUrl ?? null,
+        passportPhotoUrl: data.passportPhotoUrl ?? existing.passportPhotoUrl ?? null,
       },
     });
 
