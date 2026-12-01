@@ -833,9 +833,15 @@ model Attendance {
   sessions         AttendanceSession[]
   breaks           AttendanceBreak[]
   regularizations  AttendanceRegularization[] @relation("AttendanceRegularizations")
-  locationCoordinates String?
-  ipAddress           String?
-  remarks             String?
+  locationCoordinates    String?
+  clockInLat             Float?
+  clockInLng             Float?
+  clockInDistanceMeters  Float?
+  clockOutLat            Float?
+  clockOutLng            Float?
+  clockOutDistanceMeters Float?
+  ipAddress              String?
+  remarks                String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

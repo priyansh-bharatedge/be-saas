@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useTransition } from "react";
+import { useState, useEffect, useTransition, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Clock,
@@ -15,6 +15,9 @@ import {
   Users,
   Monitor,
   Smartphone,
+  MapPin,
+  RefreshCw,
+  ShieldAlert,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -22,13 +25,16 @@ import { useIdleTracker } from "@/hooks/useIdleTracker";
 import {
   TodayAttendanceState,
   getTodayAttendanceAction,
-  clockOutAction,
   updateTrackerStatusAction,
   startMeetingModeAction,
   stopMeetingModeAction,
   breakInAction,
   breakOutAction,
 } from "@/lib/actions/attendance";
+import {
+  calculateHaversineDistanceMeters,
+  resolveBranchGeofence,
+} from "@/lib/hrms/geofence";
 
 interface ClockWidgetProps {
   initialData?: TodayAttendanceState | null;
@@ -49,6 +55,71 @@ export default function ClockWidget({
   const [breakElapsedSeconds, setBreakElapsedSeconds] = useState<number>(0);
   const [showSessionLog, setShowSessionLog] = useState(false);
   const [isMobileOrTablet, setIsMobileOrTablet] = useState(false);
+
+  // High-accuracy GPS geofence state
+  const [gpsStatus, setGpsStatus] = useState<
+    "LOADING" | "READY" | "DENIED" | "UNAVAILABLE"
+  >("LOADING");
+  const [gpsCoords, setGpsCoords] = useState<{
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+  } | null>(null);
+  const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
+  const [remoteOverride, setRemoteOverride] = useState(false);
+
+  const requestGpsPosition = useCallback(() => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setGpsStatus("UNAVAILABLE");
+      setGpsErrorMsg(
+        "Browser Geolocation is unavailable. Enable GPS/Location access to punch attendance."
+      );
+      return Promise.resolve<{ latitude: number; longitude: number } | null>(null);
+    }
+
+    setGpsStatus("LOADING");
+    setGpsErrorMsg(null);
+
+    return new Promise<{ latitude: number; longitude: number } | null>((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords = {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          };
+          setGpsCoords(coords);
+          setGpsStatus("READY");
+          setGpsErrorMsg(null);
+          resolve({ latitude: coords.latitude, longitude: coords.longitude });
+        },
+        (err) => {
+          if (err.code === err.PERMISSION_DENIED) {
+            setGpsStatus("DENIED");
+            setGpsErrorMsg(
+              "Location permission denied. Please enable browser GPS/Location access to punch attendance."
+            );
+          } else {
+            setGpsStatus("UNAVAILABLE");
+            setGpsErrorMsg(
+              "Unable to acquire high-accuracy GPS location. Please move near a window or retry."
+            );
+          }
+          setGpsCoords(null);
+          resolve(null);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0,
+        }
+      );
+    });
+  }, []);
+
+  useEffect(() => {
+    requestGpsPosition();
+  }, [requestGpsPosition]);
 
   // Detect mobile/tablet devices (viewport, coarse touch pointer, or mobile UA)
   useEffect(() => {
@@ -200,19 +271,60 @@ export default function ClockWidget({
     onAutoResume: handleAutoResume,
   });
 
-  // Clock In handler (calls Desktop-enforced API endpoint)
+  const branchGeofence =
+    data?.branchGeofence || resolveBranchGeofence(data?.branch);
+  const distanceMeters = gpsCoords
+    ? Number(
+        calculateHaversineDistanceMeters(
+          gpsCoords.latitude,
+          gpsCoords.longitude,
+          branchGeofence.latitude,
+          branchGeofence.longitude
+        ).toFixed(1)
+      )
+    : null;
+  const isInsideGeofence =
+    distanceMeters !== null && distanceMeters <= branchGeofence.radiusMeters;
+  const isSuperAdmin = Boolean(data?.isSuperAdmin);
+  const canPunchWithGeo =
+    isInsideGeofence || (isSuperAdmin && remoteOverride);
+
+  // Clock In handler (calls Desktop + 100m Geofence enforced API endpoint)
   const handleClockIn = () => {
     if (isMobileOrTablet) {
       toast.error("Time Tracker can only be started from a Desktop or Laptop.");
       return;
     }
 
+    if (!isSuperAdmin || !remoteOverride) {
+      if (gpsStatus !== "READY" || !gpsCoords) {
+        toast.error(
+          gpsErrorMsg ||
+            "Enable browser GPS/Location access and click Refresh Location before Clock In."
+        );
+        return;
+      }
+      if (!isInsideGeofence && distanceMeters !== null) {
+        toast.error(
+          `Clock-in denied: You are ${Math.round(distanceMeters)}m away from the ${branchGeofence.label} office (${branchGeofence.radiusMeters}m limit).`
+        );
+        return;
+      }
+    }
+
     startTransition(async () => {
       try {
+        const freshCoords =
+          gpsCoords || (await requestGpsPosition());
         const response = await fetch("/api/hrms/attendance/clock-in", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ employeeId: data?.employeeId || employeeId }),
+          body: JSON.stringify({
+            employeeId: data?.employeeId || employeeId,
+            latitude: freshCoords?.latitude ?? null,
+            longitude: freshCoords?.longitude ?? null,
+            remoteOverride: isSuperAdmin && remoteOverride,
+          }),
         });
         const res = await response.json();
         if (response.ok && res.success && res.data) {
@@ -221,10 +333,14 @@ export default function ClockWidget({
           if (res.data.lateReason) {
             toast.warning(res.data.lateReason);
           } else {
-            toast.success("Clocked in successfully.");
+            toast.success(
+              isSuperAdmin && remoteOverride
+                ? "Clocked in (Super Admin remote override)."
+                : `Clocked in within ${branchGeofence.label} geofence.`
+            );
           }
         } else {
-          toast.error(res.error || "Time Tracker can only be started from a Desktop or Laptop.");
+          toast.error(res.error || "Clock-in denied.");
         }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Failed to clock in.");
@@ -232,13 +348,52 @@ export default function ClockWidget({
     });
   };
 
-  // Clock Out handler
+  // Clock Out handler (enforces 100m Geofence on server side)
   const handleClockOut = () => {
+    if (!isSuperAdmin || !remoteOverride) {
+      if (gpsStatus !== "READY" || !gpsCoords) {
+        toast.error(
+          gpsErrorMsg ||
+            "Enable browser GPS/Location access and click Refresh Location before Clock Out."
+        );
+        return;
+      }
+      if (!isInsideGeofence && distanceMeters !== null) {
+        toast.error(
+          `Clock-out denied: You are ${Math.round(distanceMeters)}m away from the ${branchGeofence.label} office (${branchGeofence.radiusMeters}m limit).`
+        );
+        return;
+      }
+    }
+
     startTransition(async () => {
-      const res = await clockOutAction(data?.employeeId || employeeId);
-      if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(res.data.totalActiveSeconds);
+      try {
+        const freshCoords =
+          gpsCoords || (await requestGpsPosition());
+        const response = await fetch("/api/hrms/attendance/clock-out", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            employeeId: data?.employeeId || employeeId,
+            latitude: freshCoords?.latitude ?? null,
+            longitude: freshCoords?.longitude ?? null,
+            remoteOverride: isSuperAdmin && remoteOverride,
+          }),
+        });
+        const res = await response.json();
+        if (response.ok && res.success && res.data) {
+          setData(res.data);
+          setLiveActiveSeconds(res.data.totalActiveSeconds);
+          toast.success(
+            isSuperAdmin && remoteOverride
+              ? "Clocked out (Super Admin remote override)."
+              : `Clocked out within ${branchGeofence.label} geofence.`
+          );
+        } else {
+          toast.error(res.error || "Clock-out denied.");
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Failed to clock out.");
       }
     });
   };
@@ -414,19 +569,87 @@ export default function ClockWidget({
           </div>
         </div>
 
-        {/* Action Toggle Buttons */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+        {/* Action Toggle Buttons + Geofence Pill */}
+        <div className="flex flex-col items-stretch sm:items-end gap-2.5 w-full sm:w-auto">
+          {/* Live Branch 100m Geofence Status Indicator */}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {gpsStatus === "LOADING" && (
+              <div className="px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 backdrop-blur-md border border-slate-200/80 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5 shadow-2xs">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#588594]" />
+                <span>Acquiring {branchGeofence.label} GPS...</span>
+              </div>
+            )}
+
+            {gpsStatus === "READY" && distanceMeters !== null && isInsideGeofence && (
+              <div className="px-3 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 shadow-2xs">
+                <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                <span>
+                  Within {branchGeofence.label} Geofence ({Math.round(distanceMeters)}m away) • Ready to Punch
+                </span>
+              </div>
+            )}
+
+            {gpsStatus === "READY" && distanceMeters !== null && !isInsideGeofence && (
+              <div className="px-3 py-1.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 backdrop-blur-md border border-rose-200 dark:border-rose-800/70 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 shadow-2xs">
+                <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+                <span>
+                  Outside {branchGeofence.label} Geofence ({Math.round(distanceMeters)}m away — must be within {branchGeofence.radiusMeters}m)
+                </span>
+              </div>
+            )}
+
+            {(gpsStatus === "DENIED" || gpsStatus === "UNAVAILABLE") && (
+              <div className="px-3 py-1.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 backdrop-blur-md border border-amber-200 dark:border-amber-800/70 text-xs font-medium text-amber-800 dark:text-amber-300 flex items-center gap-1.5 shadow-2xs">
+                <MapPin className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                <span>
+                  {gpsErrorMsg ||
+                    "Enable browser GPS/Location access to punch attendance."}
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => requestGpsPosition()}
+              title="Refresh Location"
+              className="p-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-[#588594] hover:border-[#ACCAD5] transition-colors shadow-2xs cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${gpsStatus === "LOADING" ? "animate-spin text-[#588594]" : ""}`}
+              />
+            </button>
+          </div>
+
+          {isSuperAdmin && !isInsideGeofence && (
+            <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={remoteOverride}
+                onChange={(e) => setRemoteOverride(e.target.checked)}
+                className="rounded border-slate-300 text-[#F0944D]"
+              />
+              <ShieldAlert className="h-3 w-3 text-[#F0944D]" />
+              <span>Super Admin Remote Punch Override</span>
+            </label>
+          )}
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
           {currentStatus === "CLOCKED_OUT" ? (
             <div className="flex flex-col items-stretch sm:items-end gap-2">
               <Button
                 onClick={handleClockIn}
                 disabled={isPending || isMobileOrTablet}
-                className="bg-[#588594] hover:bg-[#466C78] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white shadow-md shadow-[#588594]/20 font-semibold px-6 py-5 rounded-2xl flex items-center justify-center gap-2 text-xs transition-all hover:scale-[1.02] active:scale-[0.98]"
+                aria-disabled={!canPunchWithGeo}
+                className={`${
+                  !canPunchWithGeo
+                    ? "bg-slate-300 hover:bg-slate-300 text-slate-600 cursor-not-allowed shadow-none"
+                    : "bg-[#588594] hover:bg-[#466C78] text-white shadow-md shadow-[#588594]/20 hover:scale-[1.02] active:scale-[0.98]"
+                } disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed font-semibold px-6 py-5 rounded-2xl flex items-center justify-center gap-2 text-xs transition-all`}
               >
                 {isMobileOrTablet ? (
                   <Monitor className="h-4 w-4" />
                 ) : (
-                  <Play className="h-4 w-4 fill-white" />
+                  <Play className="h-4 w-4 fill-current" />
                 )}
                 {isPending ? "Connecting..." : "Clock In for Today"}
               </Button>
@@ -530,13 +753,19 @@ export default function ClockWidget({
               <Button
                 onClick={handleClockOut}
                 disabled={isPending}
-                className="bg-[#F0944D] hover:bg-[#E07E32] text-white shadow-md shadow-[#F0944D]/25 font-semibold px-6 py-5 rounded-2xl flex items-center justify-center gap-2 text-xs transition-all hover:scale-[1.02] active:scale-[0.98]"
+                aria-disabled={!canPunchWithGeo}
+                className={`${
+                  !canPunchWithGeo
+                    ? "bg-slate-300 hover:bg-slate-300 text-slate-600 cursor-not-allowed shadow-none"
+                    : "bg-[#F0944D] hover:bg-[#E07E32] text-white shadow-md shadow-[#F0944D]/25 hover:scale-[1.02] active:scale-[0.98]"
+                } font-semibold px-6 py-5 rounded-2xl flex items-center justify-center gap-2 text-xs transition-all`}
               >
-                <Square className="h-3.5 w-3.5 fill-white text-white" />
+                <Square className="h-3.5 w-3.5 fill-current" />
                 {isPending ? "Finalizing..." : "Clock Out"}
               </Button>
             </>
           )}
+          </div>
         </div>
       </div>
 

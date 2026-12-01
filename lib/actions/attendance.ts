@@ -9,6 +9,7 @@ import {
   TrackerStatus,
   AttendanceStatus,
   Role,
+  SystemRole,
   NotificationType,
   BreakType,
 } from "@prisma/client";
@@ -18,11 +19,17 @@ import {
   getIstComponents,
   isMobileRequestHeaders,
 } from "@/lib/hrms/attendance-rules";
+import {
+  BranchGeofenceConfig,
+  resolveBranchGeofence,
+  validateBranchGeofence,
+} from "@/lib/hrms/geofence";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
   data?: T;
   error?: string;
+  statusCode?: number;
 }
 
 export interface BreakData {
@@ -47,9 +54,18 @@ export interface TodayAttendanceState {
   employeeName: string;
   department: string;
   designation: string;
+  branch: string;
+  branchGeofence: BranchGeofenceConfig;
+  isSuperAdmin: boolean;
   date: string;
   clockInTime: string | null;
   clockOutTime: string | null;
+  clockInLat: number | null;
+  clockInLng: number | null;
+  clockInDistanceMeters: number | null;
+  clockOutLat: number | null;
+  clockOutLng: number | null;
+  clockOutDistanceMeters: number | null;
   currentStatus: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK";
   totalActiveHours: number;
   totalActiveSeconds: number;
@@ -141,10 +157,15 @@ export async function getTodayAttendanceAction(
   employeeId?: string
 ): Promise<ActionResult<TodayAttendanceState>> {
   try {
-    const employee = await resolveEmployee(employeeId);
+    const [employee, currentUser] = await Promise.all([
+      resolveEmployee(employeeId),
+      getCurrentUser(),
+    ]);
     if (!employee) {
       return { success: false, error: "No associated employee record found." };
     }
+    const isSuperAdmin = currentUser?.systemRole === SystemRole.SUPER_ADMIN;
+    const branchGeofence = resolveBranchGeofence(employee.branch);
 
     const todayDate = getNormalizedDate();
 
@@ -173,9 +194,18 @@ export async function getTodayAttendanceAction(
           employeeName: `${employee.firstName} ${employee.lastName}`,
           department: employee.department,
           designation: employee.designation,
+          branch: employee.branch,
+          branchGeofence,
+          isSuperAdmin,
           date: todayDate.toISOString(),
           clockInTime: null,
           clockOutTime: null,
+          clockInLat: null,
+          clockInLng: null,
+          clockInDistanceMeters: null,
+          clockOutLat: null,
+          clockOutLng: null,
+          clockOutDistanceMeters: null,
           currentStatus: "CLOCKED_OUT",
           totalActiveHours: 0,
           totalActiveSeconds: 0,
@@ -236,9 +266,18 @@ export async function getTodayAttendanceAction(
         employeeName: `${employee.firstName} ${employee.lastName}`,
         department: employee.department,
         designation: employee.designation,
+        branch: employee.branch,
+        branchGeofence,
+        isSuperAdmin,
         date: attendance.date.toISOString(),
         clockInTime: attendance.clockInTime ? attendance.clockInTime.toISOString() : null,
         clockOutTime: attendance.clockOutTime ? attendance.clockOutTime.toISOString() : null,
+        clockInLat: attendance.clockInLat ?? null,
+        clockInLng: attendance.clockInLng ?? null,
+        clockInDistanceMeters: attendance.clockInDistanceMeters ?? null,
+        clockOutLat: attendance.clockOutLat ?? null,
+        clockOutLng: attendance.clockOutLng ?? null,
+        clockOutDistanceMeters: attendance.clockOutDistanceMeters ?? null,
         currentStatus: attendance.currentStatus as "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK",
         totalActiveHours,
         totalActiveSeconds,
@@ -275,7 +314,12 @@ export async function getTodayAttendanceAction(
  * Enforces Desktop-only Clock-In & automated IST morning late-coming/half-day rules.
  */
 export async function clockInAction(
-  employeeId?: string
+  employeeId?: string,
+  geo?: {
+    latitude?: number | null;
+    longitude?: number | null;
+    remoteOverride?: boolean;
+  }
 ): Promise<ActionResult<TodayAttendanceState>> {
   try {
     // Backend Desktop-Only Check
@@ -285,13 +329,34 @@ export async function clockInAction(
     if (isMobileRequestHeaders(userAgent, secChUaMobile)) {
       return {
         success: false,
+        statusCode: 403,
         error: "Time Tracker can only be started from a Desktop or Laptop.",
       };
     }
 
-    const employee = await resolveEmployee(employeeId);
+    const [employee, currentUser] = await Promise.all([
+      resolveEmployee(employeeId),
+      getCurrentUser(),
+    ]);
     if (!employee) {
       return { success: false, error: "Employee record not found." };
+    }
+
+    const isSuperAdmin = currentUser?.systemRole === SystemRole.SUPER_ADMIN;
+    const geoCheck = validateBranchGeofence({
+      branch: employee.branch,
+      latitude: geo?.latitude,
+      longitude: geo?.longitude,
+      actionType: "clock-in",
+      allowRemoteOverride: isSuperAdmin && Boolean(geo?.remoteOverride),
+    });
+
+    if (!geoCheck.allowed) {
+      return {
+        success: false,
+        statusCode: 403,
+        error: geoCheck.error || "Clock-in denied: Outside branch 100m geofence.",
+      };
     }
 
     const now = new Date();
@@ -310,6 +375,10 @@ export async function clockInAction(
     });
 
     const isFirstClockInOfDay = !attendance || !attendance.clockInTime;
+    const coordString =
+      geoCheck.latitude !== null && geoCheck.longitude !== null
+        ? `${geoCheck.latitude},${geoCheck.longitude}`
+        : undefined;
 
     if (!attendance) {
       // Evaluate Morning Late-Coming & Half-Day rule on first clock-in of the day
@@ -336,6 +405,10 @@ export async function clockInAction(
           autoShortLeaveId: morningEval.autoShortLeaveId,
           lopDays: morningEval.lopDays,
           remarks: morningEval.lateReason || undefined,
+          ...(coordString ? { locationCoordinates: coordString } : {}),
+          clockInLat: geoCheck.latitude,
+          clockInLng: geoCheck.longitude,
+          clockInDistanceMeters: geoCheck.distanceMeters,
         },
         include: { sessions: true },
       });
@@ -367,6 +440,15 @@ export async function clockInAction(
           data: {
             clockOutTime: null, // Re-opened shift
             currentStatus: TrackerStatus.ACTIVE,
+            ...(coordString ? { locationCoordinates: coordString } : {}),
+            ...(geoCheck.latitude !== null
+              ? {
+                  clockInLat: attendance.clockInLat ?? geoCheck.latitude,
+                  clockInLng: attendance.clockInLng ?? geoCheck.longitude,
+                  clockInDistanceMeters:
+                    attendance.clockInDistanceMeters ?? geoCheck.distanceMeters,
+                }
+              : {}),
             ...extraUpdate,
           },
           include: { sessions: true },
@@ -421,12 +503,37 @@ export async function clockInAction(
  * Clocks out the employee, closing any active/idle session and finalizing total hours
  */
 export async function clockOutAction(
-  employeeId?: string
+  employeeId?: string,
+  geo?: {
+    latitude?: number | null;
+    longitude?: number | null;
+    remoteOverride?: boolean;
+  }
 ): Promise<ActionResult<TodayAttendanceState>> {
   try {
-    const employee = await resolveEmployee(employeeId);
+    const [employee, currentUser] = await Promise.all([
+      resolveEmployee(employeeId),
+      getCurrentUser(),
+    ]);
     if (!employee) {
       return { success: false, error: "Employee record not found." };
+    }
+
+    const isSuperAdmin = currentUser?.systemRole === SystemRole.SUPER_ADMIN;
+    const geoCheck = validateBranchGeofence({
+      branch: employee.branch,
+      latitude: geo?.latitude,
+      longitude: geo?.longitude,
+      actionType: "clock-out",
+      allowRemoteOverride: isSuperAdmin && Boolean(geo?.remoteOverride),
+    });
+
+    if (!geoCheck.allowed) {
+      return {
+        success: false,
+        statusCode: 403,
+        error: geoCheck.error || "Clock-out denied: Outside branch 100m geofence.",
+      };
     }
 
     const todayDate = getNormalizedDate();
@@ -543,6 +650,9 @@ export async function clockOutAction(
         currentStatus: TrackerStatus.CLOCKED_OUT,
         totalActiveHours,
         totalBreakMinutes,
+        clockOutLat: geoCheck.latitude,
+        clockOutLng: geoCheck.longitude,
+        clockOutDistanceMeters: geoCheck.distanceMeters,
       },
     });
 
