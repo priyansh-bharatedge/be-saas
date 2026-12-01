@@ -6,6 +6,13 @@ import { employeeFormSchema, EmployeeFormData } from "@/lib/validations/employee
 import { EmployeeStatus, Language, SalaryEntity, SystemRole, Role, NotificationType, ApprovalStatus, TrackerStatus } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter, canCreateEmployee } from "@/lib/auth/rbac";
+import {
+  canDeleteEmployeeRecord,
+  canManageHrEmployeeFields,
+  findDisallowedSelfEditFields,
+  extractSafeSelfProfileUpdateData,
+  selfProfilePatchSchema,
+} from "@/lib/auth/profile-policy";
 import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
 import bcrypt from "bcryptjs";
 import { decryptPassword } from "@/lib/security/encryption";
@@ -373,8 +380,9 @@ export async function getHierarchyManagersAction() {
         systemRole: {
           in: [
             SystemRole.TEAM_LEADER,
-            SystemRole.ADMIN_HOD,
+            SystemRole.HOD,
             SystemRole.HR_ADMIN,
+            SystemRole.ADMIN,
             SystemRole.SUPER_ADMIN,
           ],
         },
@@ -480,8 +488,76 @@ export async function updateEmployeeAction(
     const scope = await getScopeFilter(user, "hrms");
 
     const isSelf = user.id === id;
-    if (!scope.canManageAll && !scope.isHrAdmin && !isSelf) {
+    const isHrAuthorized = canManageHrEmployeeFields(user);
+    if (!isHrAuthorized && !isSelf) {
       return { success: false, error: "Access Denied: Only HR Admins can update employee records." };
+    }
+
+    // Check if ID exists
+    const existing = await db.employee.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      return { success: false, error: "Employee record not found." };
+    }
+
+    // Strict Self-Service Profile Protection: non-HR users updating their own profile
+    // can ONLY modify safe personal contact & address fields. Any mutation to HR-controlled fields is blocked.
+    if (!isHrAuthorized && isSelf) {
+      const rawRecord = formData as unknown as Record<string, unknown>;
+      const disallowed = findDisallowedSelfEditFields(
+        rawRecord,
+        existing as unknown as Record<string, unknown>
+      );
+      if (disallowed.length > 0) {
+        return {
+          success: false,
+          error: `Forbidden: Employees cannot modify HR-controlled fields (${disallowed.join(", ")}). Please contact HR.`,
+        };
+      }
+
+      const safeParsed = selfProfilePatchSchema.safeParse({
+        contactNumber: rawRecord.contactNumber,
+        personalEmail: rawRecord.personalEmail,
+        currentAddress: rawRecord.currentAddress,
+        permanentAddress: rawRecord.permanentAddress,
+        emergencyFirstName: rawRecord.emergencyFirstName,
+        emergencyLastName: rawRecord.emergencyLastName,
+        emergencyNumber: rawRecord.emergencyNumber,
+        emergencyRelationship: rawRecord.emergencyRelationship,
+        passportPhotoUrl: rawRecord.passportPhotoUrl,
+      });
+      if (!safeParsed.success) {
+        return {
+          success: false,
+          error: safeParsed.error.issues[0]?.message || "Invalid personal profile data.",
+        };
+      }
+
+      const updateData = extractSafeSelfProfileUpdateData(safeParsed.data);
+      const selfUpdated = await db.employee.update({
+        where: { id },
+        data: updateData,
+      });
+
+      await createNotification({
+        recipientEmail: selfUpdated.workEmail,
+        title: "Personal Contact Info Updated",
+        message: "Your personal contact and emergency details were updated successfully.",
+        type: NotificationType.INFO,
+        actionUrl: "/hrms/directory",
+      });
+
+      revalidatePath("/hrms/directory");
+      revalidatePath("/hrms");
+
+      return {
+        success: true,
+        data: {
+          id: selfUpdated.id,
+          name: `${selfUpdated.firstName} ${selfUpdated.lastName}`,
+        },
+      };
     }
 
     const parseResult = employeeFormSchema.safeParse(formData);
@@ -494,14 +570,6 @@ export async function updateEmployeeAction(
     }
 
     const data = parseResult.data;
-
-    // Check if ID exists
-    const existing = await db.employee.findUnique({
-      where: { id },
-    });
-    if (!existing) {
-      return { success: false, error: "Employee record not found." };
-    }
 
     // Check conflict on employeeId
     if (data.employeeId !== existing.employeeId) {
@@ -666,10 +734,20 @@ export async function deleteEmployeeAction(id: string): Promise<ActionResult<{ s
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
-    const scope = await getScopeFilter(user, "hrms");
 
-    if (!scope.isSuperAdmin && !scope.isHrAdmin) {
-      return { success: false, error: "Access Denied: Only Super Admins or HR Admins can delete employee records." };
+    // Strict self-deletion lock (impossible even for Super Admin / HR Admin)
+    if (user.id === id) {
+      return {
+        success: false,
+        error: "Forbidden: You cannot delete your own profile.",
+      };
+    }
+
+    if (!canDeleteEmployeeRecord(user)) {
+      return {
+        success: false,
+        error: "Access Denied: Only Super Admins or HR Admins can delete employee records.",
+      };
     }
 
     const employee = await db.employee.findUnique({
@@ -938,9 +1016,12 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
         totalPendingLeaves += pCount;
       }
 
-      // Identify HODs
+      // Identify HODs & Admins
       const hods = deptMembers.filter(
-        (m) => m.systemRole === SystemRole.ADMIN_HOD || m.role === Role.Admin
+        (m) =>
+          m.systemRole === SystemRole.HOD ||
+          m.systemRole === SystemRole.ADMIN ||
+          m.role === Role.Admin
       );
 
       // Identify TLs

@@ -64,7 +64,7 @@ async function resolveRecipientIds(
     const hod = await db.employee.findFirst({
       where: {
         department: { equals: employee.department, mode: "insensitive" },
-        systemRole: SystemRole.ADMIN_HOD,
+        systemRole: SystemRole.HOD,
         status: "ACTIVE",
       },
       select: { id: true },

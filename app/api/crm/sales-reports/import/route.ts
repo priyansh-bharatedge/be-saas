@@ -8,6 +8,7 @@ import {
   parseTalkTimeToMinutes,
   salesCallRowSchema,
 } from "@/lib/hrms/sales-reports";
+import { checkPermission } from "@/lib/auth/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,8 @@ export async function POST(req: NextRequest) {
       select: { designation: true },
     });
 
-    if (!canImportSalesReports(user, currentEmp?.designation)) {
+    const perm = await checkPermission(user, "CRM", "sales_reports", "canImport");
+    if (!canImportSalesReports(user, currentEmp?.designation) && !perm.allowed) {
       return NextResponse.json(
         {
           success: false,

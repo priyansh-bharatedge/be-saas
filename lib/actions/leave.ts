@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, buildDepartmentWhereFilter } from "@/lib/auth/rbac";
 import {
   LeaveType,
   ApprovalStatus,
@@ -977,10 +977,11 @@ export async function getApprovalsQueueAction(): Promise<
       };
 
       if (!isHR) {
+        const deptFilter = scope.isHod ? buildDepartmentWhereFilter(scope.department) : {};
         tlWhere.OR = [
           { teamLeaderId: employee.id },
           { employeeId: { in: scope.subordinateIds } },
-          ...(scope.isHod ? [{ employee: { department: scope.department } }] : []),
+          ...(scope.isHod && Object.keys(deptFilter).length > 0 ? [{ employee: deptFilter }] : []),
         ];
       }
 

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, buildDepartmentWhereFilter } from "@/lib/auth/rbac";
 import {
   ApprovalStatus,
   RegularizationType,
@@ -181,12 +181,17 @@ export async function reviewRegularizationAction(
       return { success: false, error: "Regularization request not found." };
     }
 
-    // RBAC: HR Admin, Super Admin, Dept HOD, or direct TL
+    // RBAC: HR Admin, Super Admin, Dept HOD (strictly own dept), or direct TL
     const isOwnerTL = regularization.employee.teamLeaderId === user.id;
+    const isHodOfEmployeeDept =
+      scope.isHod &&
+      (scope.allowedEmployeeIds === null ||
+        scope.allowedEmployeeIds.includes(regularization.employeeId));
     const isAuthorized =
       scope.isHrAdmin ||
       scope.isSuperAdmin ||
-      scope.isHod ||
+      scope.isAdmin ||
+      isHodOfEmployeeDept ||
       isOwnerTL;
 
     if (!isAuthorized) {
@@ -353,7 +358,10 @@ export async function getAllRegularizationsAction(params: {
     }
 
     if (params.department && params.department !== "ALL") {
-      where.employee = { department: params.department };
+      const deptFilter = buildDepartmentWhereFilter(params.department);
+      if (Object.keys(deptFilter).length > 0) {
+        where.employee = deptFilter;
+      }
     }
 
     const records = await db.attendanceRegularization.findMany({

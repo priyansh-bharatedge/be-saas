@@ -4,6 +4,8 @@ import { AuthUser } from "@/lib/auth/session";
 
 export { DEPARTMENTS, type Department, isValidDepartment } from "@/lib/constants/departments";
 
+export { resolveUserPermissions, checkPermission } from "@/lib/auth/permissions";
+
 export type ModuleCode = "crm" | "hrms" | "support" | "chat";
 
 export type Permission =
@@ -87,6 +89,7 @@ export interface UserScopeFilter {
   systemRole: SystemRole;
   department: string;
   isSuperAdmin: boolean;
+  isAdmin: boolean;
   isHrAdmin: boolean;
   isHod: boolean;
   isTl: boolean;
@@ -99,6 +102,39 @@ export interface UserScopeFilter {
 }
 
 /**
+ * Builds a department Prisma filter that safely matches exact department + sub-team prefixes
+ * (e.g. "Sales" matches "Sales", "Sales - Team Sourav") without leaking other departments.
+ */
+export function buildDepartmentWhereFilter(department: string): Record<string, unknown> {
+  const clean = department.trim();
+  const lower = clean.toLowerCase();
+  if (!clean) return {};
+  if (lower === "it" || lower.startsWith("it ")) {
+    return {
+      OR: [
+        { department: { equals: "IT", mode: "insensitive" } },
+        { department: { startsWith: "IT -", mode: "insensitive" } },
+        { department: { startsWith: "IT ", mode: "insensitive" } },
+      ],
+    };
+  }
+  if (lower === "hr" || lower.includes("human resource")) {
+    return {
+      OR: [
+        { department: { equals: "HR", mode: "insensitive" } },
+        { department: { startsWith: "HR ", mode: "insensitive" } },
+        { department: { startsWith: "HR -", mode: "insensitive" } },
+        { department: { contains: "human resource", mode: "insensitive" } },
+      ],
+    };
+  }
+  const base = clean.split("-")[0].trim();
+  return {
+    department: { startsWith: base, mode: "insensitive" },
+  };
+}
+
+/**
  * Resolves all direct and indirect subordinate employee IDs reporting under a given Team Leader (TL)
  * or all employee IDs belonging to a given Department (for HOD).
  */
@@ -107,6 +143,7 @@ export async function resolveSubordinateIds(
   department?: string
 ): Promise<{ subordinateIds: string[]; departmentEmployeeIds: string[] }> {
   try {
+    const deptFilter = department ? buildDepartmentWhereFilter(department) : null;
     const [subordinates, deptStaff] = await Promise.all([
       db.employee.findMany({
         where: {
@@ -117,11 +154,9 @@ export async function resolveSubordinateIds(
         },
         select: { id: true },
       }),
-      department
+      deptFilter && Object.keys(deptFilter).length > 0
         ? db.employee.findMany({
-            where: {
-              department: { equals: department, mode: "insensitive" },
-            },
+            where: deptFilter,
             select: { id: true },
           })
         : Promise.resolve([]),
@@ -151,6 +186,7 @@ export async function getScopeFilter(
     systemRole: SystemRole.TEAM_MEMBER,
     department: "",
     isSuperAdmin: false,
+    isAdmin: false,
     isHrAdmin: false,
     isHod: false,
     isTl: false,
@@ -183,10 +219,15 @@ export async function getScopeFilter(
   const deptLower = dept.toLowerCase();
 
   const isSuperAdmin = role === Role.Admin || systemRole === SystemRole.SUPER_ADMIN;
-  const isHrAdmin = isSuperAdmin || systemRole === SystemRole.HR_ADMIN || deptLower.includes("hr");
-  const isHod = isSuperAdmin || systemRole === SystemRole.ADMIN_HOD;
+  const isAdmin = isSuperAdmin || systemRole === SystemRole.ADMIN;
+  const isHrDept = deptLower === "hr" || deptLower.includes("human resource");
+  const isHrAdmin =
+    isAdmin ||
+    systemRole === SystemRole.HR_ADMIN ||
+    (isHrDept && (systemRole === SystemRole.HOD || role === Role.HRMS));
+  const isHod = isAdmin || systemRole === SystemRole.HOD;
   const isTl = systemRole === SystemRole.TEAM_LEADER;
-  const isTm = !isSuperAdmin && !isHod && !isTl && !isHrAdmin;
+  const isTm = !isAdmin && !isHod && !isTl && !isHrAdmin;
 
   // Resolve hierarchy subordinates & department colleagues
   const { subordinateIds, departmentEmployeeIds } = await resolveSubordinateIds(
@@ -194,14 +235,15 @@ export async function getScopeFilter(
     dept
   );
 
-  // 1. SUPER ADMIN: Unrestricted access across CRM, HRMS, and Support
-  if (isSuperAdmin) {
+  // 1. SUPER ADMIN / ADMIN: Unrestricted visibility across CRM, HRMS, and Support
+  if (isAdmin) {
     return {
       currentUserId: user.id,
       role,
       systemRole,
       department: dept,
-      isSuperAdmin: true,
+      isSuperAdmin,
+      isAdmin: true,
       isHrAdmin: true,
       isHod: true,
       isTl: false,
@@ -225,6 +267,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod,
           isTl,
@@ -245,6 +288,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod,
           isTl,
@@ -265,6 +309,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod: true,
           isTl: false,
@@ -285,6 +330,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod: true,
           isTl: false,
@@ -307,6 +353,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod: false,
           isTl: true,
@@ -327,6 +374,7 @@ export async function getScopeFilter(
         systemRole,
         department: dept,
         isSuperAdmin: false,
+        isAdmin: false,
         isHrAdmin: false,
         isHod: false,
         isTl: false,
@@ -340,7 +388,7 @@ export async function getScopeFilter(
     }
 
     case "hrms": {
-      // HR Admin / Super Admin: Full administrative access across all departments
+      // HR Admin / Admin / Super Admin: Full administrative access across all departments
       if (isHrAdmin) {
         return {
           currentUserId: user.id,
@@ -348,6 +396,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: true,
           isHod,
           isTl,
@@ -360,7 +409,7 @@ export async function getScopeFilter(
         };
       }
 
-      // Department HOD: Own data + entire department hierarchy & attendance
+      // Non-HR Department HOD: Strictly own department hierarchy, directory & attendance
       if (isHod) {
         const deptScope = Array.from(new Set([user.id, ...departmentEmployeeIds]));
         return {
@@ -369,6 +418,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod: true,
           isTl: false,
@@ -390,6 +440,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod: false,
           isTl: true,
@@ -409,6 +460,7 @@ export async function getScopeFilter(
         systemRole,
         department: dept,
         isSuperAdmin: false,
+        isAdmin: false,
         isHrAdmin: false,
         isHod: false,
         isTl: false,
@@ -430,6 +482,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod,
           isTl,
@@ -450,6 +503,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod,
           isTl,
@@ -471,6 +525,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod: true,
           isTl: false,
@@ -492,6 +547,7 @@ export async function getScopeFilter(
           systemRole,
           department: dept,
           isSuperAdmin: false,
+          isAdmin: false,
           isHrAdmin: false,
           isHod: false,
           isTl: true,
@@ -511,6 +567,7 @@ export async function getScopeFilter(
         systemRole,
         department: dept,
         isSuperAdmin: false,
+        isAdmin: false,
         isHrAdmin: false,
         isHod: false,
         isTl: false,
@@ -551,8 +608,12 @@ export function canAccessModule(
   const systemRole = user.systemRole;
   const dept = (user.department || "").toLowerCase();
 
-  // Super Admin has unrestricted access to all products
-  if (role === Role.Admin || systemRole === SystemRole.SUPER_ADMIN) {
+  // Super Admin & Admin have unrestricted access to all products
+  if (
+    role === Role.Admin ||
+    systemRole === SystemRole.SUPER_ADMIN ||
+    systemRole === SystemRole.ADMIN
+  ) {
     return true;
   }
 
@@ -596,7 +657,7 @@ export function canAccessModule(
  * Strictly restricted to:
  * - Super Admin (Role.Admin or SystemRole.SUPER_ADMIN)
  * - HR Admin (SystemRole.HR_ADMIN)
- * - HR Department HOD (SystemRole.ADMIN_HOD in "HR" department)
+ * - HR Department HOD (SystemRole.HOD in "HR" department)
  * Strictly BLOCKED for all other roles and departments (Sales HOD, Ops HOD, Accounts HOD, TLs, TMs, etc.)
  */
 export function canCreateEmployee(user: AuthUser | null): boolean {
@@ -611,32 +672,30 @@ export function canCreateEmployee(user: AuthUser | null): boolean {
 
   const dept = (user.department || "").trim().toLowerCase();
   const isHrHod =
-    user.systemRole === SystemRole.ADMIN_HOD &&
+    user.systemRole === SystemRole.HOD &&
     (dept === "hr" || dept === "human resources" || dept.includes("hr"));
 
   return Boolean(isHrHod);
 }
 
 /**
- * Checks whether the user has HR Administrator or Super Admin authority across HRMS.
- * True for:
- * - Super Admin (Role.Admin or SystemRole.SUPER_ADMIN)
- * - HR Admin (SystemRole.HR_ADMIN)
- * - HR Department HOD / HR Members
+ * Checks whether the user has HR Administrator, Admin, or Super Admin authority across HRMS.
  */
 export function isHrAdminRole(user: AuthUser | null): boolean {
   if (!user || !user.id) return false;
 
-  const isSuperAdmin =
-    user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
-  if (isSuperAdmin) return true;
+  const isSuperOrAdmin =
+    user.role === Role.Admin ||
+    user.systemRole === SystemRole.SUPER_ADMIN ||
+    user.systemRole === SystemRole.ADMIN;
+  if (isSuperOrAdmin) return true;
 
   const isHrAdmin = user.systemRole === SystemRole.HR_ADMIN;
   if (isHrAdmin) return true;
 
   const dept = (user.department || "").trim().toLowerCase();
   const isHrDept = dept === "hr" || dept === "human resources" || dept.includes("hr");
-  if (isHrDept && (user.systemRole === SystemRole.ADMIN_HOD || user.role === Role.HRMS)) {
+  if (isHrDept && (user.systemRole === SystemRole.HOD || user.role === Role.HRMS)) {
     return true;
   }
 

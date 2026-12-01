@@ -31,10 +31,12 @@ export default async function HRMSAttendancePage() {
     user.role === Role.Admin ||
     user.role === Role.HRMS ||
     user.systemRole === "SUPER_ADMIN" ||
+    user.systemRole === "ADMIN" ||
     user.systemRole === "HR_ADMIN" ||
-    (user.systemRole === "ADMIN_HOD" && (user.department || "").toLowerCase().includes("hr"));
+    (user.systemRole === "HOD" && (user.department || "").toLowerCase().includes("hr"));
 
-  const isTL = user.systemRole === "TEAM_LEADER" || user.systemRole === "ADMIN_HOD";
+  const isTL = user.systemRole === "TEAM_LEADER" || user.systemRole === "HOD";
+  const isSelfService = !isHrAdmin && user.systemRole !== "HOD" && user.systemRole !== "TEAM_LEADER";
 
   // Fetch today's personal attendance state for the user's widget
   const todayAttendanceRes = await getTodayAttendanceAction();
@@ -96,7 +98,7 @@ export default async function HRMSAttendancePage() {
             initialRecords={initialRecords}
             initialTotal={initialTotal}
             initialStats={initialStats}
-            isSelfService={!isHrAdmin}
+            isSelfService={isSelfService}
           />
         </div>
       </div>

@@ -40,6 +40,8 @@ import { cn } from "@/lib/utils";
 import { AuthUser } from "@/lib/auth/session";
 import { logoutAction } from "@/lib/auth/actions";
 import { UserProfilePhotoModal } from "@/components/profile/UserProfilePhotoModal";
+import { usePermissions } from "@/hooks/usePermissions";
+import type { PermissionProduct } from "@/lib/auth/permission-defaults";
 
 interface SidebarProps {
   user?: AuthUser | null;
@@ -117,6 +119,7 @@ export function Sidebar({ user }: SidebarProps) {
   const isHRMS = pathname.startsWith("/hrms");
   const isSupport = pathname.startsWith("/support");
   const isChat = pathname.startsWith("/chat");
+  const { can } = usePermissions();
 
   // Determine user permissions and department
   const userDept = (user?.department || "").toLowerCase();
@@ -127,7 +130,8 @@ export function Sidebar({ user }: SidebarProps) {
     (user as any)?.isSuperAdmin === true;
   const canViewHierarchy =
     isSuperAdmin ||
-    user?.systemRole === "ADMIN_HOD" ||
+    user?.systemRole === "ADMIN" ||
+    user?.systemRole === "HOD" ||
     user?.systemRole === "HR_ADMIN" ||
     user?.systemRole === "TEAM_LEADER";
   const isHrAdmin =
@@ -135,6 +139,24 @@ export function Sidebar({ user }: SidebarProps) {
     user?.systemRole === "HR_ADMIN" ||
     userDept.includes("hr") ||
     user?.role === "HRMS";
+
+  const getSettingsItems = (): NavItem[] => {
+    const items: NavItem[] = [
+      { title: "Central Hub", href: "/portal", icon: LayoutGrid },
+    ];
+    if (isSuperAdmin) {
+      items.push({
+        title: "Permissions Manager",
+        href: "/settings/permissions",
+        icon: ShieldCheck,
+      });
+    }
+    items.push({ title: "Settings", href: "/portal", icon: Settings });
+    return items;
+  };
+
+  const canViewModule = (product: PermissionProduct, moduleKey: string) =>
+    isSuperAdmin || can(product, moduleKey, "canView");
 
   // Dynamic Navigation Sections based strictly on Active Product
   const getNavSections = (): NavSection[] => {
@@ -175,10 +197,7 @@ export function Sidebar({ user }: SidebarProps) {
         },
         {
           section: "Settings and access",
-          items: [
-            { title: "Central Hub", href: "/portal", icon: LayoutGrid },
-            { title: "Settings", href: "/portal", icon: Settings },
-          ],
+          items: getSettingsItems(),
         },
       ];
     }
@@ -193,17 +212,15 @@ export function Sidebar({ user }: SidebarProps) {
           shortcut: "⌘D",
         });
       }
-      crmItems.push(
-        { title: "Leads", href: "/crm/leads", icon: UserPlus },
-        { title: "Prospects", href: "/crm/prospects", icon: Table2 },
-        { title: "Sales Funnel", href: "/crm/sales-funnel", icon: Filter },
-        { title: "Quotations", href: "/crm/quotations", icon: FileText },
-        { title: "Payment Records", href: "/crm/payments", icon: IndianRupee },
-        { title: "Deals", href: "/crm/deals", icon: Briefcase }
-      );
+      if (canViewModule("CRM", "leads")) crmItems.push({ title: "Leads", href: "/crm/leads", icon: UserPlus });
+      if (canViewModule("CRM", "prospects")) crmItems.push({ title: "Prospects", href: "/crm/prospects", icon: Table2 });
+      if (canViewModule("CRM", "sales_funnel")) crmItems.push({ title: "Sales Funnel", href: "/crm/sales-funnel", icon: Filter });
+      if (canViewModule("CRM", "quotations")) crmItems.push({ title: "Quotations", href: "/crm/quotations", icon: FileText });
+      if (canViewModule("CRM", "payment_records")) crmItems.push({ title: "Payment Records", href: "/crm/payments", icon: IndianRupee });
+      if (canViewModule("CRM", "deals")) crmItems.push({ title: "Deals", href: "/crm/deals", icon: Briefcase });
 
-      // Internal Operations is strictly hidden from the Sales department
-      if (!isSalesDepartment) {
+      // Internal Operations is strictly hidden from the Sales department unless explicitly enabled
+      if (!isSalesDepartment && canViewModule("CRM", "operations")) {
         crmItems.push({
           title: "Internal Operations",
           href: "/crm/operations",
@@ -211,17 +228,10 @@ export function Sidebar({ user }: SidebarProps) {
         });
       }
 
-      crmItems.push(
-        { title: "Sales Reports", href: "/crm/sales-reports", icon: Activity },
-        { title: "Clients", href: "/crm/clients", icon: Users },
-        { title: "Companies", href: "/crm/companies", icon: Building2 },
-        { title: "Services", href: "/crm/services", icon: Layers }
-      );
-
-      const crmSettings: NavItem[] = [
-        { title: "Central Hub", href: "/portal", icon: LayoutGrid },
-        { title: "Settings", href: "/portal", icon: Settings },
-      ];
+      if (canViewModule("CRM", "sales_reports")) crmItems.push({ title: "Sales Reports", href: "/crm/sales-reports", icon: Activity });
+      if (canViewModule("CRM", "clients")) crmItems.push({ title: "Clients", href: "/crm/clients", icon: Users });
+      if (canViewModule("CRM", "companies")) crmItems.push({ title: "Companies", href: "/crm/companies", icon: Building2 });
+      if (canViewModule("CRM", "services")) crmItems.push({ title: "Services", href: "/crm/services", icon: Layers });
 
       return [
         {
@@ -230,7 +240,7 @@ export function Sidebar({ user }: SidebarProps) {
         },
         {
           section: "Settings and access",
-          items: crmSettings,
+          items: getSettingsItems(),
         },
       ];
     }
@@ -244,29 +254,28 @@ export function Sidebar({ user }: SidebarProps) {
           icon: LayoutDashboard,
         });
       }
-      if (isHrAdmin) {
+      if (isHrAdmin || can("HRMS", "inbox", "canView")) {
         hrmsItems.push({
           title: "Inbox",
           href: "/hrms/inbox",
           icon: Inbox,
         });
       }
-      hrmsItems.push(
-        { title: "Overview", href: "/hrms", icon: Compass, shortcut: "⌘M" },
-        { title: "Social Wall", href: "/hrms/social", icon: Award },
-        { title: "Directory", href: "/hrms/directory", icon: Users },
-        { title: "Attendance", href: "/hrms/attendance", icon: Clock },
-        { title: "Leave & Off", href: "/hrms/leave", icon: CalendarCheck },
-        { title: "Reimbursements", href: "/hrms/reimbursements", icon: Receipt },
-        { title: "Helpdesk", href: "/hrms/helpdesk", icon: MessageSquare },
-        { title: "Performance", href: "/hrms/performance", icon: TrendingUp },
-        { title: "Payroll", href: "/hrms/payroll", icon: FileText },
-        { title: "Resignations", href: "/hrms/resignations", icon: LogOut },
-        { title: "Surveys", href: "/hrms/surveys", icon: Activity },
-        { title: "Calendar", href: "/hrms/calendar", icon: Calendar },
-        { title: "Policies", href: "/hrms/policies", icon: BookText }
-      );
-      if (isHrAdmin) {
+      if (canViewModule("HRMS", "dashboard")) hrmsItems.push({ title: "Overview", href: "/hrms", icon: Compass, shortcut: "⌘M" });
+      if (canViewModule("HRMS", "social_wall")) hrmsItems.push({ title: "Social Wall", href: "/hrms/social", icon: Award });
+      if (canViewModule("HRMS", "employees")) hrmsItems.push({ title: "Directory", href: "/hrms/directory", icon: Users });
+      if (canViewModule("HRMS", "attendance")) hrmsItems.push({ title: "Attendance", href: "/hrms/attendance", icon: Clock });
+      if (canViewModule("HRMS", "leaves")) hrmsItems.push({ title: "Leave & Off", href: "/hrms/leave", icon: CalendarCheck });
+      if (canViewModule("HRMS", "reimbursements")) hrmsItems.push({ title: "Reimbursements", href: "/hrms/reimbursements", icon: Receipt });
+      if (canViewModule("HRMS", "helpdesk")) hrmsItems.push({ title: "Helpdesk", href: "/hrms/helpdesk", icon: MessageSquare });
+      if (canViewModule("HRMS", "performance")) hrmsItems.push({ title: "Performance", href: "/hrms/performance", icon: TrendingUp });
+      if (canViewModule("HRMS", "payroll")) hrmsItems.push({ title: "Payroll", href: "/hrms/payroll", icon: FileText });
+      if (canViewModule("HRMS", "resignations")) hrmsItems.push({ title: "Resignations", href: "/hrms/resignations", icon: LogOut });
+      if (canViewModule("HRMS", "surveys")) hrmsItems.push({ title: "Surveys", href: "/hrms/surveys", icon: Activity });
+      if (canViewModule("HRMS", "calendar")) hrmsItems.push({ title: "Calendar", href: "/hrms/calendar", icon: Calendar });
+      if (canViewModule("HRMS", "policies")) hrmsItems.push({ title: "Policies", href: "/hrms/policies", icon: BookText });
+
+      if (isHrAdmin || can("HRMS", "workflows", "canView")) {
         hrmsItems.push({
           title: "Workflows",
           href: "/hrms/workflows",
@@ -282,10 +291,7 @@ export function Sidebar({ user }: SidebarProps) {
           icon: ShieldAlert,
         });
       }
-      accessItems.push(
-        { title: "Central Hub", href: "/portal", icon: LayoutGrid },
-        { title: "Settings", href: "/portal", icon: Settings }
-      );
+      accessItems.push(...getSettingsItems());
 
       return [
         {
@@ -314,11 +320,6 @@ export function Sidebar({ user }: SidebarProps) {
         { title: "Quality Audits", href: "/support/quality", icon: ShieldCheck }
       );
 
-      const supportSettings: NavItem[] = [
-        { title: "Central Hub", href: "/portal", icon: LayoutGrid },
-        { title: "Settings", href: "/portal", icon: Settings },
-      ];
-
       return [
         {
           section: "Support Desk",
@@ -326,17 +327,12 @@ export function Sidebar({ user }: SidebarProps) {
         },
         {
           section: "Settings and access",
-          items: supportSettings,
+          items: getSettingsItems(),
         },
       ];
     }
 
     if (isChat) {
-      const chatSettings: NavItem[] = [
-        { title: "Central Hub", href: "/portal", icon: LayoutGrid },
-        { title: "Settings", href: "/portal", icon: Settings },
-      ];
-
       const enterpriseModules: NavItem[] = [];
       if (isSuperAdmin) {
         enterpriseModules.push({
@@ -366,12 +362,12 @@ export function Sidebar({ user }: SidebarProps) {
         },
         {
           section: "Settings and access",
-          items: chatSettings,
+          items: getSettingsItems(),
         },
       ];
     }
 
-    // Default / Global Fallback
+    // Default / Global Fallback (including /settings/permissions)
     const fallbackMain: NavItem[] = [];
     if (isSuperAdmin) {
       fallbackMain.push({ title: "Dashboard", href: "/admin", icon: LayoutDashboard });
@@ -392,10 +388,7 @@ export function Sidebar({ user }: SidebarProps) {
       },
       {
         section: "Settings and access",
-        items: [
-          { title: "Central Hub", href: "/portal", icon: LayoutGrid },
-          { title: "Settings", href: "/portal", icon: Settings },
-        ],
+        items: getSettingsItems(),
       },
     ];
   };

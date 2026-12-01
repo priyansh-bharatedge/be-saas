@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { canCreateEmployee } from "@/lib/auth/rbac";
+import { canDeleteEmployeeRecord } from "@/lib/auth/profile-policy";
 import { db } from "@/lib/db";
 import { Role, SystemRole, EmployeeStatus, NotificationType, Prisma } from "@prisma/client";
 import { notifyHRAdmins } from "@/lib/actions/notifications";
@@ -26,12 +26,8 @@ async function handleBulkDelete(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
     }
 
-    // Role check: Only Super Admin, HR Admin, or authorized HR roles
-    const isAuthorized =
-      user.role === Role.Admin ||
-      user.systemRole === SystemRole.SUPER_ADMIN ||
-      user.systemRole === SystemRole.HR_ADMIN ||
-      canCreateEmployee(user);
+    // Role check: Strictly limited to authorized HR_ADMIN / HR HOD / SUPER_ADMIN roles
+    const isAuthorized = canDeleteEmployeeRecord(user);
 
     if (!isAuthorized) {
       return NextResponse.json(
@@ -95,7 +91,14 @@ async function handleBulkDelete(req: NextRequest) {
       return NextResponse.json({ error: "No employee records selected for deletion." }, { status: 400 });
     }
 
-    // CRITICAL: Protect currently logged-in Super Admin user from accidental deletion
+    // CRITICAL: Block self-deletion even for Super Admin / HR Admin
+    if (targetIds.length === 1 && targetIds[0] === user.id) {
+      return NextResponse.json(
+        { error: "Forbidden: You cannot delete your own profile." },
+        { status: 403 }
+      );
+    }
+
     const idsToDelete = targetIds.filter((id) => id !== user.id);
 
     if (idsToDelete.length === 0) {

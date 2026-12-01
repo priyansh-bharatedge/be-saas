@@ -48,8 +48,8 @@ export async function upsertSalesTargetAction(
       scope.canManageAll ||
       user.role === Role.Admin ||
       (user.systemRole as any) === "SUPER_ADMIN" ||
-      (user.systemRole as any) === "ADMIN_HOD" ||
-      (userDept.includes("sales") && (user.systemRole as any) === "ADMIN_HOD");
+      (user.systemRole as any) === "ADMIN" ||
+      (userDept.includes("sales") && (user.systemRole as any) === "HOD");
 
     if (!canSetTargets) {
       return {
@@ -119,9 +119,12 @@ export async function getDashboardDataAction(params?: {
     const systemRole = user.systemRole || "TEAM_MEMBER";
 
     const isSuperAdmin =
-      user.role === Role.Admin || systemRole === "SUPER_ADMIN" || scope.canManageAll;
+      user.role === Role.Admin ||
+      systemRole === "SUPER_ADMIN" ||
+      systemRole === "ADMIN" ||
+      scope.canManageAll;
     const isSalesDept = userDept.includes("sales");
-    const isSalesHod = isSuperAdmin || (isSalesDept && systemRole === "ADMIN_HOD");
+    const isSalesHod = isSuperAdmin || (isSalesDept && systemRole === "HOD");
     const isSalesTl = isSalesDept && systemRole === "TEAM_LEADER";
     const isSalesTm = isSalesDept && !isSalesHod && !isSalesTl;
 
@@ -424,7 +427,7 @@ export async function getDashboardDataAction(params?: {
 
     // Group into TL Teams
     const tlStaff = salesStaff.filter(
-      (s) => s.systemRole === "TEAM_LEADER" || s.systemRole === "ADMIN_HOD"
+      (s) => s.systemRole === "TEAM_LEADER" || s.systemRole === "HOD"
     );
 
     const teamsPerformance: TlTeamPerformance[] = tlStaff.map((tl) => {

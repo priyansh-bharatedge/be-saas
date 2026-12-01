@@ -3,6 +3,7 @@ import { getEmployeesAction } from "@/lib/actions/employee";
 import { EmployeeListView } from "@/components/hrms/EmployeeListView";
 import { getCurrentUser } from "@/lib/auth/session";
 import { canCreateEmployee } from "@/lib/auth/rbac";
+import { canDeleteEmployeeRecord, canManageHrEmployeeFields } from "@/lib/auth/profile-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,8 @@ export const metadata = {
 export default async function HRMSDirectoryPage() {
   const user = await getCurrentUser();
   const canCreate = canCreateEmployee(user);
+  const canDelete = canDeleteEmployeeRecord(user);
+  const canEditHrFields = canManageHrEmployeeFields(user);
   const isSuperAdmin = user?.systemRole === "SUPER_ADMIN";
 
   const res = await getEmployeesAction({ all: true });
@@ -41,6 +44,9 @@ export default async function HRMSDirectoryPage() {
           initialEmployees={employees as any}
           totalCount={totalCount}
           canCreate={canCreate}
+          canDelete={canDelete}
+          canEditHrFields={canEditHrFields}
+          currentUserId={user?.id || ""}
           isSuperAdmin={isSuperAdmin}
         />
       </Suspense>

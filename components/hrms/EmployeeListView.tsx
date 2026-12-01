@@ -81,6 +81,9 @@ interface EmployeeListViewProps {
   initialEmployees: EmployeeRecord[];
   totalCount: number;
   canCreate?: boolean;
+  canDelete?: boolean;
+  canEditHrFields?: boolean;
+  currentUserId?: string;
   isSuperAdmin?: boolean;
 }
 
@@ -89,7 +92,8 @@ const DEPARTMENTS = DEPARTMENT_FILTER_TABS;
 const ROLES = [
   { label: "All Roles", value: "ALL" },
   { label: "Super Admin", value: "SUPER_ADMIN" },
-  { label: "Admin / HOD", value: "ADMIN_HOD" },
+  { label: "Admin", value: "ADMIN" },
+  { label: "HOD", value: "HOD" },
   { label: "HR Admin", value: "HR_ADMIN" },
   { label: "Team Leader", value: "TEAM_LEADER" },
   { label: "Team Member", value: "TEAM_MEMBER" },
@@ -120,6 +124,9 @@ export function EmployeeListView({
   initialEmployees,
   totalCount,
   canCreate = false,
+  canDelete = false,
+  canEditHrFields = false,
+  currentUserId = "",
   isSuperAdmin = false,
 }: EmployeeListViewProps) {
   const [employees, setEmployees] = useState<EmployeeRecord[]>(initialEmployees);
@@ -407,7 +414,7 @@ export function EmployeeListView({
 
             {totalSelectedCount > 0 && (
               <div className="flex items-center gap-2">
-                {canCreate && (
+                {canDelete && (
                   <Button
                     type="button"
                     variant="outline"
@@ -632,12 +639,17 @@ export function EmployeeListView({
                       <td className="py-3.5 px-3 pl-4 border-b border-slate-200/50 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
-                          checked={isSelected}
+                          disabled={emp.id === currentUserId}
+                          title={emp.id === currentUserId ? "Your own profile cannot be deleted" : undefined}
+                          checked={emp.id !== currentUserId && isSelected}
                           onChange={() => {
+                            if (emp.id === currentUserId) return;
                             if (selectAllFiltered) {
                               setSelectAllFiltered(false);
                               setSelectedEmployeeIds(
-                                filteredEmployees.map((e) => e.id).filter((id) => id !== emp.id)
+                                filteredEmployees
+                                  .map((e) => e.id)
+                                  .filter((id) => id !== emp.id && id !== currentUserId)
                               );
                             } else {
                               setSelectedEmployeeIds((prev) =>
@@ -647,7 +659,7 @@ export function EmployeeListView({
                               );
                             }
                           }}
-                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                         />
                       </td>
                     {/* Employee ID */}
@@ -734,33 +746,39 @@ export function EmployeeListView({
                         className="flex items-center justify-end gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setAdjustLeaveEmployee(emp);
-                          }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"
-                          title="Adjust Leave Balance (HR Admin)"
-                        >
-                          <Sliders className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleOpenEdit(e, emp)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-[#588594] hover:bg-[#EBF3F6] transition-colors cursor-pointer"
-                          title="Edit Staff Record"
-                        >
-                          <Edit className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleOpenDelete(e, emp)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                          title="Delete Staff Record"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canEditHrFields && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAdjustLeaveEmployee(emp);
+                            }}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"
+                            title="Adjust Leave Balance (HR Admin)"
+                          >
+                            <Sliders className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {(canEditHrFields || emp.id === currentUserId) && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenEdit(e, emp)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-[#588594] hover:bg-[#EBF3F6] transition-colors cursor-pointer"
+                            title={canEditHrFields ? "Edit Staff Record" : "Edit My Personal Contact Info"}
+                          >
+                            <Edit className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {canDelete && emp.id !== currentUserId && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenDelete(e, emp)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            title="Delete Staff Record"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -876,6 +894,8 @@ export function EmployeeListView({
             if (!open) setEditingEmployee(null);
           }}
           employee={editingEmployee}
+          canEditHrFields={canEditHrFields}
+          isSelf={editingEmployee.id === currentUserId}
           onSuccess={() => {
             router.refresh();
           }}

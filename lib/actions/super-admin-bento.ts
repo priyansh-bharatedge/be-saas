@@ -546,6 +546,8 @@ export async function getSuperAdminBentoData(params?: {
       include: { deal: true },
     }),
     getAggregatedSalesCallStats({
+      month: now.getMonth() + 1,
+      year: now.getFullYear(),
       month: targetMonth,
       year: targetYear,
       startDate,
@@ -877,13 +879,13 @@ export async function getSuperAdminBentoData(params?: {
       scopeEmpIds === null
         ? periodPaymentsTelemetry
         : periodPaymentsTelemetry.filter(
-            (p) =>
-              (p.recordedById ? scopeEmpIds.has(p.recordedById) : false) ||
-              (p.deal?.assignedEmployeeId
-                ? scopeEmpIds.has(p.deal.assignedEmployeeId)
-                : false) ||
-              (p.deal?.partnerBdmId ? scopeEmpIds.has(p.deal.partnerBdmId) : false)
-          );
+          (p) =>
+            (p.recordedById ? scopeEmpIds.has(p.recordedById) : false) ||
+            (p.deal?.assignedEmployeeId
+              ? scopeEmpIds.has(p.deal.assignedEmployeeId)
+              : false) ||
+            (p.deal?.partnerBdmId ? scopeEmpIds.has(p.deal.partnerBdmId) : false)
+        );
 
     const totalPaymentRecords = scopedPayments.length;
     const totalRevenue = scopedPayments.reduce((acc, p) => acc + Number(p.amount || 0), 0);
@@ -901,8 +903,8 @@ export async function getSuperAdminBentoData(params?: {
       scopeEmpIds === null
         ? quotationsInPeriod.length
         : quotationsInPeriod.filter((q) =>
-            q.preparedById ? scopeEmpIds.has(q.preparedById) : false
-          ).length;
+          q.preparedById ? scopeEmpIds.has(q.preparedById) : false
+        ).length;
 
     let dailyCalls = 0;
     let dailyTalkTimeMinutes = 0;
@@ -997,10 +999,11 @@ export async function getSuperAdminBentoData(params?: {
     });
 
     // Classify into HODs, TLs, and TMs
-    // HOD: ADMIN_HOD or designation contains HOD / Head / Director
+    // HOD: HOD, ADMIN, or designation contains HOD / Head / Director
     const hodEmps = branchEmps.filter(
       (e) =>
-        e.systemRole === SystemRole.ADMIN_HOD ||
+        e.systemRole === SystemRole.HOD ||
+        e.systemRole === SystemRole.ADMIN ||
         /hod|head|director/i.test(e.designation || "")
     );
 
@@ -1708,7 +1711,7 @@ export async function getSuperAdminBentoData(params?: {
       dept.includes("sales") ||
       emp.systemRole === "TEAM_MEMBER" ||
       emp.systemRole === "TEAM_LEADER" ||
-      emp.systemRole === "ADMIN_HOD"
+      emp.systemRole === "HOD"
     );
   });
 

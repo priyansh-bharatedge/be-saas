@@ -375,7 +375,7 @@ export async function createQualityAuditAction(formData: QualityAuditData): Prom
       const hod = await db.employee.findFirst({
         where: {
           department: ticket.assignedEmployee.department,
-          systemRole: "ADMIN_HOD",
+          systemRole: "HOD",
         },
         select: { id: true },
       });

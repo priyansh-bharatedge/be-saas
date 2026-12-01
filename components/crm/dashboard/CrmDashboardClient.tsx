@@ -127,7 +127,8 @@ export default function CrmDashboardClient({
   // Permissions
   const canSwitchDepartments =
     data.isSuperAdmin ||
-    data.userSystemRole === "ADMIN_HOD" ||
+    data.userSystemRole === "ADMIN" ||
+    data.userSystemRole === "HOD" ||
     data.userSystemRole === "SUPER_ADMIN";
 
   return (

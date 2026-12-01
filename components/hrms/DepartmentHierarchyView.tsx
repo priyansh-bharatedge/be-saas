@@ -178,7 +178,9 @@ export default function DepartmentHierarchyView({ initialData }: Props) {
         return <Badge className="bg-purple-600/90 text-white border-0 text-[10px]">Super Admin</Badge>;
       case SystemRole.HR_ADMIN:
         return <Badge className="bg-sky-600/90 text-white border-0 text-[10px]">HR Admin</Badge>;
-      case SystemRole.ADMIN_HOD:
+      case SystemRole.ADMIN:
+        return <Badge className="bg-indigo-600/90 text-white border-0 text-[10px]">Admin</Badge>;
+      case SystemRole.HOD:
         return <Badge className="bg-blue-600/90 text-white border-0 text-[10px]">Head of Dept</Badge>;
       case SystemRole.TEAM_LEADER:
         return <Badge className="bg-amber-600/90 text-white border-0 text-[10px]">Team Leader</Badge>;

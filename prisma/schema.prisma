@@ -238,8 +238,9 @@ enum Language {
 enum SystemRole {
   TEAM_MEMBER
   TEAM_LEADER
-  ADMIN_HOD
+  HOD
   HR_ADMIN
+  ADMIN
   SUPER_ADMIN
 }
 
@@ -1054,6 +1055,13 @@ model Employee {
   createdFunnelSheets   SalesFunnelSheet[] @relation("CreatedFunnelSheets")
   bdmFunnelEntries      SalesFunnelEntry[] @relation("BdmFunnelEntries")
 
+  // Dynamic RBAC Permission Overrides & Audit Logs
+  permissionOverrides       UserPermissionOverride[] @relation("EmployeePermissionOverrides")
+  updatedRolePermissions    RolePermissionOverride[] @relation("RolePermissionUpdatedBy")
+  updatedUserPermissions    UserPermissionOverride[] @relation("UserPermissionUpdatedBy")
+  permissionAuditTargets    PermissionAuditLog[]     @relation("PermissionAuditTarget")
+  permissionAuditChanges    PermissionAuditLog[]     @relation("PermissionAuditActor")
+
   // Compensation & Birthday Automation
   fixedSalary          Float @default(0)
   variableSalary       Float @default(0)
@@ -1811,6 +1819,86 @@ model SalesFunnelEntry {
   @@index([followUpDate])
   @@index([isMissedFollowUp])
   @@map("sales_funnel_entries")
+}
+
+// ==========================================
+// DYNAMIC RBAC PERMISSION ENGINE & AUDIT LOGS
+// ==========================================
+
+enum PermissionDataScope {
+  OWN
+  TEAM
+  DEPARTMENT
+  ALL
+}
+
+model RolePermissionOverride {
+  id          String              @id @default(uuid())
+  systemRole  SystemRole
+  department  String              @default("*") // "*" = applies across all departments for this role
+  product     String              // "CRM" | "HRMS" | "SUPPORT" | "CHAT"
+  moduleKey   String
+  canView     Boolean             @default(true)
+  canCreate   Boolean             @default(false)
+  canEdit     Boolean             @default(false)
+  canDelete   Boolean             @default(false)
+  canApprove  Boolean             @default(false)
+  canImport   Boolean             @default(false)
+  canExport   Boolean             @default(false)
+  dataScope   PermissionDataScope @default(OWN)
+  updatedById String?
+  updatedBy   Employee?           @relation("RolePermissionUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime            @updatedAt
+  createdAt   DateTime            @default(now())
+
+  @@unique([systemRole, department, product, moduleKey])
+  @@index([systemRole, product])
+  @@map("role_permission_overrides")
+}
+
+model UserPermissionOverride {
+  id          String               @id @default(uuid())
+  employeeId  String
+  employee    Employee             @relation("EmployeePermissionOverrides", fields: [employeeId], references: [id], onDelete: Cascade)
+  product     String               // "CRM" | "HRMS" | "SUPPORT" | "CHAT"
+  moduleKey   String
+  canView     Boolean?
+  canCreate   Boolean?
+  canEdit     Boolean?
+  canDelete   Boolean?
+  canApprove  Boolean?
+  canImport   Boolean?
+  canExport   Boolean?
+  dataScope   PermissionDataScope?
+  updatedById String?
+  updatedBy   Employee?            @relation("UserPermissionUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime             @updatedAt
+  createdAt   DateTime             @default(now())
+
+  @@unique([employeeId, product, moduleKey])
+  @@index([employeeId, product])
+  @@map("user_permission_overrides")
+}
+
+model PermissionAuditLog {
+  id               String      @id @default(uuid())
+  targetType       String      // "ROLE" | "USER"
+  targetRole       SystemRole?
+  targetDepartment String?
+  targetEmployeeId String?
+  targetEmployee   Employee?   @relation("PermissionAuditTarget", fields: [targetEmployeeId], references: [id], onDelete: SetNull)
+  product          String
+  moduleKey        String
+  actionSummary    String
+  previousState    Json?
+  newState         Json?
+  changedById      String?
+  changedBy        Employee?   @relation("PermissionAuditActor", fields: [changedById], references: [id], onDelete: SetNull)
+  createdAt        DateTime    @default(now())
+
+  @@index([targetType, targetEmployeeId])
+  @@index([createdAt])
+  @@map("permission_audit_logs")
 }
 
 

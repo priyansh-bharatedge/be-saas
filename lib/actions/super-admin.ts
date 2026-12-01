@@ -808,7 +808,10 @@ export async function getSuperAdminDashboardData(
   };
 
   const accountsEmployees = allEmployees.filter(
-    (e) => (e.department || "").toLowerCase().includes("account") || e.systemRole === "ADMIN_HOD"
+    (e) =>
+      (e.department || "").toLowerCase().includes("account") ||
+      e.systemRole === "HOD" ||
+      e.systemRole === "ADMIN"
   );
   const accountsTeamSummary = accountsEmployees.map((accEmp) => {
     const verifiedByThisEmp = verifiedPayments.filter((p) => p.verifiedById === accEmp.id);
@@ -927,7 +930,7 @@ export async function getSuperAdminDashboardData(
       emp.role === Role.CRM ||
       emp.systemRole === SystemRole.TEAM_MEMBER ||
       emp.systemRole === SystemRole.TEAM_LEADER ||
-      emp.systemRole === SystemRole.ADMIN_HOD
+      emp.systemRole === SystemRole.HOD
     );
   });
 

@@ -1001,7 +1001,7 @@ export const MODULE_REGISTRY: Record<string, ModuleConfig> = {
         key: "systemRole",
         label: "System Hierarchy Role",
         type: "enum",
-        enumValues: ["SUPER_ADMIN", "HR_ADMIN", "ADMIN_HOD", "TEAM_LEADER", "TEAM_MEMBER"],
+        enumValues: ["SUPER_ADMIN", "ADMIN", "HR_ADMIN", "HOD", "TEAM_LEADER", "TEAM_MEMBER"],
         aliases: ["system role", "access level", "hierarchy"],
         sampleValue: "TEAM_MEMBER",
       },

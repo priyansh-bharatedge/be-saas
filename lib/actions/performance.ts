@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, buildDepartmentWhereFilter } from "@/lib/auth/rbac";
 import {
   AppraisalStatus,
   NotificationType,
@@ -91,7 +91,10 @@ export async function getAllAppraisalsAction(params: {
     }
 
     if (params.department && params.department !== "ALL") {
-      where.employee = { department: params.department };
+      const deptFilter = buildDepartmentWhereFilter(params.department);
+      if (Object.keys(deptFilter).length > 0) {
+        where.employee = deptFilter;
+      }
     }
 
     const records = await db.performanceAppraisal.findMany({

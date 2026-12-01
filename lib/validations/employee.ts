@@ -12,8 +12,9 @@ export const LanguageEnum = z.enum(["Hindi", "English", "Gujarati"]);
 export const SystemRoleEnum = z.enum([
   "TEAM_MEMBER",
   "TEAM_LEADER",
-  "ADMIN_HOD",
+  "HOD",
   "HR_ADMIN",
+  "ADMIN",
   "SUPER_ADMIN",
 ]);
 export const SalaryEntityEnum = z.enum(["BSPL", "BSAPL"]);

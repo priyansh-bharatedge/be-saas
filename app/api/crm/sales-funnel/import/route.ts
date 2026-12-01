@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { NotificationType, SalesFunnelSheetType } from "@prisma/client";
 import { parseTalkTimeToMinutes } from "@/lib/hrms/sales-reports";
+import { checkPermission } from "@/lib/auth/rbac";
 import {
   canManageFunnelWorkspace,
   funnelImportRowSchema,
@@ -24,7 +25,8 @@ export async function POST(req: NextRequest) {
       select: { designation: true },
     });
 
-    if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
+    const perm = await checkPermission(user, "CRM", "sales_funnel", "canImport");
+    if (!canManageFunnelWorkspace(user, empRecord?.designation) && !perm.allowed) {
       return NextResponse.json(
         {
           success: false,

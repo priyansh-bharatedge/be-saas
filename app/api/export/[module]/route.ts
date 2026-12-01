@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, checkPermission } from "@/lib/auth/rbac";
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
 import * as XLSX from "xlsx";
 
 export const dynamic = "force-dynamic";
+
+function appendAndCondition(where: Record<string, any>, condition: Record<string, any>) {
+  if (!where.AND) {
+    where.AND = [];
+  }
+  where.AND.push(condition);
+}
 
 export async function POST(
   req: NextRequest,
@@ -36,7 +43,17 @@ export async function POST(
       filters = {},
     } = body;
 
-    // RBAC Domain Scoping
+    // RBAC Domain Scoping & Dynamic Export Permission Check
+    const permProduct = config.domain === "hrms" ? "HRMS" : "CRM";
+    const permModuleKey = moduleKey === "payments" ? "payment_records" : moduleKey;
+    const permCheck = await checkPermission(user, permProduct, permModuleKey, "canExport");
+    if (!permCheck.allowed && user.role !== "Admin" && user.systemRole !== "SUPER_ADMIN") {
+      return NextResponse.json(
+        { error: `Forbidden: You do not have export permission for ${moduleKey}.` },
+        { status: 403 }
+      );
+    }
+
     const scopeFilter = await getScopeFilter(user, config.domain);
 
     let rawRecords: any[] = [];
@@ -49,19 +66,22 @@ export async function POST(
           where.id = { in: selectedIds };
         }
         if (scopeFilter.allowedEmployeeIds !== null) {
-          where.OR = [
-            { assignedEmployeeId: { in: scopeFilter.allowedEmployeeIds } },
-            { createdById: { in: scopeFilter.allowedEmployeeIds } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { assignedEmployeeId: { in: scopeFilter.allowedEmployeeIds } },
+              { createdById: { in: scopeFilter.allowedEmployeeIds } },
+            ],
+          });
         }
         if (search) {
-          where.OR = [
-            ...(where.OR || []),
-            { name: { contains: search, mode: "insensitive" } },
-            { phone: { contains: search, mode: "insensitive" } },
-            { companyName: { contains: search, mode: "insensitive" } },
-            { leadNumber: { contains: search, mode: "insensitive" } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { name: { contains: search, mode: "insensitive" } },
+              { phone: { contains: search, mode: "insensitive" } },
+              { companyName: { contains: search, mode: "insensitive" } },
+              { leadNumber: { contains: search, mode: "insensitive" } },
+            ],
+          });
         }
         rawRecords = await db.lead.findMany({
           where,
@@ -79,19 +99,22 @@ export async function POST(
           where.id = { in: selectedIds };
         }
         if (scopeFilter.allowedEmployeeIds !== null) {
-          where.OR = [
-            { assignedEmployeeId: { in: scopeFilter.allowedEmployeeIds } },
-            { createdById: { in: scopeFilter.allowedEmployeeIds } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { assignedEmployeeId: { in: scopeFilter.allowedEmployeeIds } },
+              { createdById: { in: scopeFilter.allowedEmployeeIds } },
+            ],
+          });
         }
         if (search) {
-          where.OR = [
-            ...(where.OR || []),
-            { name: { contains: search, mode: "insensitive" } },
-            { phone: { contains: search, mode: "insensitive" } },
-            { clientNumber: { contains: search, mode: "insensitive" } },
-            { companyName: { contains: search, mode: "insensitive" } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { name: { contains: search, mode: "insensitive" } },
+              { phone: { contains: search, mode: "insensitive" } },
+              { clientNumber: { contains: search, mode: "insensitive" } },
+              { companyName: { contains: search, mode: "insensitive" } },
+            ],
+          });
         }
         rawRecords = await db.client.findMany({
           where,
@@ -219,18 +242,21 @@ export async function POST(
           where.id = { in: selectedIds };
         }
         if (scopeFilter.allowedEmployeeIds !== null) {
-          where.OR = [
-            { assignedEmployeeId: { in: scopeFilter.allowedEmployeeIds } },
-            { partnerBdmId: { in: scopeFilter.allowedEmployeeIds } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { assignedEmployeeId: { in: scopeFilter.allowedEmployeeIds } },
+              { partnerBdmId: { in: scopeFilter.allowedEmployeeIds } },
+            ],
+          });
         }
         if (search) {
-          where.OR = [
-            ...(where.OR || []),
-            { title: { contains: search, mode: "insensitive" } },
-            { dealNumber: { contains: search, mode: "insensitive" } },
-            { companyName: { contains: search, mode: "insensitive" } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { title: { contains: search, mode: "insensitive" } },
+              { dealNumber: { contains: search, mode: "insensitive" } },
+              { companyName: { contains: search, mode: "insensitive" } },
+            ],
+          });
         }
         rawRecords = await db.deal.findMany({
           where,
@@ -249,18 +275,21 @@ export async function POST(
           where.id = { in: selectedIds };
         }
         if (scopeFilter.allowedEmployeeIds !== null) {
-          where.OR = [
-            { assignedTlId: { in: scopeFilter.allowedEmployeeIds } },
-            { assignedTmId: { in: scopeFilter.allowedEmployeeIds } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { assignedTlId: { in: scopeFilter.allowedEmployeeIds } },
+              { assignedTmId: { in: scopeFilter.allowedEmployeeIds } },
+            ],
+          });
         }
         if (search) {
-          where.OR = [
-            ...(where.OR || []),
-            { operationNumber: { contains: search, mode: "insensitive" } },
-            { serviceName: { contains: search, mode: "insensitive" } },
-            { deal: { dealNumber: { contains: search, mode: "insensitive" } } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { operationNumber: { contains: search, mode: "insensitive" } },
+              { serviceName: { contains: search, mode: "insensitive" } },
+              { deal: { dealNumber: { contains: search, mode: "insensitive" } } },
+            ],
+          });
         }
         rawRecords = await db.internalOperation.findMany({
           where,
@@ -277,19 +306,21 @@ export async function POST(
       case "employees": {
         const where: any = {};
         if (scope === "selected" && selectedIds.length > 0) {
-          where.id = { in: selectedIds };
+          appendAndCondition(where, { id: { in: selectedIds } });
         }
         if (scopeFilter.allowedEmployeeIds !== null) {
-          where.id = { in: scopeFilter.allowedEmployeeIds };
+          appendAndCondition(where, { id: { in: scopeFilter.allowedEmployeeIds } });
         }
         if (search) {
-          where.OR = [
-            { employeeId: { contains: search, mode: "insensitive" } },
-            { firstName: { contains: search, mode: "insensitive" } },
-            { lastName: { contains: search, mode: "insensitive" } },
-            { workEmail: { contains: search, mode: "insensitive" } },
-            { department: { contains: search, mode: "insensitive" } },
-          ];
+          appendAndCondition(where, {
+            OR: [
+              { employeeId: { contains: search, mode: "insensitive" } },
+              { firstName: { contains: search, mode: "insensitive" } },
+              { lastName: { contains: search, mode: "insensitive" } },
+              { workEmail: { contains: search, mode: "insensitive" } },
+              { department: { contains: search, mode: "insensitive" } },
+            ],
+          });
         }
         rawRecords = await db.employee.findMany({
           where,

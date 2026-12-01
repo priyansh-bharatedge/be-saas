@@ -89,9 +89,14 @@ export function canImportSalesReports(
   const dept = (user.department || "").toLowerCase();
   const title = `${user.jobTitle || ""} ${employeeDesignation || ""}`.toLowerCase();
 
-  const isSuperAdmin = user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
+  const isSuperAdmin =
+    user.role === Role.Admin ||
+    user.systemRole === SystemRole.SUPER_ADMIN ||
+    user.systemRole === SystemRole.ADMIN;
   const isHrAdmin = user.systemRole === SystemRole.HR_ADMIN || dept.includes("hr");
-  const isSalesHod = dept.includes("sales") && user.systemRole === SystemRole.ADMIN_HOD;
+  const isSalesHod =
+    (dept.includes("sales") || dept.includes("crm") || dept.includes("lead") || dept.includes("marketing")) &&
+    user.systemRole === SystemRole.HOD;
   const isLeadsHandler =
     title.includes("lead handler") ||
     title.includes("leads handler") ||

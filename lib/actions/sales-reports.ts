@@ -45,8 +45,8 @@ export async function getSalesCallReportsAction(params: {
 
     const where: Record<string, unknown> = {};
 
-    // RBAC Scoping: Super Admin, HR Admin, HOD see all; TL sees self + subordinates; BDM sees own
-    if (!scope.canViewAll && !scope.isHrAdmin && !scope.isHod) {
+    // RBAC Scoping: Super Admin, Admin, HR Admin, HOD see all; TL sees self + subordinates; BDM sees own
+    if (!scope.canViewAll && !scope.isAdmin && !scope.isHrAdmin && !scope.isHod) {
       if (scope.isTl) {
         where.employeeId = { in: Array.from(new Set([user.id, ...scope.subordinateIds])) };
       } else {

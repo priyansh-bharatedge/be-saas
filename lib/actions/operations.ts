@@ -102,14 +102,17 @@ export async function getOperationsAction(params: {
 
     const scope = await getCrmUserScope(user);
     const userDept = (user.department || "").toLowerCase().trim();
-    const isSuperAdmin = user.role === "Admin" || user.systemRole === "SUPER_ADMIN";
+    const isSuperAdmin =
+      user.role === "Admin" ||
+      user.systemRole === "SUPER_ADMIN" ||
+      user.systemRole === "ADMIN";
     const isQualityUser = userDept === "quality" || isSuperAdmin;
     const isLegalUser = userDept === "legal" || isSuperAdmin;
     const isOperationHod =
-      (userDept === "operation" && user.systemRole === "ADMIN_HOD") || isSuperAdmin;
+      (userDept.includes("operation") && user.systemRole === "HOD") || isSuperAdmin;
     const isOperationTl =
-      userDept === "operation" &&
-      (user.systemRole === "TEAM_LEADER" || user.systemRole === "ADMIN_HOD");
+      userDept.includes("operation") &&
+      (user.systemRole === "TEAM_LEADER" || user.systemRole === "HOD");
 
     const {
       tab = "ALL",
@@ -413,7 +416,7 @@ export async function autoSpawnDealOperationsAction(
       const operationLeaders = await db.employee.findMany({
         where: {
           department: "Operation",
-          systemRole: { in: ["ADMIN_HOD", "TEAM_LEADER"] },
+          systemRole: { in: ["HOD", "TEAM_LEADER"] },
         },
         select: { id: true },
       });
@@ -543,9 +546,12 @@ export async function updateOperationWorkflowAction(
 
     if (!operation) return { success: false, error: "Operation record not found." };
 
-    const isSuperAdmin = user.role === "Admin" || user.systemRole === "SUPER_ADMIN";
+    const isSuperAdmin =
+      user.role === "Admin" ||
+      user.systemRole === "SUPER_ADMIN" ||
+      user.systemRole === "ADMIN";
     const isOperationHod =
-      (user.department?.toLowerCase().includes("operation") && user.systemRole === "ADMIN_HOD") ||
+      (user.department?.toLowerCase().includes("operation") && user.systemRole === "HOD") ||
       isSuperAdmin;
 
     const isAssigned =
@@ -920,7 +926,7 @@ export async function getOperationMasterDataAction(): Promise<
     );
 
     const teamLeaders = operationStaff
-      .filter((e) => e.systemRole === "TEAM_LEADER" || e.systemRole === "ADMIN_HOD")
+      .filter((e) => e.systemRole === "TEAM_LEADER" || e.systemRole === "HOD")
       .map((e) => ({
         id: e.id,
         name: `${e.firstName} ${e.lastName}`.trim(),

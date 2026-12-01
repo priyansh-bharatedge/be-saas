@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
+import { checkPermission } from "@/lib/auth/rbac";
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
 import { standardizeBranchLabel } from "@/lib/constants/branches";
@@ -61,6 +62,7 @@ export async function POST(
       user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
     const isHrAdmin =
       isSuperAdmin ||
+      user.systemRole === SystemRole.ADMIN ||
       user.systemRole === SystemRole.HR_ADMIN ||
       (user.department || "").toLowerCase().includes("hr");
 
@@ -68,10 +70,22 @@ export async function POST(
     if (config.restrictedImportRoles && config.restrictedImportRoles.length > 0) {
       const allowed =
         isSuperAdmin ||
+        (moduleKey === "employees" && isHrAdmin) ||
         (user.systemRole && config.restrictedImportRoles.includes(user.systemRole));
       if (!allowed) {
         return NextResponse.json(
           { error: "Forbidden: Super Admin or HR Admin authorization required to import records for this module." },
+          { status: 403 }
+        );
+      }
+    } else if (!isSuperAdmin) {
+      // Dynamic RBAC permission check for CRM / HRMS modules
+      const permProduct = config.domain === "hrms" ? "HRMS" : "CRM";
+      const permModuleKey = moduleKey === "payments" ? "payment_records" : moduleKey;
+      const perm = await checkPermission(user, permProduct, permModuleKey, "canImport");
+      if (!perm.allowed) {
+        return NextResponse.json(
+          { error: `Forbidden: You do not have import permission for ${moduleKey}.` },
           { status: 403 }
         );
       }

@@ -483,7 +483,8 @@ export async function getSuperAdminHierarchyData(params?: {
 
   // Find Sales HOD (Tier 1)
   const hodEmployee =
-    salesEmployees.find((e) => e.systemRole === SystemRole.ADMIN_HOD) ||
+    salesEmployees.find((e) => e.systemRole === SystemRole.HOD) ||
+    salesEmployees.find((e) => e.systemRole === SystemRole.ADMIN) ||
     salesEmployees.find((e) => e.systemRole === SystemRole.SUPER_ADMIN) ||
     salesEmployees[0] || {
       id: "sales-hod-default",
@@ -496,7 +497,7 @@ export async function getSuperAdminHierarchyData(params?: {
       designation: "Head of Sales & Enterprise Director",
       department: "Sales",
       branch: "Headquarters - Ahmedabad",
-      systemRole: SystemRole.ADMIN_HOD,
+      systemRole: SystemRole.HOD,
       monthlyTarget: 500000,
       teamLeaderId: null,
       isOnline: true,

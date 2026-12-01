@@ -913,8 +913,9 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                     >
                       <option value="TEAM_MEMBER">Team Member</option>
                       <option value="TEAM_LEADER">Team Leader</option>
-                      <option value="ADMIN_HOD">Admin / HOD</option>
+                      <option value="HOD">Head of Dept (HOD)</option>
                       <option value="HR_ADMIN">HR Admin</option>
+                      <option value="ADMIN">Admin</option>
                       <option value="SUPER_ADMIN">Super Admin</option>
                     </select>
                   </div>

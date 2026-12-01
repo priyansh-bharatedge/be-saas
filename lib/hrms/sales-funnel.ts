@@ -128,9 +128,12 @@ export function canManageFunnelWorkspace(
   const title = `${user.jobTitle || ""} ${designation || ""}`.toLowerCase();
 
   const isSuperAdmin =
-    user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
+    user.role === Role.Admin ||
+    user.systemRole === SystemRole.SUPER_ADMIN ||
+    user.systemRole === SystemRole.ADMIN;
   const isSalesHod =
-    dept.includes("sales") && user.systemRole === SystemRole.ADMIN_HOD;
+    (dept.includes("sales") || dept.includes("marketing") || dept.includes("lead") || dept.includes("crm")) &&
+    user.systemRole === SystemRole.HOD;
   const isLeadHandlerOrMarketing =
     /lead\s*handler|leads\s*handler|marketing/i.test(title) ||
     dept.includes("lead") ||
@@ -155,7 +158,7 @@ export function isSalesHodEmployee(emp: {
   const dept = (emp.department || "").toLowerCase();
   const combinedTitle = `${emp.designation || ""} ${emp.jobTitle || ""}`.toLowerCase();
   return (
-    (dept.includes("sales") && emp.systemRole === SystemRole.ADMIN_HOD) ||
+    (dept.includes("sales") && emp.systemRole === SystemRole.HOD) ||
     /head\s*of\s*sales|sales\s*hod|vp\s*sales|sales\s*director/i.test(combinedTitle)
   );
 }
@@ -249,12 +252,12 @@ export function resolveEscalationRecipients(
         bmIds.add(candidate.id);
       }
     }
-    // Secondary fallback: non-sales ADMIN_HOD stationed at that branch
+    // Secondary fallback: non-sales HOD stationed at that branch
     if (bmIds.size === 0) {
       for (const candidate of allEmployees) {
         if (candidate.id === bdm.id) continue;
         if (getBranchKey(candidate.branch) !== bdmBranchKey) continue;
-        if (candidate.systemRole === SystemRole.ADMIN_HOD && !isSalesHodEmployee(candidate)) {
+        if (candidate.systemRole === SystemRole.HOD && !isSalesHodEmployee(candidate)) {
           bmIds.add(candidate.id);
         }
       }
