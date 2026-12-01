@@ -68,53 +68,99 @@ export default function ClockWidget({
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
   const [remoteOverride, setRemoteOverride] = useState(false);
 
-  const requestGpsPosition = useCallback(() => {
+  const getGeolocationErrorMessage = (code: number) => {
+    if (code === 1) {
+      return "Location permission blocked. Click the location icon in your browser address bar to allow access.";
+    }
+    if (code === 2) {
+      return "Location unavailable. Please turn on Windows Location Services and Wi-Fi, then click Retry.";
+    }
+    return "Location request timed out. Click the retry icon to refresh your position.";
+  };
+
+  const attemptGetPosition = (options: PositionOptions) =>
+    new Promise<
+      | { ok: true; pos: GeolocationPosition }
+      | { ok: false; err: GeolocationPositionError }
+    >((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ ok: true, pos }),
+        (err) => resolve({ ok: false, err }),
+        options
+      );
+    });
+
+  const requestGpsPosition = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setGpsStatus("UNAVAILABLE");
       setGpsErrorMsg(
-        "Browser Geolocation is unavailable. Enable GPS/Location access to punch attendance."
+        "Location unavailable. Please turn on Windows Location Services and Wi-Fi, then click Retry."
       );
-      return Promise.resolve<{ latitude: number; longitude: number } | null>(null);
+      return null;
     }
 
     setGpsStatus("LOADING");
     setGpsErrorMsg(null);
 
-    return new Promise<{ latitude: number; longitude: number } | null>((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const coords = {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-          };
-          setGpsCoords(coords);
-          setGpsStatus("READY");
-          setGpsErrorMsg(null);
-          resolve({ latitude: coords.latitude, longitude: coords.longitude });
-        },
-        (err) => {
-          if (err.code === err.PERMISSION_DENIED) {
-            setGpsStatus("DENIED");
-            setGpsErrorMsg(
-              "Location permission denied. Please enable browser GPS/Location access to punch attendance."
-            );
-          } else {
-            setGpsStatus("UNAVAILABLE");
-            setGpsErrorMsg(
-              "Unable to acquire high-accuracy GPS location. Please move near a window or retry."
-            );
-          }
-          setGpsCoords(null);
-          resolve(null);
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 0,
-        }
-      );
+    // Stage 1: High-accuracy GPS lookup (8s timeout, 15s cached max age)
+    const highAccResult = await attemptGetPosition({
+      enableHighAccuracy: true,
+      timeout: 8000,
+      maximumAge: 15000,
     });
+
+    if (highAccResult.ok) {
+      const coords = {
+        latitude: highAccResult.pos.coords.latitude,
+        longitude: highAccResult.pos.coords.longitude,
+        accuracy: highAccResult.pos.coords.accuracy,
+      };
+      setGpsCoords(coords);
+      setGpsStatus("READY");
+      setGpsErrorMsg(null);
+      return { latitude: coords.latitude, longitude: coords.longitude };
+    }
+
+    // Immediate exit on explicit permission block (code === 1)
+    if (highAccResult.err.code === 1) {
+      setGpsStatus("DENIED");
+      setGpsErrorMsg(getGeolocationErrorMessage(1));
+      setGpsCoords(null);
+      return null;
+    }
+
+    // Stage 2: Automatic Wi-Fi / Network positioning fallback for office desktops (TIMEOUT code === 3 or POSITION_UNAVAILABLE code === 2)
+    let finalErr = highAccResult.err;
+    if (highAccResult.err.code === 2 || highAccResult.err.code === 3) {
+      const fallbackResult = await attemptGetPosition({
+        enableHighAccuracy: false,
+        timeout: 10000,
+        maximumAge: 30000,
+      });
+
+      if (fallbackResult.ok) {
+        const coords = {
+          latitude: fallbackResult.pos.coords.latitude,
+          longitude: fallbackResult.pos.coords.longitude,
+          accuracy: fallbackResult.pos.coords.accuracy,
+        };
+        setGpsCoords(coords);
+        setGpsStatus("READY");
+        setGpsErrorMsg(null);
+        return { latitude: coords.latitude, longitude: coords.longitude };
+      }
+
+      finalErr = fallbackResult.err;
+    }
+
+    if (finalErr.code === 1) {
+      setGpsStatus("DENIED");
+    } else {
+      setGpsStatus("UNAVAILABLE");
+    }
+    setGpsErrorMsg(getGeolocationErrorMessage(finalErr.code));
+    setGpsCoords(null);
+    return null;
   }, []);
 
   useEffect(() => {
