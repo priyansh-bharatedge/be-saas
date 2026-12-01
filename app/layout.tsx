@@ -25,6 +25,17 @@ const newsreader = Newsreader({
 export const metadata: Metadata = {
   title: "BharatEdge Enterprise OS — BE SAAS",
   description: "Next-generation enterprise operations portal for BharatEdge Services",
+  icons: {
+    icon: [
+      { url: "/favicon.ico?v=3", sizes: "any" },
+      { url: "/icon.png?v=3", type: "image/png", sizes: "32x32" },
+      { url: "/icon-192.png?v=3", type: "image/png", sizes: "192x192" },
+    ],
+    shortcut: ["/favicon.ico?v=3"],
+    apple: [
+      { url: "/apple-touch-icon.png?v=3", sizes: "180x180", type: "image/png" },
+    ],
+  },
 };
 
 export default function RootLayout({
