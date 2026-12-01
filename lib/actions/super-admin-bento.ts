@@ -546,8 +546,6 @@ export async function getSuperAdminBentoData(params?: {
       include: { deal: true },
     }),
     getAggregatedSalesCallStats({
-      month: now.getMonth() + 1,
-      year: now.getFullYear(),
       month: targetMonth,
       year: targetYear,
       startDate,
