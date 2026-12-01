@@ -13,6 +13,10 @@
 # testing
 /coverage
 
+# zoho migration spreadsheets (local data only)
+/migration-data/
+migration-data/
+
 # next.js
 /.next/
 /out/
