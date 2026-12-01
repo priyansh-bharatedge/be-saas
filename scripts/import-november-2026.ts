@@ -17,12 +17,17 @@ const db = new PrismaClient();
  * Populate this dictionary after reviewing `--dry-run` output before `--commit`.
  */
 export const EMPLOYEE_EMAIL_OVERRIDES: Record<string, string> = {
-  // Examples for multi-match or custom first-name-only BDMs:
-  // "abhishek": "abhishek.prajapati@bharat-edge.com",
-  // "jainam": "jainam@bharat-edge.com",
-  // "hitesh": "hitesh.sharad@bharat-edge.com",
-  // "shubham": "shubham@bharat-edge.com",
-  // "rahul": "rahul.jain@bharat-edge.com",
+  "ABHISHEK PRAJAPATI": "abhishek@bharat-edge.com",
+  "Abhi Prajapati": "abhishek@bharat-edge.com",
+  "Muliyashiya": "ajit@bharat-edge.com",
+  "Trivedi": "vraj@bharat-edge.com",
+
+  // Confirm which Sales account should own each first-name-only BDM:
+  "Abhishek": "abhishekr@bharat-edge.com",     // or "abhishekp@bharat-edge.com"
+  "abhishek": "abhishekr@bharat-edge.com",     // or "abhishekp@bharat-edge.com"
+  "Monika": "monika@bharat-edge.com",          // or "monikag@bharat-edge.com"
+  "Shubham": "shubhamj@bharat-edge.com",       // or "subham@bharat-edge.com"
+  "Rahul": "rahulandani@bharat-edge.com",      // or "rahuljain@bharat-edge.com"
 };
 
 /**
@@ -1090,8 +1095,8 @@ async function main() {
         completionDate:
           finalStageInfo.beStage === OperationStage.QUALITY
             ? parseExcelDate(dRow?.applicationDate) ||
-              parseExcelDate(firstRow.bookingDate) ||
-              new Date()
+            parseExcelDate(firstRow.bookingDate) ||
+            new Date()
             : null,
         workflowData,
         sourceOrigin: dRow && oRow ? "MERGED" : dRow ? "DEALS_ONLY" : "OPS_ONLY",
@@ -1334,15 +1339,15 @@ async function main() {
 
       const savedDeal = existingDeal
         ? await tx.deal.update({
-            where: { id: existingDeal.id },
-            data: dealPayload,
-          })
+          where: { id: existingDeal.id },
+          data: dealPayload,
+        })
         : await tx.deal.create({
-            data: {
-              dealNumber: deal.dealNumber,
-              ...dealPayload,
-            },
-          });
+          data: {
+            dealNumber: deal.dealNumber,
+            ...dealPayload,
+          },
+        });
 
       if (existingDeal) dealUpdated++;
       else dealCreated++;
@@ -1378,9 +1383,9 @@ async function main() {
 
         const savedSubform = existingSub
           ? await tx.dealService.update({
-              where: { id: existingSub.id },
-              data: subformData,
-            })
+            where: { id: existingSub.id },
+            data: subformData,
+          })
           : await tx.dealService.create({ data: subformData });
         subformSynced++;
 
