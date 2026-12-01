@@ -172,7 +172,9 @@ export default function OperationsView({
         (op.assignedTlName && op.assignedTlName.toLowerCase().includes(q)) ||
         (op.assignedTmName && op.assignedTmName.toLowerCase().includes(q)) ||
         (op.caCs1Name && op.caCs1Name.toLowerCase().includes(q)) ||
-        (op.caCs2Name && op.caCs2Name.toLowerCase().includes(q));
+        (op.caCs2Name && op.caCs2Name.toLowerCase().includes(q)) ||
+        (op.applicationId && op.applicationId.toLowerCase().includes(q)) ||
+        (op.incubatorName && op.incubatorName.toLowerCase().includes(q));
       if (!match) return false;
     }
 
@@ -203,6 +205,10 @@ export default function OperationsView({
                   status: data.status,
                   dueDate: data.dueDate || null,
                   completionDate: data.completionDate || null,
+                  projectAssignDate: data.projectAssignDate || null,
+                  applicationId: data.applicationId?.trim() || null,
+                  applicationPassword: data.applicationPassword || null,
+                  incubatorName: data.incubatorName?.trim() || null,
                   workflowData: data.workflowData,
                 }
               : op
@@ -459,7 +465,7 @@ export default function OperationsView({
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search op #, deal, company, TM, CA..."
+              placeholder="Search op #, deal, company, App ID, Incubator..."
               className="pl-9 h-9 text-xs bg-white/90"
             />
           </div>
@@ -609,6 +615,7 @@ export default function OperationsView({
                 <th className="py-3 px-4">Operation #</th>
                 <th className="py-3 px-4">Parent Deal & Company</th>
                 <th className="py-3 px-4">Service & Team Type</th>
+                <th className="py-3 px-4">Incubator & Assign Date</th>
                 <th className="py-3 px-4">Stage</th>
                 <th className="py-3 px-4">Internal Stage</th>
                 <th className="py-3 px-4">Assigned TL & TM</th>
@@ -620,7 +627,7 @@ export default function OperationsView({
             <tbody className="divide-y divide-slate-100">
               {filteredOperations.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-400">
+                  <td colSpan={11} className="py-12 text-center text-slate-400">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <GitBranch className="h-8 w-8 text-slate-300" />
                       <p className="font-semibold text-slate-600">No operations found</p>
@@ -696,6 +703,24 @@ export default function OperationsView({
                         >
                           {op.teamType}
                         </Badge>
+                      </td>
+
+                      {/* Incubator Name & Project Assign Date */}
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[140px]" title={op.incubatorName || ""}>
+                          {op.incubatorName || "—"}
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          Assign:{" "}
+                          {op.projectAssignDate
+                            ? new Date(op.projectAssignDate).toLocaleDateString("en-IN")
+                            : "—"}
+                        </div>
+                        {op.applicationId && (
+                          <div className="text-[10px] font-mono text-[#588594] truncate max-w-[140px]" title={op.applicationId}>
+                            ID: {op.applicationId}
+                          </div>
+                        )}
                       </td>
 
                       {/* Stage (OPERATION vs QUALITY) */}

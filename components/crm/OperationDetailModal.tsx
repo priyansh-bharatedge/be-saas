@@ -36,7 +36,11 @@ import {
   Award,
   Layers,
   IndianRupee,
+  Copy,
+  Check,
+  KeyRound,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   SerializedOperation,
   normalizeTeamType,
@@ -60,8 +64,22 @@ export default function OperationDetailModal({
   canEdit = true,
 }: OperationDetailModalProps) {
   const [showPortalPassword, setShowPortalPassword] = useState(false);
+  const [showAppPassword, setShowAppPassword] = useState(false);
+  const [copiedField, setCopiedField] = useState<"appId" | "appPass" | null>(null);
 
   if (!operation) return null;
+
+  const handleCopyCredential = async (value: string | null | undefined, field: "appId" | "appPass", label: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      toast.success(`${label} copied to clipboard`);
+      setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 1800);
+    } catch {
+      toast.error(`Unable to copy ${label.toLowerCase()}`);
+    }
+  };
 
   const teamType = normalizeTeamType(operation.teamType);
   const workflowData = operation.workflowData || {};
@@ -349,6 +367,99 @@ export default function OperationDetailModal({
                 </div>
               </div>
             )}
+
+            {/* Project Assignment & Incubator Portal Credentials */}
+            <div className="pt-3 border-t border-slate-200/60 dark:border-slate-700/60 space-y-2">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                <KeyRound className="h-3.5 w-3.5 text-[#F0944D]" />
+                <span>Project Assignment &amp; Portal Credentials</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700">
+                  <span className="text-slate-400 text-[10px] font-medium block">Project Assign Date</span>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {operation.projectAssignDate
+                      ? new Date(operation.projectAssignDate).toLocaleDateString("en-IN")
+                      : "Not set"}
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700">
+                  <span className="text-slate-400 text-[10px] font-medium block">Incubator Name</span>
+                  <p className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate" title={operation.incubatorName || ""}>
+                    {operation.incubatorName || "Not specified"}
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-slate-400 text-[10px] font-medium block">ID of Application</span>
+                    <p className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                      {operation.applicationId || "—"}
+                    </p>
+                  </div>
+                  {operation.applicationId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyCredential(operation.applicationId, "appId", "Application ID")
+                      }
+                      title="Copy ID of Application"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-[#F0944D] hover:bg-orange-50 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+                    >
+                      {copiedField === "appId" ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-700 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="text-slate-400 text-[10px] font-medium block">Password</span>
+                    <p className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                      {operation.applicationPassword
+                        ? showAppPassword
+                          ? operation.applicationPassword
+                          : "••••••••"
+                        : "—"}
+                    </p>
+                  </div>
+                  {operation.applicationPassword && (
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowAppPassword((prev) => !prev)}
+                        title={showAppPassword ? "Hide password" : "Show password"}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#588594] hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        {showAppPassword ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyCredential(operation.applicationPassword, "appPass", "Password")
+                        }
+                        title="Copy Password"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-[#F0944D] hover:bg-orange-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        {copiedField === "appPass" ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* 3. DYNAMIC TEAM-TYPE-WISE FULFILLMENT BREAKDOWN */}

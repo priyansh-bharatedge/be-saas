@@ -71,6 +71,7 @@ export default function OperationFormModal({
 }: OperationFormModalProps) {
   const [isSendingToQuality, setIsSendingToQuality] = useState(false);
   const [showPortalPassword, setShowPortalPassword] = useState(false);
+  const [showApplicationPassword, setShowApplicationPassword] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     sec_1: true,
     sec_2: true,
@@ -94,6 +95,10 @@ export default function OperationFormModal({
       status: "In-process",
       dueDate: "",
       completionDate: "",
+      projectAssignDate: "",
+      applicationId: "",
+      applicationPassword: "",
+      incubatorName: "",
       workflowData: {},
       qualityFeedback: "",
     },
@@ -152,6 +157,12 @@ export default function OperationFormModal({
         completionDate: operation.completionDate
           ? new Date(operation.completionDate).toISOString().split("T")[0]
           : "",
+        projectAssignDate: operation.projectAssignDate
+          ? new Date(operation.projectAssignDate).toISOString().split("T")[0]
+          : "",
+        applicationId: operation.applicationId || "",
+        applicationPassword: operation.applicationPassword || "",
+        incubatorName: operation.incubatorName || "",
         workflowData: operation.workflowData || {},
         qualityFeedback: operation.qualityFeedback || "",
       });
@@ -480,13 +491,82 @@ export default function OperationFormModal({
 
               {/* Completion Date */}
               <div>
-                <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 block mb-1">
                   Completion Date
                 </label>
                 <Input
                   type="date"
                   {...register("completionDate")}
-                  className="h-8 text-xs bg-white"
+                  className="h-8 text-xs bg-white dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            {/* Project Assignment & Incubator Credentials Row */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs pt-3 border-t border-slate-100 dark:border-slate-800">
+              {/* Project Assign Date */}
+              <div>
+                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                  Project Assign Date
+                </label>
+                <Input
+                  type="date"
+                  {...register("projectAssignDate")}
+                  className="h-8 text-xs bg-white dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
+                />
+              </div>
+
+              {/* ID of Application */}
+              <div>
+                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                  ID of Application
+                </label>
+                <Input
+                  type="text"
+                  placeholder="e.g. APP-2026-8841"
+                  {...register("applicationId")}
+                  className="h-8 text-xs bg-white dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100 font-mono"
+                />
+              </div>
+
+              {/* Password (Masked with Show/Hide Eye Toggle) */}
+              <div>
+                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                  Password
+                </label>
+                <div className="relative">
+                  <Input
+                    type={showApplicationPassword ? "text" : "password"}
+                    placeholder="Application portal password"
+                    autoComplete="new-password"
+                    {...register("applicationPassword")}
+                    className="h-8 text-xs bg-white dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100 pr-8 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApplicationPassword((prev) => !prev)}
+                    aria-label={showApplicationPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#F0944D] transition-colors cursor-pointer"
+                  >
+                    {showApplicationPassword ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Incubator Name */}
+              <div>
+                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                  Incubator Name
+                </label>
+                <Input
+                  type="text"
+                  placeholder="e.g. iCreate / T-Hub"
+                  {...register("incubatorName")}
+                  className="h-8 text-xs bg-white dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
                 />
               </div>
             </div>

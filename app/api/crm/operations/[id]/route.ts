@@ -1,0 +1,176 @@
+import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
+import { getCurrentUser } from "@/lib/auth/session";
+import { db } from "@/lib/db";
+import {
+  coerceEmptyToNull,
+  operationFormSchema,
+  parseOptionalOperationDate,
+} from "@/lib/validations/operation";
+import {
+  canUserEditOperation,
+  canUserReadOperation,
+  extractEmployeeIdsFromWorkflow,
+  getOperationRbacFlags,
+  OPERATION_FULL_INCLUDE,
+  serializeOperationRecord,
+} from "@/lib/crm/operations-helpers";
+
+export const dynamic = "force-dynamic";
+
+const operationPatchSchema = operationFormSchema.partial();
+
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { id } = await params;
+    const operation = await db.internalOperation.findUnique({
+      where: { id },
+      include: OPERATION_FULL_INCLUDE,
+    });
+
+    if (!operation) {
+      return NextResponse.json({ success: false, error: "Operation record not found." }, { status: 404 });
+    }
+
+    const flags = getOperationRbacFlags(user);
+    if (!canUserReadOperation(flags, operation)) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: You are not authorized to access this operation." },
+        { status: 403 }
+      );
+    }
+
+    return NextResponse.json({
+      success: true,
+      operation: serializeOperationRecord(operation),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to load operation.";
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { id } = await params;
+    const existing = await db.internalOperation.findUnique({
+      where: { id },
+      include: OPERATION_FULL_INCLUDE,
+    });
+
+    if (!existing) {
+      return NextResponse.json({ success: false, error: "Operation record not found." }, { status: 404 });
+    }
+
+    const flags = getOperationRbacFlags(user);
+    if (!canUserEditOperation(flags, existing)) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: You are not assigned to update this operation." },
+        { status: 403 }
+      );
+    }
+
+    const raw = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const parsed = operationPatchSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: parsed.error.issues[0]?.message || "Validation failed" },
+        { status: 400 }
+      );
+    }
+
+    const data = parsed.data;
+    const hasProp = (k: string) => Object.prototype.hasOwnProperty.call(raw, k);
+
+    const nextWorkflowData =
+      data.workflowData ?? ((existing.workflowData as Record<string, any>) || {});
+    const nextTlId = hasProp("assignedTlId")
+      ? coerceEmptyToNull(data.assignedTlId)
+      : existing.assignedTlId;
+    const nextTmId = hasProp("assignedTmId")
+      ? coerceEmptyToNull(data.assignedTmId)
+      : existing.assignedTmId;
+    const nextCaCs1Id = hasProp("caCs1Id")
+      ? coerceEmptyToNull(data.caCs1Id)
+      : existing.caCs1Id;
+    const nextCaCs2Id = hasProp("caCs2Id")
+      ? coerceEmptyToNull(data.caCs2Id)
+      : existing.caCs2Id;
+
+    const assignedEmployeeIds = extractEmployeeIdsFromWorkflow(nextWorkflowData, [
+      nextTlId,
+      nextTmId,
+      nextCaCs1Id,
+      nextCaCs2Id,
+    ]);
+
+    const updated = await db.internalOperation.update({
+      where: { id },
+      data: {
+        assignedTlId: nextTlId,
+        assignedTmId: nextTmId,
+        caCs1Id: nextCaCs1Id,
+        caCs2Id: nextCaCs2Id,
+        assignedEmployeeIds,
+        ...(data.internalStage ? { internalStage: data.internalStage } : {}),
+        ...(data.status ? { status: data.status } : {}),
+        ...(hasProp("dueDate") ? { dueDate: parseOptionalOperationDate(data.dueDate) } : {}),
+        ...(hasProp("completionDate")
+          ? { completionDate: parseOptionalOperationDate(data.completionDate) }
+          : {}),
+        ...(hasProp("projectAssignDate")
+          ? { projectAssignDate: parseOptionalOperationDate(data.projectAssignDate) }
+          : {}),
+        ...(hasProp("applicationId")
+          ? { applicationId: coerceEmptyToNull(data.applicationId) }
+          : {}),
+        ...(hasProp("applicationPassword")
+          ? {
+              applicationPassword:
+                data.applicationPassword && data.applicationPassword.length > 0
+                  ? data.applicationPassword
+                  : null,
+            }
+          : {}),
+        ...(hasProp("incubatorName")
+          ? { incubatorName: coerceEmptyToNull(data.incubatorName) }
+          : {}),
+        ...(hasProp("workflowData")
+          ? { workflowData: nextWorkflowData as Prisma.InputJsonValue }
+          : {}),
+        ...(hasProp("qualityFeedback")
+          ? { qualityFeedback: coerceEmptyToNull(data.qualityFeedback) }
+          : {}),
+      },
+      include: OPERATION_FULL_INCLUDE,
+    });
+
+    revalidatePath("/crm/operations");
+    revalidatePath("/crm/deals");
+
+    return NextResponse.json({
+      success: true,
+      operation: serializeOperationRecord(updated),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to update operation.";
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  }
+}

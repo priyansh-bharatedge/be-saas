@@ -723,8 +723,12 @@ model InternalOperation {
   workflowData    Json?
   qualityScore    Int?
   qualityFeedback String?        @db.Text
-  dueDate         DateTime?      @db.Date
-  completionDate  DateTime?
+  dueDate             DateTime?      @db.Date
+  completionDate      DateTime?
+  projectAssignDate   DateTime?      @db.Date
+  applicationId       String?
+  applicationPassword String?
+  incubatorName       String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

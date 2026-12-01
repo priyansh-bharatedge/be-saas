@@ -84,6 +84,23 @@ export const socialMediaPostSchema = z.object({
 
 export type SocialMediaPost = z.infer<typeof socialMediaPostSchema>;
 
+export function parseOptionalOperationDate(raw?: string | null): Date | null {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  const ymd = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) {
+    return new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3])));
+  }
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function coerceEmptyToNull(val?: string | null): string | null {
+  if (val === null || val === undefined) return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export const operationFormSchema = z.object({
   assignedTlId: z.string().optional().or(z.literal("")),
   assignedTmId: z.string().optional().or(z.literal("")),
@@ -91,8 +108,21 @@ export const operationFormSchema = z.object({
   caCs2Id: z.string().optional().or(z.literal("")),
   internalStage: z.string().min(1, "Stage is required").default("Doc Collection"),
   status: z.string().default("IN_PROGRESS"),
-  dueDate: z.string().optional().or(z.literal("")),
-  completionDate: z.string().optional().or(z.literal("")),
+  dueDate: z.string().optional().nullable().or(z.literal("")),
+  completionDate: z.string().optional().nullable().or(z.literal("")),
+  projectAssignDate: z
+    .string()
+    .trim()
+    .refine(
+      (v) => !v || !Number.isNaN(new Date(v).getTime()),
+      "Invalid Project Assign Date"
+    )
+    .optional()
+    .nullable()
+    .or(z.literal("")),
+  applicationId: z.string().trim().max(150).optional().nullable().or(z.literal("")),
+  applicationPassword: z.string().max(255).optional().nullable().or(z.literal("")),
+  incubatorName: z.string().trim().max(200).optional().nullable().or(z.literal("")),
   workflowData: z.record(z.string(), z.any()).default({}),
   qualityFeedback: z.string().trim().optional().or(z.literal("")),
 });
@@ -145,6 +175,10 @@ export interface SerializedOperation {
   qualityFeedback: string | null;
   dueDate: string | null;
   completionDate: string | null;
+  projectAssignDate: string | null;
+  applicationId: string | null;
+  applicationPassword: string | null;
+  incubatorName: string | null;
 
   createdAt: string;
   updatedAt: string;

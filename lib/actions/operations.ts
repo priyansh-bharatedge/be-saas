@@ -13,7 +13,16 @@ import {
   OperationMasterData,
   EmployeeLookupItem,
   normalizeTeamType,
+  parseOptionalOperationDate,
+  coerceEmptyToNull,
 } from "@/lib/validations/operation";
+import {
+  OPERATION_FULL_INCLUDE,
+  getOperationRbacFlags,
+  canUserEditOperation,
+  extractEmployeeIdsFromWorkflow,
+  serializeOperationRecord,
+} from "@/lib/crm/operations-helpers";
 import {
   OperationStage,
   Prisma,
@@ -26,51 +35,6 @@ export interface ActionResult<T = unknown> {
   data?: T;
   error?: string;
   count?: number;
-}
-
-/**
- * Extracts all employee IDs referenced in workflow data (stage Name fields, social calendar, etc.)
- */
-function extractEmployeeIdsFromWorkflow(
-  workflowData: Record<string, any> | null | undefined,
-  extraIds: (string | null | undefined)[]
-): string[] {
-  const ids = new Set<string>();
-
-  extraIds.forEach((id) => {
-    if (id && typeof id === "string" && id.trim()) {
-      ids.add(id.trim());
-    }
-  });
-
-  if (!workflowData || typeof workflowData !== "object") {
-    return Array.from(ids);
-  }
-
-  // Helper recursive extraction
-  function scan(obj: any) {
-    if (!obj || typeof obj !== "object") return;
-    if (Array.isArray(obj)) {
-      obj.forEach((item) => scan(item));
-      return;
-    }
-
-    for (const key of Object.keys(obj)) {
-      const val = obj[key];
-      if (
-        (key === "employeeId" || key === "assignedEmployeeId" || key === "nameEmployeeId") &&
-        typeof val === "string" &&
-        val.trim()
-      ) {
-        ids.add(val.trim());
-      } else if (typeof val === "object") {
-        scan(val);
-      }
-    }
-  }
-
-  scan(workflowData);
-  return Array.from(ids);
 }
 
 /**
@@ -196,6 +160,8 @@ export async function getOperationsAction(params: {
       const searchConditions: Prisma.InternalOperationWhereInput[] = [
         { operationNumber: { contains: q, mode: "insensitive" } },
         { serviceName: { contains: q, mode: "insensitive" } },
+        { applicationId: { contains: q, mode: "insensitive" } },
+        { incubatorName: { contains: q, mode: "insensitive" } },
         { deal: { dealNumber: { contains: q, mode: "insensitive" } } },
         { deal: { companyName: { contains: q, mode: "insensitive" } } },
         { deal: { contactName: { contains: q, mode: "insensitive" } } },
@@ -211,27 +177,7 @@ export async function getOperationsAction(params: {
     const records = await db.internalOperation.findMany({
       where,
       orderBy: { createdAt: "desc" },
-      include: {
-        deal: {
-          select: {
-            id: true,
-            dealNumber: true,
-            title: true,
-            contactName: true,
-            contactPhone: true,
-            contactEmail: true,
-            companyName: true,
-            bookingDate: true,
-            totalValue: true,
-            value: true,
-            createdAt: true,
-          },
-        },
-        assignedTl: { select: { id: true, firstName: true, lastName: true } },
-        assignedTm: { select: { id: true, firstName: true, lastName: true } },
-        caCs1: { select: { id: true, firstName: true, lastName: true } },
-        caCs2: { select: { id: true, firstName: true, lastName: true } },
-      },
+      include: OPERATION_FULL_INCLUDE,
     });
 
     // Optional companyType in-memory filter if not on deal query
@@ -243,62 +189,9 @@ export async function getOperationsAction(params: {
       );
     }
 
-    const serialized: SerializedOperation[] = filteredRecords.map((r) => {
-      const dealVal = r.deal.totalValue ? Number(r.deal.totalValue) : Number(r.deal.value || 0);
-
-      return {
-        id: r.id,
-        operationNumber: r.operationNumber,
-        dealId: r.dealId,
-        dealNumber: r.deal.dealNumber || "DL-0000",
-        dealTitle: r.deal.title,
-        clientName: r.deal.contactName || "Client",
-        clientPhone: r.deal.contactPhone || "",
-        clientEmail: r.deal.contactEmail || null,
-        companyName: r.deal.companyName,
-        companyType: (r.workflowData as any)?.companyType || null,
-        bookingDate: r.deal.bookingDate
-          ? r.deal.bookingDate.toISOString().split("T")[0]
-          : r.deal.createdAt.toISOString().split("T")[0],
-        dealValue: dealVal,
-
-        dealServiceId: r.dealServiceId,
-        serviceId: r.serviceId,
-        serviceName: r.serviceName,
-        teamType: normalizeTeamType(r.teamType),
-
-        stage: r.stage,
-        internalStage: r.internalStage || "Doc Collection",
-        status: r.status,
-
-        assignedTlId: r.assignedTlId,
-        assignedTlName: r.assignedTl
-          ? `${r.assignedTl.firstName} ${r.assignedTl.lastName}`.trim()
-          : null,
-        assignedTmId: r.assignedTmId,
-        assignedTmName: r.assignedTm
-          ? `${r.assignedTm.firstName} ${r.assignedTm.lastName}`.trim()
-          : null,
-        caCs1Id: r.caCs1Id,
-        caCs1Name: r.caCs1
-          ? `${r.caCs1.firstName} ${r.caCs1.lastName}`.trim()
-          : null,
-        caCs2Id: r.caCs2Id,
-        caCs2Name: r.caCs2
-          ? `${r.caCs2.firstName} ${r.caCs2.lastName}`.trim()
-          : null,
-        assignedEmployeeIds: r.assignedEmployeeIds || [],
-
-        workflowData: (r.workflowData as Record<string, any>) || {},
-        qualityScore: r.qualityScore,
-        qualityFeedback: r.qualityFeedback,
-        dueDate: r.dueDate ? r.dueDate.toISOString().split("T")[0] : null,
-        completionDate: r.completionDate ? r.completionDate.toISOString() : null,
-
-        createdAt: r.createdAt.toISOString(),
-        updatedAt: r.updatedAt.toISOString(),
-      };
-    });
+    const serialized: SerializedOperation[] = filteredRecords.map((r) =>
+      serializeOperationRecord(r)
+    );
 
     return {
       success: true,
@@ -541,27 +434,13 @@ export async function updateOperationWorkflowAction(
 
     const operation = await db.internalOperation.findUnique({
       where: { id: operationId },
-      include: { deal: true },
+      include: OPERATION_FULL_INCLUDE,
     });
 
     if (!operation) return { success: false, error: "Operation record not found." };
 
-    const isSuperAdmin =
-      user.role === "Admin" ||
-      user.systemRole === "SUPER_ADMIN" ||
-      user.systemRole === "ADMIN";
-    const isOperationHod =
-      (user.department?.toLowerCase().includes("operation") && user.systemRole === "HOD") ||
-      isSuperAdmin;
-
-    const isAssigned =
-      operation.assignedTlId === user.id ||
-      operation.assignedTmId === user.id ||
-      operation.caCs1Id === user.id ||
-      operation.caCs2Id === user.id ||
-      operation.assignedEmployeeIds.includes(user.id);
-
-    if (!isSuperAdmin && !isOperationHod && !isAssigned) {
+    const flags = getOperationRbacFlags(user);
+    if (!canUserEditOperation(flags, operation)) {
       return { success: false, error: "403 Forbidden: You are not assigned to this operation." };
     }
 
@@ -585,8 +464,15 @@ export async function updateOperationWorkflowAction(
         assignedEmployeeIds: newAssignedEmployeeIds,
         internalStage: parsed.internalStage,
         status: parsed.status,
-        dueDate: parsed.dueDate ? new Date(parsed.dueDate) : null,
-        completionDate: parsed.completionDate ? new Date(parsed.completionDate) : null,
+        dueDate: parseOptionalOperationDate(parsed.dueDate),
+        completionDate: parseOptionalOperationDate(parsed.completionDate),
+        projectAssignDate: parseOptionalOperationDate(parsed.projectAssignDate),
+        applicationId: coerceEmptyToNull(parsed.applicationId),
+        applicationPassword:
+          parsed.applicationPassword && parsed.applicationPassword.length > 0
+            ? parsed.applicationPassword
+            : null,
+        incubatorName: coerceEmptyToNull(parsed.incubatorName),
         workflowData: parsed.workflowData,
         qualityFeedback: parsed.qualityFeedback || null,
       },

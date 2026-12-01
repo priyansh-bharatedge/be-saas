@@ -287,6 +287,8 @@ export async function POST(
             OR: [
               { operationNumber: { contains: search, mode: "insensitive" } },
               { serviceName: { contains: search, mode: "insensitive" } },
+              { applicationId: { contains: search, mode: "insensitive" } },
+              { incubatorName: { contains: search, mode: "insensitive" } },
               { deal: { dealNumber: { contains: search, mode: "insensitive" } } },
             ],
           });
@@ -484,6 +486,13 @@ export async function POST(
         row["Operations Team"] = r.teamType;
         row["Fulfillment Stage"] = r.internalStage;
         row["Status"] = r.status;
+        row["Project Assign Date"] = r.projectAssignDate
+          ? new Date(r.projectAssignDate).toISOString().split("T")[0]
+          : "";
+        row["ID of Application"] = r.applicationId || "";
+        row["Password"] = r.applicationPassword || "";
+        row["Incubator Name"] = r.incubatorName || "";
+        row["SLA / Due Date"] = r.dueDate ? new Date(r.dueDate).toISOString().split("T")[0] : "";
         row["Assigned TL"] = r.assignedTl ? `${r.assignedTl.firstName} ${r.assignedTl.lastName}`.trim() : "";
         row["Assigned TM"] = r.assignedTm ? `${r.assignedTm.firstName} ${r.assignedTm.lastName}`.trim() : "";
       } else if (moduleKey === "employees") {

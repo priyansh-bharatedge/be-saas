@@ -628,6 +628,10 @@ export async function POST(
                 internalStage: r.internalStage || "Doc Collection",
                 status: r.status || "IN_PROGRESS",
                 dueDate: r.dueDate,
+                projectAssignDate: r.projectAssignDate || null,
+                applicationId: r.applicationId ? String(r.applicationId).trim() : null,
+                applicationPassword: r.applicationPassword ? String(r.applicationPassword) : null,
+                incubatorName: r.incubatorName ? String(r.incubatorName).trim() : null,
                 assignedTlId: user.id,
               },
             });
