@@ -56,27 +56,53 @@ export default function ClockWidget({
   const [showSessionLog, setShowSessionLog] = useState(false);
   const [isMobileOrTablet, setIsMobileOrTablet] = useState(false);
 
-  // High-accuracy GPS geofence state
+  // High-accuracy GPS geofence & office network IP fallback state
   const [gpsStatus, setGpsStatus] = useState<
-    "LOADING" | "READY" | "DENIED" | "UNAVAILABLE"
+    "LOADING" | "READY" | "OFFICE_NETWORK" | "DENIED" | "UNAVAILABLE"
   >("LOADING");
   const [gpsCoords, setGpsCoords] = useState<{
     latitude: number;
     longitude: number;
     accuracy?: number;
   } | null>(null);
+  const [officeNetwork, setOfficeNetwork] = useState<{
+    verified: boolean;
+    branch: string;
+    clientIp: string;
+  } | null>(null);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
   const [remoteOverride, setRemoteOverride] = useState(false);
 
-  const getGeolocationErrorMessage = (code: number) => {
-    if (code === 1) {
-      return "Location permission blocked. Click the location icon in your browser address bar to allow access.";
-    }
-    if (code === 2) {
-      return "Location unavailable. Please turn on Windows Location Services and Wi-Fi, then click Retry.";
-    }
-    return "Location request timed out. Click the retry icon to refresh your position.";
-  };
+  const checkOfficeNetworkFallback = useCallback(
+    async (fallbackBranchLabel?: string) => {
+      try {
+        const res = await fetch("/api/hrms/attendance/verify-office-network", {
+          cache: "no-store",
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json?.verified === true) {
+          setOfficeNetwork({
+            verified: true,
+            branch: json.branch || fallbackBranchLabel || "Office",
+            clientIp: json.clientIp || "",
+          });
+          setGpsStatus("OFFICE_NETWORK");
+          setGpsErrorMsg(null);
+          return true;
+        }
+        setOfficeNetwork(null);
+        const branchLabel = json?.branch || fallbackBranchLabel || "Office";
+        setGpsErrorMsg(
+          `Outside ${branchLabel} office network and GPS unavailable. Enable Location Services or connect to office Wi-Fi/LAN.`
+        );
+        return false;
+      } catch {
+        setOfficeNetwork(null);
+        return false;
+      }
+    },
+    []
+  );
 
   const attemptGetPosition = (options: PositionOptions) =>
     new Promise<
@@ -91,16 +117,22 @@ export default function ClockWidget({
     });
 
   const requestGpsPosition = useCallback(async () => {
+    const activeBranch =
+      data?.branchGeofence || resolveBranchGeofence(data?.branch);
+
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGpsStatus("UNAVAILABLE");
-      setGpsErrorMsg(
-        "Location unavailable. Please turn on Windows Location Services and Wi-Fi, then click Retry."
-      );
+      setGpsStatus("LOADING");
+      setGpsCoords(null);
+      const ipOk = await checkOfficeNetworkFallback(activeBranch.label);
+      if (!ipOk) {
+        setGpsStatus("UNAVAILABLE");
+      }
       return null;
     }
 
     setGpsStatus("LOADING");
     setGpsErrorMsg(null);
+    setOfficeNetwork(null);
 
     // Stage 1: High-accuracy GPS lookup (8s timeout, 15s cached max age)
     const highAccResult = await attemptGetPosition({
@@ -115,17 +147,35 @@ export default function ClockWidget({
         longitude: highAccResult.pos.coords.longitude,
         accuracy: highAccResult.pos.coords.accuracy,
       };
+      const dist = calculateHaversineDistanceMeters(
+        coords.latitude,
+        coords.longitude,
+        activeBranch.latitude,
+        activeBranch.longitude
+      );
       setGpsCoords(coords);
+      if (dist <= activeBranch.radiusMeters) {
+        setGpsStatus("READY");
+        setGpsErrorMsg(null);
+        return { latitude: coords.latitude, longitude: coords.longitude };
+      }
+      // Desktop Wi-Fi/ISP geolocation may place user >100m away even inside office; verify office IP too
+      const ipOk = await checkOfficeNetworkFallback(activeBranch.label);
+      if (ipOk) {
+        return { latitude: coords.latitude, longitude: coords.longitude };
+      }
       setGpsStatus("READY");
       setGpsErrorMsg(null);
       return { latitude: coords.latitude, longitude: coords.longitude };
     }
 
-    // Immediate exit on explicit permission block (code === 1)
+    // Immediate office IP fallback if browser permission blocked (code === 1)
     if (highAccResult.err.code === 1) {
-      setGpsStatus("DENIED");
-      setGpsErrorMsg(getGeolocationErrorMessage(1));
       setGpsCoords(null);
+      const ipOk = await checkOfficeNetworkFallback(activeBranch.label);
+      if (!ipOk) {
+        setGpsStatus("DENIED");
+      }
       return null;
     }
 
@@ -144,7 +194,22 @@ export default function ClockWidget({
           longitude: fallbackResult.pos.coords.longitude,
           accuracy: fallbackResult.pos.coords.accuracy,
         };
+        const dist = calculateHaversineDistanceMeters(
+          coords.latitude,
+          coords.longitude,
+          activeBranch.latitude,
+          activeBranch.longitude
+        );
         setGpsCoords(coords);
+        if (dist <= activeBranch.radiusMeters) {
+          setGpsStatus("READY");
+          setGpsErrorMsg(null);
+          return { latitude: coords.latitude, longitude: coords.longitude };
+        }
+        const ipOk = await checkOfficeNetworkFallback(activeBranch.label);
+        if (ipOk) {
+          return { latitude: coords.latitude, longitude: coords.longitude };
+        }
         setGpsStatus("READY");
         setGpsErrorMsg(null);
         return { latitude: coords.latitude, longitude: coords.longitude };
@@ -153,15 +218,14 @@ export default function ClockWidget({
       finalErr = fallbackResult.err;
     }
 
-    if (finalErr.code === 1) {
-      setGpsStatus("DENIED");
-    } else {
-      setGpsStatus("UNAVAILABLE");
-    }
-    setGpsErrorMsg(getGeolocationErrorMessage(finalErr.code));
+    // Stage 3: Branch Office Public IP Fallback whenever geolocation fails
     setGpsCoords(null);
+    const ipOk = await checkOfficeNetworkFallback(activeBranch.label);
+    if (!ipOk) {
+      setGpsStatus(finalErr.code === 1 ? "DENIED" : "UNAVAILABLE");
+    }
     return null;
-  }, []);
+  }, [checkOfficeNetworkFallback, data?.branch, data?.branchGeofence]);
 
   useEffect(() => {
     requestGpsPosition();
@@ -331,11 +395,13 @@ export default function ClockWidget({
     : null;
   const isInsideGeofence =
     distanceMeters !== null && distanceMeters <= branchGeofence.radiusMeters;
+  const isOfficeNetworkVerified =
+    gpsStatus === "OFFICE_NETWORK" && Boolean(officeNetwork?.verified);
   const isSuperAdmin = Boolean(data?.isSuperAdmin);
   const canPunchWithGeo =
-    isInsideGeofence || (isSuperAdmin && remoteOverride);
+    isInsideGeofence || isOfficeNetworkVerified || (isSuperAdmin && remoteOverride);
 
-  // Clock In handler (calls Desktop + 100m Geofence enforced API endpoint)
+  // Clock In handler (calls Desktop + 100m Geofence / Office IP enforced API endpoint)
   const handleClockIn = () => {
     if (isMobileOrTablet) {
       toast.error("Time Tracker can only be started from a Desktop or Laptop.");
@@ -343,25 +409,35 @@ export default function ClockWidget({
     }
 
     if (!isSuperAdmin || !remoteOverride) {
-      if (gpsStatus !== "READY" || !gpsCoords) {
-        toast.error(
-          gpsErrorMsg ||
-            "Enable browser GPS/Location access and click Refresh Location before Clock In."
-        );
-        return;
-      }
-      if (!isInsideGeofence && distanceMeters !== null) {
-        toast.error(
-          `Clock-in denied: You are ${Math.round(distanceMeters)}m away from the ${branchGeofence.label} office (${branchGeofence.radiusMeters}m limit).`
-        );
-        return;
+      if (!isOfficeNetworkVerified) {
+        if (gpsStatus !== "READY" || !gpsCoords) {
+          toast.error(
+            gpsErrorMsg ||
+              `Outside ${branchGeofence.label} office network and GPS unavailable. Enable Location Services or connect to office Wi-Fi/LAN.`
+          );
+          return;
+        }
+        if (!isInsideGeofence && distanceMeters !== null) {
+          toast.error(
+            `Clock-in denied: You are ${Math.round(distanceMeters)}m away from the ${branchGeofence.label} office (${branchGeofence.radiusMeters}m limit).`
+          );
+          return;
+        }
       }
     }
 
     startTransition(async () => {
       try {
+        const punchMethod =
+          isSuperAdmin && remoteOverride
+            ? "SUPER_ADMIN_OVERRIDE"
+            : isOfficeNetworkVerified && !isInsideGeofence
+              ? "OFFICE_IP"
+              : "GPS";
+
         const freshCoords =
-          gpsCoords || (await requestGpsPosition());
+          punchMethod === "GPS" ? gpsCoords || (await requestGpsPosition()) : null;
+
         const response = await fetch("/api/hrms/attendance/clock-in", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -369,6 +445,7 @@ export default function ClockWidget({
             employeeId: data?.employeeId || employeeId,
             latitude: freshCoords?.latitude ?? null,
             longitude: freshCoords?.longitude ?? null,
+            punchMethod,
             remoteOverride: isSuperAdmin && remoteOverride,
           }),
         });
@@ -382,7 +459,9 @@ export default function ClockWidget({
             toast.success(
               isSuperAdmin && remoteOverride
                 ? "Clocked in (Super Admin remote override)."
-                : `Clocked in within ${branchGeofence.label} geofence.`
+                : punchMethod === "OFFICE_IP"
+                  ? `Clocked in via ${officeNetwork?.branch || branchGeofence.label} Office Network.`
+                  : `Clocked in within ${branchGeofence.label} geofence.`
             );
           }
         } else {
@@ -394,28 +473,38 @@ export default function ClockWidget({
     });
   };
 
-  // Clock Out handler (enforces 100m Geofence on server side)
+  // Clock Out handler (enforces 100m Geofence or Branch Office IP on server side)
   const handleClockOut = () => {
     if (!isSuperAdmin || !remoteOverride) {
-      if (gpsStatus !== "READY" || !gpsCoords) {
-        toast.error(
-          gpsErrorMsg ||
-            "Enable browser GPS/Location access and click Refresh Location before Clock Out."
-        );
-        return;
-      }
-      if (!isInsideGeofence && distanceMeters !== null) {
-        toast.error(
-          `Clock-out denied: You are ${Math.round(distanceMeters)}m away from the ${branchGeofence.label} office (${branchGeofence.radiusMeters}m limit).`
-        );
-        return;
+      if (!isOfficeNetworkVerified) {
+        if (gpsStatus !== "READY" || !gpsCoords) {
+          toast.error(
+            gpsErrorMsg ||
+              `Outside ${branchGeofence.label} office network and GPS unavailable. Enable Location Services or connect to office Wi-Fi/LAN.`
+          );
+          return;
+        }
+        if (!isInsideGeofence && distanceMeters !== null) {
+          toast.error(
+            `Clock-out denied: You are ${Math.round(distanceMeters)}m away from the ${branchGeofence.label} office (${branchGeofence.radiusMeters}m limit).`
+          );
+          return;
+        }
       }
     }
 
     startTransition(async () => {
       try {
+        const punchMethod =
+          isSuperAdmin && remoteOverride
+            ? "SUPER_ADMIN_OVERRIDE"
+            : isOfficeNetworkVerified && !isInsideGeofence
+              ? "OFFICE_IP"
+              : "GPS";
+
         const freshCoords =
-          gpsCoords || (await requestGpsPosition());
+          punchMethod === "GPS" ? gpsCoords || (await requestGpsPosition()) : null;
+
         const response = await fetch("/api/hrms/attendance/clock-out", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -423,6 +512,7 @@ export default function ClockWidget({
             employeeId: data?.employeeId || employeeId,
             latitude: freshCoords?.latitude ?? null,
             longitude: freshCoords?.longitude ?? null,
+            punchMethod,
             remoteOverride: isSuperAdmin && remoteOverride,
           }),
         });
@@ -433,7 +523,9 @@ export default function ClockWidget({
           toast.success(
             isSuperAdmin && remoteOverride
               ? "Clocked out (Super Admin remote override)."
-              : `Clocked out within ${branchGeofence.label} geofence.`
+              : punchMethod === "OFFICE_IP"
+                ? `Clocked out via ${officeNetwork?.branch || branchGeofence.label} Office Network.`
+                : `Clocked out within ${branchGeofence.label} geofence.`
           );
         } else {
           toast.error(res.error || "Clock-out denied.");
@@ -635,6 +727,15 @@ export default function ClockWidget({
               </div>
             )}
 
+            {isOfficeNetworkVerified && officeNetwork && (
+              <div className="px-3 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 shadow-2xs">
+                <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                <span>
+                  Verified via {officeNetwork.branch} Office Network • Ready to Punch
+                </span>
+              </div>
+            )}
+
             {gpsStatus === "READY" && distanceMeters !== null && !isInsideGeofence && (
               <div className="px-3 py-1.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 backdrop-blur-md border border-rose-200 dark:border-rose-800/70 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 shadow-2xs">
                 <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
@@ -666,7 +767,7 @@ export default function ClockWidget({
             </button>
           </div>
 
-          {isSuperAdmin && !isInsideGeofence && (
+          {isSuperAdmin && !isInsideGeofence && !isOfficeNetworkVerified && (
             <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"

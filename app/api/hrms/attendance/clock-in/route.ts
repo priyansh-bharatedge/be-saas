@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { clockInAction } from "@/lib/actions/attendance";
 import { isMobileRequestHeaders } from "@/lib/hrms/attendance-rules";
+import { extractClientIpFromHeaders } from "@/lib/hrms/office-network";
 
 export const dynamic = "force-dynamic";
 
@@ -36,10 +37,17 @@ export async function POST(req: NextRequest) {
     const requestedEmployeeId =
       typeof body?.employeeId === "string" ? body.employeeId : undefined;
     const latitude =
-      typeof body?.latitude === "number" ? body.latitude : Number(body?.latitude);
+      body?.latitude !== null && body?.latitude !== undefined && body?.latitude !== ""
+        ? Number(body.latitude)
+        : NaN;
     const longitude =
-      typeof body?.longitude === "number" ? body.longitude : Number(body?.longitude);
+      body?.longitude !== null && body?.longitude !== undefined && body?.longitude !== ""
+        ? Number(body.longitude)
+        : NaN;
     const remoteOverride = Boolean(body?.remoteOverride);
+    const punchMethod =
+      typeof body?.punchMethod === "string" ? body.punchMethod : undefined;
+    const clientIp = extractClientIpFromHeaders(req.headers);
 
     // Only allow clocking in for self unless HR/Super Admin
     const canOverrideEmployee =
@@ -50,6 +58,8 @@ export async function POST(req: NextRequest) {
       latitude: Number.isFinite(latitude) ? latitude : null,
       longitude: Number.isFinite(longitude) ? longitude : null,
       remoteOverride: user.systemRole === "SUPER_ADMIN" && remoteOverride,
+      punchMethod,
+      clientIp,
     });
     if (!result.success) {
       return NextResponse.json(

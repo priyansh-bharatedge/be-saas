@@ -24,6 +24,10 @@ import {
   resolveBranchGeofence,
   validateBranchGeofence,
 } from "@/lib/hrms/geofence";
+import {
+  extractClientIpFromHeaders,
+  verifyBranchOfficeIp,
+} from "@/lib/hrms/office-network";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -319,6 +323,8 @@ export async function clockInAction(
     latitude?: number | null;
     longitude?: number | null;
     remoteOverride?: boolean;
+    punchMethod?: string;
+    clientIp?: string;
   }
 ): Promise<ActionResult<TodayAttendanceState>> {
   try {
@@ -343,12 +349,15 @@ export async function clockInAction(
     }
 
     const isSuperAdmin = currentUser?.systemRole === SystemRole.SUPER_ADMIN;
+    const resolvedClientIp = geo?.clientIp || extractClientIpFromHeaders(reqHeaders);
+    const officeNetworkCheck = verifyBranchOfficeIp(employee.branch, resolvedClientIp);
     const geoCheck = validateBranchGeofence({
       branch: employee.branch,
       latitude: geo?.latitude,
       longitude: geo?.longitude,
       actionType: "clock-in",
       allowRemoteOverride: isSuperAdmin && Boolean(geo?.remoteOverride),
+      allowOfficeIpFallback: officeNetworkCheck.verified,
     });
 
     if (!geoCheck.allowed) {
@@ -508,9 +517,12 @@ export async function clockOutAction(
     latitude?: number | null;
     longitude?: number | null;
     remoteOverride?: boolean;
+    punchMethod?: string;
+    clientIp?: string;
   }
 ): Promise<ActionResult<TodayAttendanceState>> {
   try {
+    const reqHeaders = await headers();
     const [employee, currentUser] = await Promise.all([
       resolveEmployee(employeeId),
       getCurrentUser(),
@@ -520,12 +532,15 @@ export async function clockOutAction(
     }
 
     const isSuperAdmin = currentUser?.systemRole === SystemRole.SUPER_ADMIN;
+    const resolvedClientIp = geo?.clientIp || extractClientIpFromHeaders(reqHeaders);
+    const officeNetworkCheck = verifyBranchOfficeIp(employee.branch, resolvedClientIp);
     const geoCheck = validateBranchGeofence({
       branch: employee.branch,
       latitude: geo?.latitude,
       longitude: geo?.longitude,
       actionType: "clock-out",
       allowRemoteOverride: isSuperAdmin && Boolean(geo?.remoteOverride),
+      allowOfficeIpFallback: officeNetworkCheck.verified,
     });
 
     if (!geoCheck.allowed) {

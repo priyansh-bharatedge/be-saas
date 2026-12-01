@@ -84,11 +84,12 @@ export interface GeofenceValidationResult {
   latitude: number | null;
   longitude: number | null;
   overrideUsed: boolean;
+  punchMethod?: "GPS" | "OFFICE_IP" | "SUPER_ADMIN_OVERRIDE";
   error?: string;
 }
 
 /**
- * Server- and client-reusable strict 100m geofence validation helper.
+ * Server- and client-reusable strict 100m geofence + office IP fallback validation helper.
  */
 export function validateBranchGeofence(params: {
   branch?: string | null;
@@ -96,6 +97,7 @@ export function validateBranchGeofence(params: {
   longitude?: number | null;
   actionType?: "clock-in" | "clock-out";
   allowRemoteOverride?: boolean;
+  allowOfficeIpFallback?: boolean;
 }): GeofenceValidationResult {
   const geofence = resolveBranchGeofence(params.branch);
   const actionLabel = params.actionType === "clock-out" ? "Clock-out" : "Clock-in";
@@ -130,6 +132,33 @@ export function validateBranchGeofence(params: {
       latitude: hasValidCoords ? params.latitude! : null,
       longitude: hasValidCoords ? params.longitude! : null,
       overrideUsed: true,
+      punchMethod: "SUPER_ADMIN_OVERRIDE",
+    };
+  }
+
+  if (hasValidCoords && distanceMeters !== null && distanceMeters <= geofence.radiusMeters) {
+    return {
+      allowed: true,
+      status: 200,
+      geofence,
+      distanceMeters,
+      latitude: params.latitude!,
+      longitude: params.longitude!,
+      overrideUsed: false,
+      punchMethod: "GPS",
+    };
+  }
+
+  if (params.allowOfficeIpFallback) {
+    return {
+      allowed: true,
+      status: 200,
+      geofence,
+      distanceMeters,
+      latitude: hasValidCoords ? params.latitude! : null,
+      longitude: hasValidCoords ? params.longitude! : null,
+      overrideUsed: false,
+      punchMethod: "OFFICE_IP",
     };
   }
 
@@ -142,30 +171,18 @@ export function validateBranchGeofence(params: {
       latitude: null,
       longitude: null,
       overrideUsed: false,
-      error: `${actionLabel} denied: Valid GPS location coordinates are required to punch within the ${geofence.label} geofence (${geofence.radiusMeters}m limit).`,
-    };
-  }
-
-  if (distanceMeters > geofence.radiusMeters) {
-    return {
-      allowed: false,
-      status: 403,
-      geofence,
-      distanceMeters,
-      latitude: params.latitude!,
-      longitude: params.longitude!,
-      overrideUsed: false,
-      error: `${actionLabel} denied: You are ${Math.round(distanceMeters)}m away from the ${geofence.label} office (${geofence.radiusMeters}m limit).`,
+      error: `${actionLabel} denied: Valid GPS location (within ${geofence.radiusMeters}m) or verified ${geofence.label} office network is required.`,
     };
   }
 
   return {
-    allowed: true,
-    status: 200,
+    allowed: false,
+    status: 403,
     geofence,
     distanceMeters,
     latitude: params.latitude!,
     longitude: params.longitude!,
     overrideUsed: false,
+    error: `${actionLabel} denied: You are ${Math.round(distanceMeters)}m away from the ${geofence.label} office (${geofence.radiusMeters}m limit) and outside the office network.`,
   };
 }
