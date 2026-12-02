@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Layers,
   Plus,
@@ -24,6 +25,9 @@ import ServiceFormModal from "@/components/crm/ServiceFormModal";
 import ServiceDetailModal from "@/components/crm/ServiceDetailModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
   SerializedService,
@@ -52,8 +56,18 @@ export default function ServicesView({
   const [viewService, setViewService] = useState<SerializedService | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
   const [isBulkOpen, setIsBulkOpen] = useState(false);
-  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
+  const {
+    selectedIds: selectedServiceIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleServiceOne,
+    togglePageAll: toggleServiceAll,
+    clearSelection: clearServiceSelection,
+    getPageSelectionState: getServiceSelectionState,
+    runBulkDelete: runServiceBulkDelete,
+  } = useSuperAdminBulkSelect();
 
   const [deletingService, setDeletingService] = useState<SerializedService | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -220,12 +234,12 @@ export default function ServicesView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {selectedServiceIds.length > 0 && (
+          {isSuperAdmin && selectedServiceIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedServiceIds.length} selected</span>
               <button
                 type="button"
-                onClick={() => setSelectedServiceIds([])}
+                onClick={clearServiceSelection}
                 className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
               >
                 Clear
@@ -269,20 +283,21 @@ export default function ServicesView({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={filteredServices.length > 0 && selectedServiceIds.length === filteredServices.length}
-                    onChange={() => {
-                      if (selectedServiceIds.length === filteredServices.length) {
-                        setSelectedServiceIds([]);
-                      } else {
-                        setSelectedServiceIds(filteredServices.map((s) => s.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getServiceSelectionState(filteredServices.map((s) => s.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getServiceSelectionState(filteredServices.map((s) => s.id)).isAllPageSelected}
+                      onChange={() => toggleServiceAll(filteredServices.map((s) => s.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3 px-4 min-w-[260px]">Particular</th>
                 <th className="py-3 px-3 text-right">Min Price (₹)</th>
                 <th className="py-3 px-3 text-right">Govt Fee (₹)</th>
@@ -297,7 +312,7 @@ export default function ServicesView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredServices.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 10 : 9} className="py-12 text-center text-slate-400">
                     <Layers className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No services found</p>
                     <p className="text-[11px] mt-0.5">
@@ -312,20 +327,16 @@ export default function ServicesView({
                   const oCost = Number(service.outsourceCost ?? service.outsourcePrice ?? (gFee + pFee));
                   return (
                     <tr key={service.id} className="hover:bg-slate-50/60 transition-colors group">
-                      <td className="py-3 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={selectedServiceIds.includes(service.id)}
-                          onChange={() =>
-                            setSelectedServiceIds((prev) =>
-                              prev.includes(service.id)
-                                ? prev.filter((id) => id !== service.id)
-                                : [...prev, service.id]
-                            )
-                          }
-                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                        />
-                      </td>
+                      {isSuperAdmin && (
+                        <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedServiceIds.includes(service.id)}
+                            onChange={() => toggleServiceOne(service.id)}
+                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                          />
+                        </td>
+                      )}
 
                       {/* Particular & Code / SAC */}
                       <td className="py-3 px-4">
@@ -467,6 +478,23 @@ export default function ServicesView({
         confirmLabel="Delete Service"
         isPending={isDeleting}
         onConfirm={handleDeleteConfirm}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedServiceIds.length}
+        moduleName="Services"
+        onClear={clearServiceSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runServiceBulkDelete({
+            moduleKey: "services",
+            onDeleted: (deletedIds) => {
+              setServices((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

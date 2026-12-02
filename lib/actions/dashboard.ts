@@ -25,6 +25,15 @@ import {
   Role,
 } from "@prisma/client";
 import { getAggregatedSalesCallStats } from "@/lib/hrms/sales-reports";
+import {
+  extractDealNumbers,
+  getDealOwnerShares,
+  getEffectiveDealWhere,
+  getEffectiveOperationWhere,
+  getEffectivePaymentWhere,
+  getIstMonthBounds,
+  toIstParts,
+} from "@/lib/dashboard/revenue";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -128,16 +137,15 @@ export async function getDashboardDataAction(params?: {
     const isSalesTl = isSalesDept && systemRole === "TEAM_LEADER";
     const isSalesTm = isSalesDept && !isSalesHod && !isSalesTl;
 
-    // Timeframe
-    const now = new Date();
-    const selectedMonth = params?.month || now.getMonth() + 1;
-    const selectedYear = params?.year || now.getFullYear();
+    // Timeframe in strict IST
+    const nowParts = toIstParts(new Date());
+    const selectedMonth = params?.month || nowParts.month;
+    const selectedYear = params?.year || nowParts.year;
 
-    // Month boundary for date-specific calculations
-    const monthStart = new Date(selectedYear, selectedMonth - 1, 1);
-    const monthEnd = new Date(selectedYear, selectedMonth, 0, 23, 59, 59, 999);
+    // IST month bounds for business-date filtering
+    const bounds = getIstMonthBounds(selectedMonth, selectedYear);
 
-    // Concurrent DB Data Ingestion
+    // Concurrent DB Data Ingestion strictly scoped to selected IST month
     const [
       salesStaff,
       allDeals,
@@ -163,20 +171,25 @@ export async function getDashboardDataAction(params?: {
         orderBy: { firstName: "asc" },
       }),
       db.deal.findMany({
+        where: getEffectiveDealWhere(bounds),
         include: {
           services: true,
           assignedEmployee: { select: { id: true, firstName: true, lastName: true } },
           partnerBdm: { select: { id: true, firstName: true, lastName: true } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ bookingDate: "desc" }, { createdAt: "desc" }],
       }),
       db.paymentRecord.findMany({
+        where: getEffectivePaymentWhere(bounds),
         include: {
           client: { select: { name: true } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
       }),
       db.quotation.findMany({
+        where: {
+          createdAt: { gte: bounds.startDate, lte: bounds.endDate },
+        },
         select: {
           id: true,
           preparedById: true,
@@ -188,6 +201,7 @@ export async function getDashboardDataAction(params?: {
         where: { month: selectedMonth, year: selectedYear },
       }),
       db.internalOperation.findMany({
+        where: getEffectiveOperationWhere(bounds),
         include: {
           deal: { select: { dealNumber: true, companyName: true } },
           assignedTl: { select: { firstName: true, lastName: true } },
@@ -195,7 +209,12 @@ export async function getDashboardDataAction(params?: {
         },
         orderBy: { createdAt: "desc" },
       }),
-      getAggregatedSalesCallStats({ month: selectedMonth, year: selectedYear }),
+      getAggregatedSalesCallStats({
+        month: selectedMonth,
+        year: selectedYear,
+        startDate: bounds.startDate,
+        endDate: bounds.endDate,
+      }),
     ]);
 
     // Active BDMs list for Target Setting modal
@@ -244,52 +263,20 @@ export async function getDashboardDataAction(params?: {
       let achievedDealsCount = 0;
 
       for (const d of allDeals) {
-        let factor = 0;
-        if (d.partnerBdmId) {
-          if (d.assignedEmployeeId === bdmId) factor = 0.5;
-          else if (d.partnerBdmId === bdmId) factor = 0.5;
-        } else {
-          if (d.assignedEmployeeId === bdmId) factor = 1.0;
-        }
+        const shares = getDealOwnerShares(d);
+        const matched = shares.find((s) => s.employeeId === bdmId);
+        if (!matched) continue;
 
-        if (factor > 0) {
-          // Check if deal is in selected month/year
-          const bookingDate = new Date(d.bookingDate || d.createdAt);
-          const isCurrentPeriod =
-            bookingDate >= monthStart && bookingDate <= monthEnd;
+        const factor = matched.factor;
+        const nums = extractDealNumbers(d);
 
-          // Full deal amounts scaled by 50% or 100% factor
-          const dealTotal = Number(d.totalValue || d.value || 0) * factor;
-          const dealGst = Number(d.gstAmount || 0) * factor;
-          const dealWithoutGst = Number(d.subTotal || 0) * factor;
-
-          const dealReceivedGst =
-            d.services.reduce(
-              (acc, s) => acc + Number(s.receivedGst || 0),
-              0
-            ) * factor;
-          const dealReceivedWithoutGst =
-            d.services.reduce(
-              (acc, s) => acc + Number(s.receivedWithoutGst || 0),
-              0
-            ) * factor;
-          const dealOutsource =
-            d.services.reduce(
-              (acc, s) => acc + Number(s.outsourceCost || 0),
-              0
-            ) * factor;
-
-          bookedDealAmount += dealTotal;
-          totalGst += dealGst;
-          totalWithoutGst += dealWithoutGst;
-          receivedGst += dealReceivedGst;
-          receivedWithoutGst += dealReceivedWithoutGst;
-          totalOutsourceCost += dealOutsource;
-
-          if (isCurrentPeriod) {
-            achievedDealsCount += 1;
-          }
-        }
+        bookedDealAmount += nums.totalValue * factor;
+        totalGst += nums.gstAmount * factor;
+        totalWithoutGst += nums.subTotal * factor;
+        receivedGst += nums.receivedGst * factor;
+        receivedWithoutGst += nums.receivedWithoutGst * factor;
+        totalOutsourceCost += nums.outsourceCost * factor;
+        achievedDealsCount += factor;
       }
 
       // 4. Target vs Achieved

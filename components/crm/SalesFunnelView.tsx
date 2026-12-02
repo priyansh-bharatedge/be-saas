@@ -35,6 +35,9 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import FunnelImportWizardModal from "@/components/crm/FunnelImportWizardModal";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   FUNNEL_ENTRY_STATUSES,
   FunnelEntryStatus,
@@ -123,8 +126,11 @@ export default function SalesFunnelView({
   const [dateFrom, setDateFrom] = useState<string>("");
   const [dateTo, setDateTo] = useState<string>("");
 
-  // Selection for Bulk Export
+  // Selection for Bulk Export & Super Admin Mass Delete
+  const isSuperAdmin = useIsSuperAdmin();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const { isDeleting: isBulkDeleting, runBulkDelete: runFunnelBulkDelete } =
+    useSuperAdminBulkSelect();
 
   // Inline editing drafts per rowId
   const [drafts, setDrafts] = useState<Record<string, RowDraftState>>({});
@@ -838,7 +844,7 @@ export default function SalesFunnelView({
               </Button>
             )}
 
-            {selectedIds.size > 0 && (
+            {isSuperAdmin && selectedIds.size > 0 && (
               <Button
                 type="button"
                 size="sm"
@@ -892,17 +898,29 @@ export default function SalesFunnelView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="py-2.5 px-3 w-9">
-                  <input
-                    type="checkbox"
-                    checked={
-                      filteredEntries.length > 0 &&
-                      filteredEntries.every((e) => selectedIds.has(e.id))
-                    }
-                    onChange={toggleSelectAll}
-                    className="rounded border-slate-300 text-[#F0944D]"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-2.5 px-3 w-9">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          const selectedCountOnView = filteredEntries.filter((e) =>
+                            selectedIds.has(e.id)
+                          ).length;
+                          el.indeterminate =
+                            selectedCountOnView > 0 &&
+                            selectedCountOnView < filteredEntries.length;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={
+                        filteredEntries.length > 0 &&
+                        filteredEntries.every((e) => selectedIds.has(e.id))
+                      }
+                      onChange={toggleSelectAll}
+                      className="rounded border-slate-300 text-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 {isCommonView && <th className="py-2.5 px-3">BDM &amp; Tier</th>}
                 <th className="py-2.5 px-3 min-w-[170px]">Company &amp; Contact</th>
                 <th className="py-2.5 px-3 min-w-[140px]">Number / Email</th>
@@ -925,7 +943,7 @@ export default function SalesFunnelView({
               {filteredEntries.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={12}
+                    colSpan={isSuperAdmin ? 12 : 11}
                     className="py-12 px-4 text-center text-slate-400 dark:text-slate-500"
                   >
                     <div className="flex flex-col items-center gap-2">
@@ -965,21 +983,23 @@ export default function SalesFunnelView({
                           : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                       }`}
                     >
-                      <td className="py-2.5 px-3">
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.has(entry.id)}
-                          onChange={() => {
-                            setSelectedIds((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(entry.id)) next.delete(entry.id);
-                              else next.add(entry.id);
-                              return next;
-                            });
-                          }}
-                          className="rounded border-slate-300 text-[#F0944D]"
-                        />
-                      </td>
+                      {isSuperAdmin && (
+                        <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(entry.id)}
+                            onChange={() => {
+                              setSelectedIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(entry.id)) next.delete(entry.id);
+                                else next.add(entry.id);
+                                return next;
+                              });
+                            }}
+                            className="rounded border-slate-300 text-[#F0944D] cursor-pointer"
+                          />
+                        </td>
+                      )}
 
                       {isCommonView && (
                         <td className="py-2.5 px-3 space-y-1">
@@ -1692,6 +1712,25 @@ export default function SalesFunnelView({
         open={isImportOpen}
         onOpenChange={setIsImportOpen}
         onImportSuccess={() => reloadWorkspace(activeSheet?.id)}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedIds.size}
+        moduleName="Sales Funnel"
+        onClear={() => setSelectedIds(new Set())}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runFunnelBulkDelete({
+            moduleKey: "sales-funnel",
+            idsToDelete: Array.from(selectedIds),
+            onDeleted: (deletedIds) => {
+              setEntries((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              setSelectedIds(new Set());
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

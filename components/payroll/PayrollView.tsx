@@ -1,7 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -107,10 +111,22 @@ export default function PayrollView({
   currentMonth,
   currentYear,
 }: PayrollViewProps) {
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
+  const {
+    selectedIds,
+    isDeleting: isBulkDeleting,
+    toggleOne,
+    togglePageAll,
+    clearSelection,
+    getPageSelectionState,
+    runBulkDelete,
+  } = useSuperAdminBulkSelect();
+
   const [activeTab, setActiveTab] = useState<"my" | "admin" | "rules">(
     isHrAdmin ? "admin" : "my"
   );
-  const [myRecords] = useState<PayrollItem[]>(initialMyRecords);
+  const [myRecords, setMyRecords] = useState<PayrollItem[]>(initialMyRecords);
   const [allRecords, setAllRecords] = useState<PayrollItem[]>(initialAllRecords);
 
   // Filter period for Admin desk
@@ -709,12 +725,42 @@ export default function PayrollView({
         </div>
       ) : (
         <div className="space-y-3">
+          {isSuperAdmin && (
+            <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-white/75 dark:bg-slate-900/75 border border-slate-200/80 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 shadow-2xs">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  ref={(el) => {
+                    if (el) {
+                      el.indeterminate = getPageSelectionState(records.map((r) => r.id)).isIndeterminate;
+                    }
+                  }}
+                  type="checkbox"
+                  checked={getPageSelectionState(records.map((r) => r.id)).isAllPageSelected}
+                  onChange={() => togglePageAll(records.map((r) => r.id))}
+                  className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                />
+                <span>Select All ({records.length})</span>
+              </label>
+            </div>
+          )}
+
           {records.map((item) => (
             <div
               key={item.id}
               className="p-5 rounded-2xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:border-[#ACCAD5]"
             >
-              <div className="space-y-2 flex-1 text-xs">
+              <div className="flex items-start gap-3 flex-1">
+                {isSuperAdmin && (
+                  <div className="pt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(item.id)}
+                      onChange={() => toggleOne(item.id)}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </div>
+                )}
+                <div className="space-y-2 flex-1 text-xs">
                 <div className="flex items-center gap-2 flex-wrap">
                   {item.employeeName && (
                     <span className="font-bold text-slate-900 dark:text-slate-100 text-sm">
@@ -777,6 +823,7 @@ export default function PayrollView({
                     {item.paymentReference ? ` • UTR: ${item.paymentReference}` : ""}
                   </div>
                 )}
+                </div>
               </div>
 
               {/* Action Buttons */}
@@ -1070,6 +1117,24 @@ export default function PayrollView({
           </div>
         </DialogContent>
       </Dialog>
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedIds.length}
+        moduleName="Payroll"
+        onClear={clearSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runBulkDelete({
+            moduleKey: "payroll",
+            onDeleted: (deletedIds) => {
+              setMyRecords((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              setAllRecords((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
+      />
     </div>
   );
 }

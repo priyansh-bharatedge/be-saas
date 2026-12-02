@@ -45,6 +45,7 @@ export default async function SuperAdminDashboardPage({
     | "daily"
     | "weekly"
     | "monthly"
+    | "last_month"
     | "quarterly"
     | "yearly"
     | "custom";

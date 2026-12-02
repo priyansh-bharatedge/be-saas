@@ -164,6 +164,7 @@ interface ExecutiveBentoGridProps {
   data: SuperAdminBentoData;
   selection: BentoHierarchySelection;
   onSelectSubordinate: (member: BentoRosterMember) => void;
+  onFilterChange?: (params: { range: string; from?: string; to?: string }) => void;
   onRefresh?: () => void;
 }
 
@@ -171,6 +172,7 @@ export function ExecutiveBentoGrid({
   data,
   selection,
   onSelectSubordinate,
+  onFilterChange,
   onRefresh,
 }: ExecutiveBentoGridProps) {
   // Telemetry Popups State (Reference Images 3 & 4: Self Telemetry vs Team Roll-Up)
@@ -610,12 +612,17 @@ export function ExecutiveBentoGrid({
   // Checklist for TM
   const tmChecklist = activeTM ? activeTM.activeDealsChecklist : [];
 
-  // Active target tracker calculations for Card B
+  // Active target tracker calculations for Card B (strictly aligned with Booked Revenue)
   const activeTargetTracker = {
     targetAmount: targetAmount,
-    achievedRevenue: receivedRevenue,
-    shortfallAmount: Math.max(0, targetAmount - receivedRevenue),
-    attainmentRate: targetAmount > 0 ? Math.min(100, Math.round((receivedRevenue / targetAmount) * 100)) : 0,
+    achievedRevenue: bookedRevenue,
+    shortfallAmount: Math.max(0, targetAmount - bookedRevenue),
+    attainmentRate:
+      targetAmount > 0
+        ? Math.round((bookedRevenue / targetAmount) * 1000) / 10
+        : bookedRevenue > 0
+          ? 100
+          : 0,
   };
 
   // Segmented progress calculations
@@ -742,10 +749,17 @@ export function ExecutiveBentoGrid({
         </div>
 
         {/* -------------------------------------------------------------
-            CARD 2 — Weekly Revenue Timeline (Full-Width Column, Taller Bars)
+            CARD 2 — Collections / Period Cashflow Timeline
            ------------------------------------------------------------- */}
         <WeeklyRevenueCard
-          timeline={data.weeklyRevenueTimeline}
+          timeline={activeBranch ? activeBranch.weeklyRevenueTimeline : data.weeklyRevenueTimeline}
+          periodStartDate={data.filter.startDate}
+          periodEndDate={data.filter.endDate}
+          onDateRangeChange={
+            onFilterChange
+              ? (from, to) => onFilterChange({ range: "custom", from, to })
+              : undefined
+          }
           className="w-full"
         />
 
@@ -754,6 +768,7 @@ export function ExecutiveBentoGrid({
            ------------------------------------------------------------- */}
         <TargetTrackerCard
           tracker={activeTargetTracker}
+          periodLabel={data.filter.label}
           className="w-full"
         />
       </div>

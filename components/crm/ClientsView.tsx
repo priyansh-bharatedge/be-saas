@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Users,
   Plus,
@@ -24,6 +25,9 @@ import ClientFormModal from "@/components/crm/ClientFormModal";
 import ClientDetailModal from "@/components/crm/ClientDetailModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
   SerializedClient,
@@ -57,8 +61,18 @@ export default function ClientsView({
   const [viewClient, setViewClient] = useState<SerializedClient | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
   const [isBulkOpen, setIsBulkOpen] = useState(false);
-  const [selectedClientIds, setSelectedClientIds] = useState<string[]>([]);
+  const {
+    selectedIds: selectedClientIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleClientOne,
+    togglePageAll: toggleClientAll,
+    clearSelection: clearClientSelection,
+    getPageSelectionState: getClientSelectionState,
+    runBulkDelete: runClientBulkDelete,
+  } = useSuperAdminBulkSelect();
 
   const [deletingClient, setDeletingClient] = useState<SerializedClient | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -229,12 +243,12 @@ export default function ClientsView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {selectedClientIds.length > 0 && (
+          {isSuperAdmin && selectedClientIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedClientIds.length} selected</span>
               <button
                 type="button"
-                onClick={() => setSelectedClientIds([])}
+                onClick={clearClientSelection}
                 className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
               >
                 Clear
@@ -278,20 +292,21 @@ export default function ClientsView({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={filteredClients.length > 0 && selectedClientIds.length === filteredClients.length}
-                    onChange={() => {
-                      if (selectedClientIds.length === filteredClients.length) {
-                        setSelectedClientIds([]);
-                      } else {
-                        setSelectedClientIds(filteredClients.map((c) => c.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getClientSelectionState(filteredClients.map((c) => c.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getClientSelectionState(filteredClients.map((c) => c.id)).isAllPageSelected}
+                      onChange={() => toggleClientAll(filteredClients.map((c) => c.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3 px-4">Client Identifier</th>
                 <th className="py-3 px-4">Contact Info (Phone / Email)</th>
                 <th className="py-3 px-4">Company Affiliation</th>
@@ -304,7 +319,7 @@ export default function ClientsView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredClients.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 8 : 7} className="py-12 text-center text-slate-400">
                     <Users className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No clients found</p>
                     <p className="text-[11px] mt-0.5">
@@ -317,20 +332,16 @@ export default function ClientsView({
               ) : (
                 filteredClients.map((client) => (
                   <tr key={client.id} className="hover:bg-slate-50/60 transition-colors group">
-                    <td className="py-3 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        checked={selectedClientIds.includes(client.id)}
-                        onChange={() =>
-                          setSelectedClientIds((prev) =>
-                            prev.includes(client.id)
-                              ? prev.filter((id) => id !== client.id)
-                              : [...prev, client.id]
-                          )
-                        }
-                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                      />
-                    </td>
+                    {isSuperAdmin && (
+                      <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedClientIds.includes(client.id)}
+                          onChange={() => toggleClientOne(client.id)}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     {/* Identifier */}
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900 group-hover:text-[#F0944D] transition-colors flex items-center gap-1.5">
@@ -478,6 +489,23 @@ export default function ClientsView({
         confirmLabel="Delete Client"
         isPending={isDeleting}
         onConfirm={handleDeleteConfirm}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedClientIds.length}
+        moduleName="Clients"
+        onClear={clearClientSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runClientBulkDelete({
+            moduleKey: "clients",
+            onDeleted: (deletedIds) => {
+              setClients((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

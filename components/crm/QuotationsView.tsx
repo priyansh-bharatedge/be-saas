@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   FileText,
   Plus,
@@ -33,6 +34,9 @@ import QuotationDetailModal from "@/components/crm/QuotationDetailModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import {
   SerializedQuotation,
@@ -58,10 +62,20 @@ export default function QuotationsView({
   masterData,
   canManageAll,
 }: QuotationsViewProps) {
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
   const [quotations, setQuotations] = useState<SerializedQuotation[]>(initialQuotations);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
-  const [selectedQuotationIds, setSelectedQuotationIds] = useState<string[]>([]);
+  const {
+    selectedIds: selectedQuotationIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleQuotationOne,
+    togglePageAll: toggleQuotationAll,
+    clearSelection: clearQuotationSelection,
+    getPageSelectionState: getQuotationSelectionState,
+    runBulkDelete: runQuotationBulkDelete,
+  } = useSuperAdminBulkSelect();
   const [isImportOpen, setIsImportOpen] = useState(false);
 
   // Modal states
@@ -315,12 +329,12 @@ export default function QuotationsView({
         </div>
 
         <div className="flex items-center gap-2">
-          {selectedQuotationIds.length > 0 && (
+          {isSuperAdmin && selectedQuotationIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedQuotationIds.length} selected</span>
               <button
                 type="button"
-                onClick={() => setSelectedQuotationIds([])}
+                onClick={clearQuotationSelection}
                 className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
               >
                 Clear
@@ -365,20 +379,21 @@ export default function QuotationsView({
           <table className="w-full text-left text-xs text-slate-600">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
               <tr>
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={filteredQuotations.length > 0 && selectedQuotationIds.length === filteredQuotations.length}
-                    onChange={() => {
-                      if (selectedQuotationIds.length === filteredQuotations.length) {
-                        setSelectedQuotationIds([]);
-                      } else {
-                        setSelectedQuotationIds(filteredQuotations.map((q) => q.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getQuotationSelectionState(filteredQuotations.map((q) => q.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getQuotationSelectionState(filteredQuotations.map((q) => q.id)).isAllPageSelected}
+                      onChange={() => toggleQuotationAll(filteredQuotations.map((q) => q.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3.5">Quotation Ref</th>
                 <th className="px-4 py-3.5">Client & Contact</th>
                 <th className="px-4 py-3.5">Company / Entity</th>
@@ -392,7 +407,7 @@ export default function QuotationsView({
             <tbody className="divide-y divide-slate-100">
               {filteredQuotations.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
                     <FileText className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                     <p className="font-medium text-slate-600">No quotations found</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
@@ -406,20 +421,16 @@ export default function QuotationsView({
                     key={q.id}
                     className="hover:bg-slate-50/70 transition-colors group"
                   >
-                    <td className="py-3 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        checked={selectedQuotationIds.includes(q.id)}
-                        onChange={() =>
-                          setSelectedQuotationIds((prev) =>
-                            prev.includes(q.id)
-                              ? prev.filter((id) => id !== q.id)
-                              : [...prev, q.id]
-                          )
-                        }
-                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                      />
-                    </td>
+                    {isSuperAdmin && (
+                      <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedQuotationIds.includes(q.id)}
+                          onChange={() => toggleQuotationOne(q.id)}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     {/* Ref Number & Date */}
                     <td className="px-4 py-3.5 font-medium text-slate-900">
                       <div className="flex flex-col">
@@ -633,6 +644,23 @@ export default function QuotationsView({
         onOpenChange={setIsImportOpen}
         moduleKey="quotations"
         onSuccess={() => window.location.reload()}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedQuotationIds.length}
+        moduleName="Quotations"
+        onClear={clearQuotationSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runQuotationBulkDelete({
+            moduleKey: "quotations",
+            onDeleted: (deletedIds) => {
+              setQuotations((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

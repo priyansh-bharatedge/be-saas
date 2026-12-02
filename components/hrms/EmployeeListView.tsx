@@ -24,6 +24,8 @@ import AdjustLeaveBalanceModal from "./AdjustLeaveBalanceModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { deleteEmployeeAction } from "@/lib/actions/employee";
 import { DEPARTMENT_FILTER_TABS } from "@/lib/constants/departments";
 import { toast } from "sonner";
@@ -127,8 +129,9 @@ export function EmployeeListView({
   canDelete = false,
   canEditHrFields = false,
   currentUserId = "",
-  isSuperAdmin = false,
+  isSuperAdmin: isSuperAdminProp = false,
 }: EmployeeListViewProps) {
+  const isSuperAdmin = useIsSuperAdmin(isSuperAdminProp);
   const [employees, setEmployees] = useState<EmployeeRecord[]>(initialEmployees);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
@@ -165,8 +168,7 @@ export function EmployeeListView({
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [isDeletePending, setIsDeletePending] = useState(false);
 
-  // Mass / Bulk Delete modal state
-  const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
+  // Mass / Bulk Delete state
   const [isBulkDeletePending, setIsBulkDeletePending] = useState(false);
 
   const handleOpenEdit = (e: React.MouseEvent, emp: EmployeeRecord) => {
@@ -282,8 +284,7 @@ export function EmployeeListView({
         return;
       }
 
-      toast.success(data.message || `Deleted ${data.count} employees successfully.`);
-      setIsBulkDeleteOpen(false);
+      toast.success(data.message || `Deleted ${data.count} records successfully`);
       setSelectedEmployeeIds([]);
       setSelectAllFiltered(false);
 
@@ -407,39 +408,24 @@ export function EmployeeListView({
 
             <BulkExportMenu
               moduleKey="employees"
-              selectedIds={selectedEmployeeIds}
+              selectedIds={isSuperAdmin ? selectedEmployeeIds : []}
               totalCount={filteredEmployees.length}
               searchQuery={search}
             />
 
-            {totalSelectedCount > 0 && (
-              <div className="flex items-center gap-2">
-                {canDelete && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setIsBulkDeleteOpen(true)}
-                    className="rounded-full text-xs gap-1.5 h-9 bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white transition-all shadow-2xs font-semibold cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete Selected ({totalSelectedCount})
-                  </Button>
-                )}
-
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
-                  <span>{totalSelectedCount} selected</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedEmployeeIds([]);
-                      setSelectAllFiltered(false);
-                    }}
-                    className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                </div>
+            {isSuperAdmin && totalSelectedCount > 0 && (
+              <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
+                <span>{totalSelectedCount} selected</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedEmployeeIds([]);
+                    setSelectAllFiltered(false);
+                  }}
+                  className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
+                >
+                  Clear
+                </button>
               </div>
             )}
           </div>
@@ -520,7 +506,7 @@ export function EmployeeListView({
         </div>
 
         {/* Slim Frosted Multi-Page Selection Banner */}
-        {isAllPageSelected && filteredEmployees.length > paginatedEmployees.length && (
+        {isSuperAdmin && isAllPageSelected && filteredEmployees.length > paginatedEmployees.length && (
           <div className="mb-4 px-4 py-2.5 rounded-2xl bg-orange-50/80 backdrop-blur-xl border border-orange-200/80 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-2xs animate-in fade-in duration-200">
             {!selectAllFiltered ? (
               <div className="flex items-center gap-2">
@@ -562,25 +548,27 @@ export function EmployeeListView({
             {/* Table Header (thead): Shaded translucent gray row with sentence case typography */}
             <thead>
               <tr className="bg-[#E7EAEF]/90 text-slate-600">
-                <th className="py-3 px-3 pl-4 font-medium text-slate-600 rounded-l-2xl whitespace-nowrap w-10 text-center">
-                  <input
-                    ref={(el) => {
-                      if (el) el.indeterminate = isIndeterminate;
-                    }}
-                    type="checkbox"
-                    checked={isAllPageSelected}
-                    onChange={() => {
-                      if (isAllPageSelected) {
-                        setSelectAllFiltered(false);
-                        setSelectedEmployeeIds((prev) => prev.filter((id) => !pageIds.includes(id)));
-                      } else {
-                        setSelectedEmployeeIds((prev) => Array.from(new Set([...prev, ...pageIds])));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
-                <th className="py-3 px-4 font-medium text-slate-600 whitespace-nowrap">
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 pl-4 font-medium text-slate-600 rounded-l-2xl whitespace-nowrap w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) el.indeterminate = isIndeterminate;
+                      }}
+                      type="checkbox"
+                      checked={isAllPageSelected}
+                      onChange={() => {
+                        if (isAllPageSelected) {
+                          setSelectAllFiltered(false);
+                          setSelectedEmployeeIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+                        } else {
+                          setSelectedEmployeeIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                        }
+                      }}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
+                <th className={`py-3 px-4 font-medium text-slate-600 whitespace-nowrap ${isSuperAdmin ? "" : "rounded-l-2xl pl-5"}`}>
                   Employee ID
                 </th>
                 <th className="py-3 px-4 font-medium text-slate-600 whitespace-nowrap">
@@ -619,7 +607,7 @@ export function EmployeeListView({
             <tbody>
               {paginatedEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 11 : 10} className="text-center py-12 text-slate-400">
+                  <td colSpan={isSuperAdmin ? 11 : 9} className="text-center py-12 text-slate-400">
                     <Users className="h-8 w-8 mx-auto mb-2 opacity-40" />
                     <p className="font-semibold text-slate-600">No employees found</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">Try adjusting your search query or department filter.</p>
@@ -636,32 +624,34 @@ export function EmployeeListView({
                       }`}
                       onClick={() => handleOpenDrawer(emp)}
                     >
-                      <td className="py-3.5 px-3 pl-4 border-b border-slate-200/50 text-center" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          disabled={emp.id === currentUserId}
-                          title={emp.id === currentUserId ? "Your own profile cannot be deleted" : undefined}
-                          checked={emp.id !== currentUserId && isSelected}
-                          onChange={() => {
-                            if (emp.id === currentUserId) return;
-                            if (selectAllFiltered) {
-                              setSelectAllFiltered(false);
-                              setSelectedEmployeeIds(
-                                filteredEmployees
-                                  .map((e) => e.id)
-                                  .filter((id) => id !== emp.id && id !== currentUserId)
-                              );
-                            } else {
-                              setSelectedEmployeeIds((prev) =>
-                                prev.includes(emp.id)
-                                  ? prev.filter((id) => id !== emp.id)
-                                  : [...prev, emp.id]
-                              );
-                            }
-                          }}
-                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                        />
-                      </td>
+                      {isSuperAdmin && (
+                        <td className="py-3.5 px-3 pl-4 border-b border-slate-200/50 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            disabled={emp.id === currentUserId}
+                            title={emp.id === currentUserId ? "Your own profile cannot be deleted" : undefined}
+                            checked={emp.id !== currentUserId && isSelected}
+                            onChange={() => {
+                              if (emp.id === currentUserId) return;
+                              if (selectAllFiltered) {
+                                setSelectAllFiltered(false);
+                                setSelectedEmployeeIds(
+                                  filteredEmployees
+                                    .map((e) => e.id)
+                                    .filter((id) => id !== emp.id && id !== currentUserId)
+                                );
+                              } else {
+                                setSelectedEmployeeIds((prev) =>
+                                  prev.includes(emp.id)
+                                    ? prev.filter((id) => id !== emp.id)
+                                    : [...prev, emp.id]
+                                );
+                              }
+                            }}
+                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                          />
+                        </td>
+                      )}
                     {/* Employee ID */}
                     <td className="py-3.5 px-4 pl-5 border-b border-slate-200/50 font-mono text-slate-600 text-xs whitespace-nowrap">
                       {emp.employeeId}
@@ -916,19 +906,18 @@ export function EmployeeListView({
         onConfirm={handleConfirmDelete}
       />
 
-      {/* Bulk / Mass Delete Confirmation Modal */}
-      <ConfirmationModal
-        open={isBulkDeleteOpen}
-        onOpenChange={(open) => {
-          setIsBulkDeleteOpen(open);
+      {/* Bulk / Mass Delete Floating Action Bar + Double Confirmation Modal (Super Admin Only) */}
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={totalSelectedCount}
+        moduleName="HRMS Directory"
+        showInlineSelectAllBanner={false}
+        onClear={() => {
+          setSelectedEmployeeIds([]);
+          setSelectAllFiltered(false);
         }}
-        title={`Delete ${totalSelectedCount} Employee Records`}
-        description={`Are you sure you want to permanently delete ${totalSelectedCount} selected employee record${
-          totalSelectedCount === 1 ? "" : "s"
-        }? This action cannot be undone and will safely remove related historical assignments. (Note: Your logged-in account will be safely excluded from deletion.)`}
-        confirmLabel={isBulkDeletePending ? "Deleting..." : `Delete ${totalSelectedCount} Employees`}
-        isPending={isBulkDeletePending}
-        onConfirm={handleConfirmBulkDelete}
+        isDeleting={isBulkDeletePending}
+        onConfirmDelete={handleConfirmBulkDelete}
       />
 
       {/* Adjust Leave Balance Modal (HR Admin / Super Admin) */}

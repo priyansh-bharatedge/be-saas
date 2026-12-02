@@ -26,12 +26,12 @@ async function handleBulkDelete(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
     }
 
-    // Role check: Strictly limited to authorized HR_ADMIN / HR HOD / SUPER_ADMIN roles
-    const isAuthorized = canDeleteEmployeeRecord(user);
+    // Strict SUPER_ADMIN backend authorization gate
+    const isAuthorized = user.systemRole === SystemRole.SUPER_ADMIN;
 
     if (!isAuthorized) {
       return NextResponse.json(
-        { error: "Access Denied: Only Super Admins or authorized HR Admins can perform bulk deletions." },
+        { error: "Forbidden: Bulk deletion is strictly restricted to SUPER_ADMIN privileges." },
         { status: 403 }
       );
     }
@@ -335,9 +335,10 @@ async function handleBulkDelete(req: NextRequest) {
     return NextResponse.json({
       success: true,
       count: idsToDelete.length,
+      deletedIds: idsToDelete,
       excludedCurrentUser: targetIds.includes(user.id),
       excludedId: user.id,
-      message: `Deleted ${idsToDelete.length} employees successfully.`,
+      message: `Deleted ${idsToDelete.length} records successfully`,
     });
   } catch (error: unknown) {
     console.error("Bulk employee deletion error:", error);

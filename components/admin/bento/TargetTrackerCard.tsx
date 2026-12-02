@@ -7,10 +7,11 @@ import { formatCompactINR, formatINR } from "./bento-utils";
 
 interface TargetTrackerCardProps {
   tracker: BentoTargetTracker;
+  periodLabel?: string;
   className?: string;
 }
 
-export function TargetTrackerCard({ tracker, className }: TargetTrackerCardProps) {
+export function TargetTrackerCard({ tracker, periodLabel, className }: TargetTrackerCardProps) {
   const { targetAmount, achievedRevenue, shortfallAmount, attainmentRate } = tracker;
   const isGoalReached = shortfallAmount === 0 && targetAmount > 0;
 
@@ -56,7 +57,9 @@ export function TargetTrackerCard({ tracker, className }: TargetTrackerCardProps
           <div className="text-xl font-black text-slate-900 tracking-tight">
             {formatINR(targetAmount)}
           </div>
-          <span className="text-[10px] font-semibold text-slate-400">Monthly Target</span>
+          <span className="text-[10px] font-semibold text-slate-400">
+            {periodLabel || "Period Target"}
+          </span>
         </div>
       </div>
 

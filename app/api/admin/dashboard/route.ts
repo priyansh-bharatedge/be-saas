@@ -28,6 +28,7 @@ export async function GET(req: NextRequest) {
       | "daily"
       | "weekly"
       | "monthly"
+      | "last_month"
       | "quarterly"
       | "yearly"
       | "custom";

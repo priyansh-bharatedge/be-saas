@@ -9,6 +9,13 @@ import {
   TrackerStatus,
 } from "@prisma/client";
 import { resolveDateFilter } from "./super-admin";
+import {
+  computeEmployeePeriodTarget,
+  getEffectiveDealWhere,
+  getEffectivePaymentWhere,
+  getIstBoundsForRange,
+  getDealEffectiveDate,
+} from "@/lib/dashboard/revenue";
 
 export interface HierarchyNodeMetrics {
   targetAmount: number;
@@ -190,19 +197,19 @@ export async function getSuperAdminHierarchyData(params?: {
     throw new Error("Forbidden: Strict Super Admin access required.");
   }
 
-  const { startDate, endDate, label, effectiveRange } = await resolveDateFilter(
+  const bounds = await resolveDateFilter(
     params?.range || "monthly",
     params?.from,
     params?.to
   );
+  const { startDate, endDate, label, effectiveRange, monthsInRange } = bounds;
 
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-  const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const todayBounds = getIstBoundsForRange("daily");
 
   // Parallel Database Queries for maximum speed
   const [
     salesEmployees,
+    salesTargetsInPeriod,
     dealsInPeriod,
     quotationsInPeriod,
     paymentsInPeriod,
@@ -238,11 +245,22 @@ export async function getSuperAdminHierarchyData(params?: {
       orderBy: [{ systemRole: "asc" }, { firstName: "asc" }],
     }),
 
-    // 2. Deals in period with partner info and payments
-    db.deal.findMany({
+    // 1b. Period-aligned monthly SalesTargets
+    db.salesTarget.findMany({
       where: {
-        createdAt: { gte: startDate, lte: endDate },
+        OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })),
       },
+      select: {
+        bdmId: true,
+        month: true,
+        year: true,
+        targetAmount: true,
+      },
+    }),
+
+    // 2. Deals in period filtered strictly by effective bookingDate in IST
+    db.deal.findMany({
+      where: getEffectiveDealWhere(bounds),
       select: {
         id: true,
         dealNumber: true,
@@ -254,6 +272,7 @@ export async function getSuperAdminHierarchyData(params?: {
         amountReceived: true,
         amountPending: true,
         totalValue: true,
+        bookingDate: true,
         createdAt: true,
         payments: {
           select: {
@@ -261,11 +280,12 @@ export async function getSuperAdminHierarchyData(params?: {
             receiptNumber: true,
             amount: true,
             status: true,
+            paymentDate: true,
             createdAt: true,
           },
         },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ bookingDate: "desc" }, { createdAt: "desc" }],
     }),
 
     // 3. Quotations prepared in period
@@ -279,11 +299,9 @@ export async function getSuperAdminHierarchyData(params?: {
       },
     }),
 
-    // 4. Payment records in period
+    // 4. Payment records in period filtered strictly by paymentDate
     db.paymentRecord.findMany({
-      where: {
-        createdAt: { gte: startDate, lte: endDate },
-      },
+      where: getEffectivePaymentWhere(bounds),
       select: {
         id: true,
         receiptNumber: true,
@@ -293,15 +311,16 @@ export async function getSuperAdminHierarchyData(params?: {
         isConvertedToDeal: true,
         recordedById: true,
         dealId: true,
+        paymentDate: true,
         createdAt: true,
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
     }),
 
-    // 5. Today's attendance records
+    // 5. Today's attendance records in IST
     db.attendance.findMany({
       where: {
-        date: { gte: todayStart, lte: todayEnd },
+        date: todayBounds.dateColStart,
       },
       select: {
         employeeId: true,
@@ -332,11 +351,21 @@ export async function getSuperAdminHierarchyData(params?: {
   }
 
   // Pre-calculate per-employee sales metrics (respecting 50%-50% partner split)
+  const salesTargetMap = new Map<string, number>();
+  for (const t of salesTargetsInPeriod) {
+    salesTargetMap.set(`${t.bdmId}:${t.year}:${t.month}`, Number(t.targetAmount));
+  }
+
   const employeeMetricsMap = new Map<string, HierarchyNodeMetrics>();
 
   // Initialize metrics for all sales employees
   for (const emp of salesEmployees) {
-    const target = Number(emp.monthlyTarget || 100000);
+    const target = computeEmployeePeriodTarget(
+      emp.id,
+      emp.monthlyTarget || 0,
+      monthsInRange,
+      salesTargetMap
+    );
     const att = attendanceMap.get(emp.id) || { status: "CLOCKED_OUT", hours: 0 };
 
     employeeMetricsMap.set(emp.id, {
@@ -357,10 +386,14 @@ export async function getSuperAdminHierarchyData(params?: {
     });
   }
 
-  // Attribute deals to employees (with 50%-50% partner split)
+  // Deduplicate deals and attribute to employees (with 50%-50% partner split)
+  const seenDealIds = new Set<string>();
   for (const deal of dealsInPeriod) {
+    if (seenDealIds.has(deal.id)) continue;
+    seenDealIds.add(deal.id);
+
     const totalVal = Number(deal.totalValue || deal.value || 0);
-    const dealDate = deal.createdAt.toISOString();
+    const dealDate = getDealEffectiveDate(deal).toISOString();
 
     // Check if partner split applies
     if (deal.partnerBdmId && deal.partnerBdmId !== deal.assignedEmployeeId) {
@@ -368,7 +401,7 @@ export async function getSuperAdminHierarchyData(params?: {
       if (deal.assignedEmployeeId && employeeMetricsMap.has(deal.assignedEmployeeId)) {
         const m = employeeMetricsMap.get(deal.assignedEmployeeId)!;
         m.achievedAmount += totalVal * 0.5;
-        m.dealsBookedCount += 1;
+        m.dealsBookedCount += 0.5;
         m.pendingAmount += Number(deal.amountPending || 0) * 0.5;
         if (m.recentDeals.length < 5) {
           m.recentDeals.push({
@@ -387,7 +420,7 @@ export async function getSuperAdminHierarchyData(params?: {
       if (deal.partnerBdmId && employeeMetricsMap.has(deal.partnerBdmId)) {
         const m = employeeMetricsMap.get(deal.partnerBdmId)!;
         m.achievedAmount += totalVal * 0.5;
-        m.dealsBookedCount += 1;
+        m.dealsBookedCount += 0.5;
         m.pendingAmount += Number(deal.amountPending || 0) * 0.5;
         if (m.recentDeals.length < 5) {
           m.recentDeals.push({
@@ -422,20 +455,31 @@ export async function getSuperAdminHierarchyData(params?: {
       }
     }
 
-    // Process deal payments for verified received amounts
-    for (const p of deal.payments) {
-      if (p.status === PaymentVerificationStatus.VERIFIED) {
-        const pAmount = Number(p.amount || 0);
-        if (deal.partnerBdmId && deal.partnerBdmId !== deal.assignedEmployeeId) {
-          if (deal.assignedEmployeeId && employeeMetricsMap.has(deal.assignedEmployeeId)) {
-            employeeMetricsMap.get(deal.assignedEmployeeId)!.verifiedReceived += pAmount * 0.5;
-          }
-          if (deal.partnerBdmId && employeeMetricsMap.has(deal.partnerBdmId)) {
-            employeeMetricsMap.get(deal.partnerBdmId)!.verifiedReceived += pAmount * 0.5;
-          }
-        } else if (deal.assignedEmployeeId && employeeMetricsMap.has(deal.assignedEmployeeId)) {
-          employeeMetricsMap.get(deal.assignedEmployeeId)!.verifiedReceived += pAmount;
+    // Process deal payments for verified received amounts (with Deal.amountReceived fallback if 0 PaymentRecords exist)
+    const nonRejectedPayments = deal.payments.filter(
+      (p) => p.status !== PaymentVerificationStatus.REJECTED
+    );
+    let dealVerifiedReceived = 0;
+    if (nonRejectedPayments.length > 0) {
+      for (const p of nonRejectedPayments) {
+        if (p.status === PaymentVerificationStatus.VERIFIED) {
+          dealVerifiedReceived += Number(p.amount || 0);
         }
+      }
+    } else {
+      dealVerifiedReceived = Number(deal.amountReceived || 0);
+    }
+
+    if (dealVerifiedReceived > 0) {
+      if (deal.partnerBdmId && deal.partnerBdmId !== deal.assignedEmployeeId) {
+        if (deal.assignedEmployeeId && employeeMetricsMap.has(deal.assignedEmployeeId)) {
+          employeeMetricsMap.get(deal.assignedEmployeeId)!.verifiedReceived += dealVerifiedReceived * 0.5;
+        }
+        if (deal.partnerBdmId && employeeMetricsMap.has(deal.partnerBdmId)) {
+          employeeMetricsMap.get(deal.partnerBdmId)!.verifiedReceived += dealVerifiedReceived * 0.5;
+        }
+      } else if (deal.assignedEmployeeId && employeeMetricsMap.has(deal.assignedEmployeeId)) {
+        employeeMetricsMap.get(deal.assignedEmployeeId)!.verifiedReceived += dealVerifiedReceived;
       }
     }
   }
@@ -460,7 +504,7 @@ export async function getSuperAdminHierarchyData(params?: {
           receiptNumber: pay.receiptNumber || "RCP",
           amount: Number(pay.amount || 0),
           status: pay.status,
-          date: pay.createdAt.toISOString(),
+          date: (pay.paymentDate || pay.createdAt).toISOString(),
         });
       }
     }

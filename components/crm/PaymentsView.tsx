@@ -34,6 +34,9 @@ import PaymentDetailModal from "@/components/crm/PaymentDetailModal";
 import AccountsPaymentVerifyModal from "@/components/crm/AccountsPaymentVerifyModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
@@ -86,8 +89,17 @@ export default function PaymentsView({
   const [deleteTarget, setDeleteTarget] = useState<SerializedPaymentRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const isSuperAdmin = useIsSuperAdmin();
   const [isBulkOpen, setIsBulkOpen] = useState(false);
-  const [selectedPaymentIds, setSelectedPaymentIds] = useState<string[]>([]);
+  const {
+    selectedIds: selectedPaymentIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: togglePaymentOne,
+    togglePageAll: togglePaymentAll,
+    clearSelection: clearPaymentSelection,
+    getPageSelectionState: getPaymentSelectionState,
+    runBulkDelete: runPaymentBulkDelete,
+  } = useSuperAdminBulkSelect();
 
   // Convert to deal loading
   const [convertingId, setConvertingId] = useState<string | null>(null);
@@ -436,12 +448,12 @@ export default function PaymentsView({
         </div>
 
         <div className="flex items-center gap-2">
-          {selectedPaymentIds.length > 0 && (
+          {isSuperAdmin && selectedPaymentIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedPaymentIds.length} selected</span>
               <button
                 type="button"
-                onClick={() => setSelectedPaymentIds([])}
+                onClick={clearPaymentSelection}
                 className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
               >
                 Clear
@@ -481,20 +493,21 @@ export default function PaymentsView({
           <table className="w-full text-left text-xs text-slate-600">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
               <tr>
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={filteredPayments.length > 0 && selectedPaymentIds.length === filteredPayments.length}
-                    onChange={() => {
-                      if (selectedPaymentIds.length === filteredPayments.length) {
-                        setSelectedPaymentIds([]);
-                      } else {
-                        setSelectedPaymentIds(filteredPayments.map((p) => p.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getPaymentSelectionState(filteredPayments.map((p) => p.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getPaymentSelectionState(filteredPayments.map((p) => p.id)).isAllPageSelected}
+                      onChange={() => togglePaymentAll(filteredPayments.map((p) => p.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3.5">Receipt #</th>
                 <th className="px-4 py-3.5">Client & Contact</th>
                 <th className="px-4 py-3.5">Amount</th>
@@ -509,7 +522,7 @@ export default function PaymentsView({
             <tbody className="divide-y divide-slate-100">
               {filteredPayments.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 10 : 9} className="px-4 py-12 text-center text-slate-400">
                     <IndianRupee className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                     <p className="font-medium text-slate-600">No payment receipts found</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
@@ -520,20 +533,16 @@ export default function PaymentsView({
               ) : (
                 filteredPayments.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50/70 transition-colors group">
-                    <td className="py-3 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        checked={selectedPaymentIds.includes(p.id)}
-                        onChange={() =>
-                          setSelectedPaymentIds((prev) =>
-                            prev.includes(p.id)
-                              ? prev.filter((id) => id !== p.id)
-                              : [...prev, p.id]
-                          )
-                        }
-                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                      />
-                    </td>
+                    {isSuperAdmin && (
+                      <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedPaymentIds.includes(p.id)}
+                          onChange={() => togglePaymentOne(p.id)}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     {/* Receipt Ref & Date */}
                     <td className="px-4 py-3.5 font-medium text-slate-900">
                       <div className="flex flex-col">
@@ -749,6 +758,23 @@ export default function PaymentsView({
         onOpenChange={setIsBulkOpen}
         moduleKey="payments"
         onSuccess={() => window.location.reload()}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedPaymentIds.length}
+        moduleName="Payment"
+        onClear={clearPaymentSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runPaymentBulkDelete({
+            moduleKey: "payments",
+            onDeleted: (deletedIds) => {
+              setPayments((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

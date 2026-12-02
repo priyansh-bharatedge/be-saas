@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Building2,
   Plus,
@@ -24,6 +25,9 @@ import CompanyFormModal from "@/components/crm/CompanyFormModal";
 import CompanyDetailModal from "@/components/crm/CompanyDetailModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
   SerializedCompany,
@@ -53,8 +57,18 @@ export default function CompaniesView({
   const [viewCompany, setViewCompany] = useState<SerializedCompany | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
   const [isBulkOpen, setIsBulkOpen] = useState(false);
-  const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
+  const {
+    selectedIds: selectedCompanyIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleCompanyOne,
+    togglePageAll: toggleCompanyAll,
+    clearSelection: clearCompanySelection,
+    getPageSelectionState: getCompanySelectionState,
+    runBulkDelete: runCompanyBulkDelete,
+  } = useSuperAdminBulkSelect();
 
   const [deletingCompany, setDeletingCompany] = useState<SerializedCompany | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -220,12 +234,12 @@ export default function CompaniesView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {selectedCompanyIds.length > 0 && (
+          {isSuperAdmin && selectedCompanyIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedCompanyIds.length} selected</span>
               <button
                 type="button"
-                onClick={() => setSelectedCompanyIds([])}
+                onClick={clearCompanySelection}
                 className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
               >
                 Clear
@@ -269,20 +283,21 @@ export default function CompaniesView({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={filteredCompanies.length > 0 && selectedCompanyIds.length === filteredCompanies.length}
-                    onChange={() => {
-                      if (selectedCompanyIds.length === filteredCompanies.length) {
-                        setSelectedCompanyIds([]);
-                      } else {
-                        setSelectedCompanyIds(filteredCompanies.map((c) => c.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getCompanySelectionState(filteredCompanies.map((c) => c.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getCompanySelectionState(filteredCompanies.map((c) => c.id)).isAllPageSelected}
+                      onChange={() => toggleCompanyAll(filteredCompanies.map((c) => c.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3 px-4">Company Profile</th>
                 <th className="py-3 px-4">Type & Industry</th>
                 <th className="py-3 px-4">Statutory Identifiers</th>
@@ -295,7 +310,7 @@ export default function CompaniesView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredCompanies.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 8 : 7} className="py-12 text-center text-slate-400">
                     <Building2 className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No companies found</p>
                     <p className="text-[11px] mt-0.5">
@@ -308,20 +323,16 @@ export default function CompaniesView({
               ) : (
                 filteredCompanies.map((comp) => (
                   <tr key={comp.id} className="hover:bg-slate-50/60 transition-colors group">
-                    <td className="py-3 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        checked={selectedCompanyIds.includes(comp.id)}
-                        onChange={() =>
-                          setSelectedCompanyIds((prev) =>
-                            prev.includes(comp.id)
-                              ? prev.filter((id) => id !== comp.id)
-                              : [...prev, comp.id]
-                          )
-                        }
-                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                      />
-                    </td>
+                    {isSuperAdmin && (
+                      <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedCompanyIds.includes(comp.id)}
+                          onChange={() => toggleCompanyOne(comp.id)}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     {/* Name & Website */}
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900 group-hover:text-[#F0944D] transition-colors">
@@ -475,6 +486,23 @@ export default function CompaniesView({
         confirmLabel="Delete Company"
         isPending={isDeleting}
         onConfirm={handleDeleteConfirm}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedCompanyIds.length}
+        moduleName="Companies"
+        onClear={clearCompanySelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runCompanyBulkDelete({
+            moduleKey: "companies",
+            onDeleted: (deletedIds) => {
+              setCompanies((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

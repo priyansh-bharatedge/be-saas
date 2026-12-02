@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   UserPlus,
   Plus,
@@ -25,6 +26,9 @@ import LeadFormModal from "@/components/crm/LeadFormModal";
 import LeadDetailModal from "@/components/crm/LeadDetailModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
   SerializedLead,
@@ -111,8 +115,18 @@ export default function LeadsView({
   const [viewLead, setViewLead] = useState<SerializedLead | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
   const [isBulkOpen, setIsBulkOpen] = useState(false);
-  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const {
+    selectedIds: selectedLeadIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleLeadOne,
+    togglePageAll: toggleLeadAll,
+    clearSelection: clearLeadSelection,
+    getPageSelectionState: getLeadSelectionState,
+    runBulkDelete: runLeadBulkDelete,
+  } = useSuperAdminBulkSelect();
 
   const [deletingLead, setDeletingLead] = useState<SerializedLead | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -303,12 +317,12 @@ export default function LeadsView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {selectedLeadIds.length > 0 && (
+          {isSuperAdmin && selectedLeadIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedLeadIds.length} selected</span>
               <button
                 type="button"
-                onClick={() => setSelectedLeadIds([])}
+                onClick={clearLeadSelection}
                 className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
               >
                 Clear
@@ -352,20 +366,21 @@ export default function LeadsView({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={filteredLeads.length > 0 && selectedLeadIds.length === filteredLeads.length}
-                    onChange={() => {
-                      if (selectedLeadIds.length === filteredLeads.length) {
-                        setSelectedLeadIds([]);
-                      } else {
-                        setSelectedLeadIds(filteredLeads.map((l) => l.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getLeadSelectionState(filteredLeads.map((l) => l.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getLeadSelectionState(filteredLeads.map((l) => l.id)).isAllPageSelected}
+                      onChange={() => toggleLeadAll(filteredLeads.map((l) => l.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3 px-4">Lead Opportunity</th>
                 <th className="py-3 px-4">Contact Person</th>
                 <th className="py-3 px-4">Channel Source</th>
@@ -378,7 +393,7 @@ export default function LeadsView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredLeads.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 8 : 7} className="py-12 text-center text-slate-400">
                     <UserPlus className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No leads captured yet</p>
                     <p className="text-[11px] mt-0.5">
@@ -391,20 +406,16 @@ export default function LeadsView({
               ) : (
                 filteredLeads.map((lead) => (
                   <tr key={lead.id} className="hover:bg-slate-50/60 transition-colors group">
-                    <td className="py-3 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        checked={selectedLeadIds.includes(lead.id)}
-                        onChange={() =>
-                          setSelectedLeadIds((prev) =>
-                            prev.includes(lead.id)
-                              ? prev.filter((id) => id !== lead.id)
-                              : [...prev, lead.id]
-                          )
-                        }
-                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                      />
-                    </td>
+                    {isSuperAdmin && (
+                      <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedLeadIds.includes(lead.id)}
+                          onChange={() => toggleLeadOne(lead.id)}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     {/* Identifier */}
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900 group-hover:text-[#F0944D] transition-colors">
@@ -524,6 +535,23 @@ export default function LeadsView({
         confirmLabel="Delete Lead"
         isPending={isDeleting}
         onConfirm={handleDeleteConfirm}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedLeadIds.length}
+        moduleName="Leads"
+        onClear={clearLeadSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runLeadBulkDelete({
+            moduleKey: "leads",
+            onDeleted: (deletedIds) => {
+              setLeads((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

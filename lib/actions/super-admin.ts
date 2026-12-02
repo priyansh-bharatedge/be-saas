@@ -12,9 +12,21 @@ import {
   EmployeeStatus,
 } from "@prisma/client";
 import { DEPARTMENTS } from "@/lib/constants/departments";
+import {
+  addDaysToIstDate,
+  computeDailyCollectionsMap,
+  computeEmployeePeriodTarget,
+  extractDealNumbers,
+  getDealEffectiveDateStr,
+  getEffectiveDealWhere,
+  getEffectiveOperationWhere,
+  getEffectivePaymentWhere,
+  getIstBoundsForRange,
+  parseIstDateStr,
+} from "@/lib/dashboard/revenue";
 
 export interface SuperAdminDashboardParams {
-  range?: "daily" | "weekly" | "monthly" | "quarterly" | "yearly" | "custom";
+  range?: "daily" | "weekly" | "monthly" | "last_month" | "quarterly" | "yearly" | "custom";
   from?: string;
   to?: string;
 }
@@ -266,67 +278,7 @@ export interface SuperAdminDashboardData {
  * Parses dynamic date filter range
  */
 export async function resolveDateFilter(range?: string, from?: string, to?: string) {
-  const now = new Date();
-  let startDate: Date;
-  let endDate: Date;
-  let label = "Monthly (Current Month)";
-
-  switch (range) {
-    case "daily": {
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-      endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-      label = `Today (${now.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })})`;
-      break;
-    }
-    case "weekly": {
-      const day = now.getDay();
-      const diffToMonday = (day + 6) % 7; // Monday = 0
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday, 0, 0, 0, 0);
-      endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-      label = "Current Week (7 Days)";
-      break;
-    }
-    case "quarterly": {
-      const currentQuarter = Math.floor(now.getMonth() / 3);
-      startDate = new Date(now.getFullYear(), currentQuarter * 3, 1, 0, 0, 0, 0);
-      endDate = new Date(now.getFullYear(), (currentQuarter + 1) * 3, 0, 23, 59, 59, 999);
-      label = `Quarter ${currentQuarter + 1} (${now.getFullYear()})`;
-      break;
-    }
-    case "yearly": {
-      startDate = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
-      endDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
-      label = `Year ${now.getFullYear()}`;
-      break;
-    }
-    case "custom": {
-      if (from && to) {
-        const parsedFrom = new Date(from);
-        const parsedTo = new Date(to);
-        startDate = isNaN(parsedFrom.getTime())
-          ? new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0)
-          : new Date(parsedFrom.setHours(0, 0, 0, 0));
-        endDate = isNaN(parsedTo.getTime())
-          ? new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999)
-          : new Date(parsedTo.setHours(23, 59, 59, 999));
-        label = `Custom (${startDate.toLocaleDateString("en-IN", { day: "numeric", month: "short" })} - ${endDate.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })})`;
-        break;
-      }
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-      endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-      label = `${now.toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`;
-      break;
-    }
-    case "monthly":
-    default: {
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-      endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-      label = `${now.toLocaleDateString("en-IN", { month: "long", year: "numeric" })}`;
-      break;
-    }
-  }
-
-  return { startDate, endDate, label, effectiveRange: range || "monthly" };
+  return getIstBoundsForRange(range, from, to);
 }
 
 /**
@@ -357,15 +309,19 @@ export async function getSuperAdminDashboardData(
 ): Promise<SuperAdminDashboardData> {
   await assertSuperAdmin();
 
-  const { startDate, endDate, label, effectiveRange } = await resolveDateFilter(
+  const bounds = await resolveDateFilter(
     params?.range,
     params?.from,
     params?.to
   );
+  const { startDate, endDate, dateColStart, dateColEnd, label, effectiveRange, monthsInRange } = bounds;
 
   const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-  const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+  const todayBounds = getIstBoundsForRange("daily", undefined, undefined, now);
+  const monthlyBounds = getIstBoundsForRange("monthly", undefined, undefined, now);
+  const effectiveDealWhere = getEffectiveDealWhere(bounds);
+  const effectivePaymentWhere = getEffectivePaymentWhere(bounds);
+  const effectiveOperationWhere = getEffectiveOperationWhere(bounds);
 
   // Group 1: Core Business Transactions (Deals, Payments, Targets, Staff)
   const [
@@ -390,19 +346,22 @@ export async function getSuperAdminDashboardData(
     }),
     db.salesTarget.findMany({
       where: {
-        month: startDate.getMonth() + 1,
-        year: startDate.getFullYear(),
+        OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })),
       },
     }),
     db.deal.findMany({
-      where: {
-        OR: [
-          { bookingDate: { gte: startDate, lte: endDate } },
-          { createdAt: { gte: startDate, lte: endDate } },
-        ],
-      },
+      where: effectiveDealWhere,
       include: {
         services: true,
+        payments: {
+          select: {
+            id: true,
+            amount: true,
+            status: true,
+            paymentDate: true,
+            createdAt: true,
+          },
+        },
         assignedEmployee: {
           select: { id: true, firstName: true, lastName: true, workEmail: true, avatarUrl: true },
         },
@@ -412,12 +371,10 @@ export async function getSuperAdminDashboardData(
         client: { select: { id: true, name: true } },
         company: { select: { id: true, name: true } },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ bookingDate: "desc" }, { createdAt: "desc" }],
     }),
     db.deal.findMany({
-      where: {
-        createdAt: { gte: startDate, lte: endDate },
-      },
+      where: effectiveDealWhere,
       select: {
         id: true,
         totalValue: true,
@@ -427,12 +384,7 @@ export async function getSuperAdminDashboardData(
       },
     }),
     db.paymentRecord.findMany({
-      where: {
-        OR: [
-          { paymentDate: { gte: startDate, lte: endDate } },
-          { createdAt: { gte: startDate, lte: endDate } },
-        ],
-      },
+      where: effectivePaymentWhere,
       include: {
         client: { select: { id: true, name: true } },
         deal: { select: { id: true, dealNumber: true, title: true } },
@@ -443,7 +395,7 @@ export async function getSuperAdminDashboardData(
           select: { id: true, firstName: true, lastName: true, workEmail: true },
         },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
     }),
     db.quotation.findMany({
       where: { createdAt: { gte: startDate, lte: endDate } },
@@ -457,12 +409,7 @@ export async function getSuperAdminDashboardData(
       orderBy: { createdAt: "desc" },
     }),
     db.internalOperation.findMany({
-      where: {
-        OR: [
-          { createdAt: { gte: startDate, lte: endDate } },
-          { updatedAt: { gte: startDate, lte: endDate } },
-        ],
-      },
+      where: effectiveOperationWhere,
       include: {
         dealService: { select: { serviceName: true } },
         assignedTl: {
@@ -500,12 +447,7 @@ export async function getSuperAdminDashboardData(
       orderBy: { createdAt: "desc" },
     }),
     db.deal.findMany({
-      where: {
-        createdAt: {
-          gte: new Date(now.getFullYear(), now.getMonth(), 1),
-          lte: new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999),
-        },
-      },
+      where: getEffectiveDealWhere(monthlyBounds),
       include: { services: true },
     }),
   ]);
@@ -561,7 +503,7 @@ export async function getSuperAdminDashboardData(
       orderBy: { createdAt: "desc" },
     }),
     db.attendance.findMany({
-      where: { date: todayStart },
+      where: { date: todayBounds.dateColStart },
       include: {
         employee: {
           select: {
@@ -578,7 +520,7 @@ export async function getSuperAdminDashboardData(
       },
     }),
     db.attendance.findMany({
-      where: { date: { gte: startDate, lte: endDate } },
+      where: { date: { gte: dateColStart, lte: dateColEnd } },
       include: {
         employee: {
           select: {
@@ -599,18 +541,13 @@ export async function getSuperAdminDashboardData(
     db.leaveRequest.findMany({
       where: {
         finalStatus: "APPROVED",
-        startDate: { lte: todayEnd },
-        endDate: { gte: todayStart },
+        startDate: { lte: todayBounds.dateColEnd },
+        endDate: { gte: todayBounds.dateColStart },
       },
       select: { employeeId: true },
     }),
     db.deal.findMany({
-      where: {
-        OR: [
-          { bookingDate: { gte: todayStart, lte: todayEnd } },
-          { createdAt: { gte: todayStart, lte: todayEnd } },
-        ],
-      },
+      where: getEffectiveDealWhere(todayBounds),
       select: {
         id: true,
         totalValue: true,
@@ -620,17 +557,17 @@ export async function getSuperAdminDashboardData(
       },
     }),
     db.quotation.findMany({
-      where: { createdAt: { gte: todayStart, lte: todayEnd } },
+      where: { createdAt: { gte: todayBounds.startDate, lte: todayBounds.endDate } },
       select: { id: true, preparedById: true },
     }),
     db.lead.findMany({
-      where: { createdAt: { gte: todayStart, lte: todayEnd } },
+      where: { createdAt: { gte: todayBounds.startDate, lte: todayBounds.endDate } },
       select: { id: true, createdById: true },
     }),
   ]);
 
   // =========================================================================
-  // 1. FINANCIALS & REVENUE CALCULATIONS
+  // 1. FINANCIALS & REVENUE CALCULATIONS (IST + Deduplicated Deals/Collections)
   // =========================================================================
   let totalBookedRevenue = 0;
   let bookedGstAmount = 0;
@@ -639,17 +576,21 @@ export async function getSuperAdminDashboardData(
   let receivedWithoutGst = 0;
   let totalOutsourceCost = 0;
 
-  for (const deal of dealsInPeriod) {
-    const val = Number(deal.totalValue || deal.value || 0);
-    totalBookedRevenue += val;
-    bookedGstAmount += Number(deal.gstAmount || 0);
-    bookedWithoutGst += Number(deal.subTotal || 0);
+  const seenPeriodDealIds = new Set<string>();
+  const dedupedDealsInPeriod = dealsInPeriod.filter((d) => {
+    if (seenPeriodDealIds.has(d.id)) return false;
+    seenPeriodDealIds.add(d.id);
+    return true;
+  });
 
-    for (const s of deal.services) {
-      receivedGstAmount += Number(s.receivedGst || 0);
-      receivedWithoutGst += Number(s.receivedWithoutGst || 0);
-      totalOutsourceCost += Number(s.outsourceCost || 0);
-    }
+  for (const deal of dedupedDealsInPeriod) {
+    const nums = extractDealNumbers(deal);
+    totalBookedRevenue += nums.totalValue;
+    bookedGstAmount += nums.gstAmount;
+    bookedWithoutGst += nums.subTotal;
+    receivedGstAmount += nums.receivedGst;
+    receivedWithoutGst += nums.receivedWithoutGst;
+    totalOutsourceCost += nums.outsourceCost;
   }
 
   const verifiedPayments = paymentsInPeriod.filter(
@@ -659,10 +600,29 @@ export async function getSuperAdminDashboardData(
     (p) => p.status === PaymentVerificationStatus.UNVERIFIED
   );
 
-  const totalReceivedRevenue = verifiedPayments.reduce(
-    (acc, p) => acc + Number(p.amount || 0),
-    0
+  // Deduplicated collections: PaymentRecord rows first, fallback to Deal.amountReceived only when 0 PaymentRecords exist on that Deal
+  const allLinkedAndPeriodPayments = [
+    ...paymentsInPeriod,
+    ...dedupedDealsInPeriod.flatMap((d) =>
+      d.payments.map((p) => ({
+        id: p.id,
+        dealId: d.id,
+        amount: p.amount,
+        status: p.status,
+        paymentDate: p.paymentDate,
+        createdAt: p.createdAt,
+      }))
+    ),
+  ];
+
+  const collectionsSummary = computeDailyCollectionsMap(
+    allLinkedAndPeriodPayments,
+    dedupedDealsInPeriod,
+    bounds,
+    { verifiedOnly: true }
   );
+
+  const totalReceivedRevenue = collectionsSummary.totalCollected;
   const unverifiedAmount = unverifiedPayments.reduce(
     (acc, p) => acc + Number(p.amount || 0),
     0
@@ -686,48 +646,50 @@ export async function getSuperAdminDashboardData(
   const bsplPercentage = totalReceivedRevenue > 0 ? Math.round((bsplReceivedSum / totalReceivedRevenue) * 100) : 0;
   const bsaplPercentage = totalReceivedRevenue > 0 ? Math.round((bsaplReceivedSum / totalReceivedRevenue) * 100) : 0;
 
-  // Timeline Trend Generation
+  // Timeline Trend Generation in strict IST calendar buckets
   const timelineMap: Record<string, { label: string; booked: number; received: number }> = {};
   const daysDiff = Math.max(
     1,
-    Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24))
+    Math.round((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24))
   );
+  const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-  if (daysDiff <= 31) {
-    for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
-      const key = d.toISOString().slice(0, 10);
-      const dayLabel = d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-      timelineMap[key] = { label: dayLabel, booked: 0, received: 0 };
+  if (daysDiff <= 35) {
+    const startParts = parseIstDateStr(bounds.startDateStr);
+    const endParts = parseIstDateStr(bounds.endDateStr);
+    if (startParts && endParts) {
+      let cur = { year: startParts.year, month: startParts.month, day: startParts.day, dateStr: bounds.startDateStr };
+      let guard = 0;
+      while (cur.dateStr <= bounds.endDateStr && guard < 62) {
+        timelineMap[cur.dateStr] = {
+          label: `${String(cur.day).padStart(2, "0")} ${MONTH_NAMES[cur.month - 1]}`,
+          booked: 0,
+          received: 0,
+        };
+        cur = addDaysToIstDate(cur.year, cur.month, cur.day, 1);
+        guard += 1;
+      }
     }
   } else {
-    for (let d = new Date(startDate); d <= endDate; d.setMonth(d.getMonth() + 1)) {
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      const monthLabel = d.toLocaleDateString("en-IN", { month: "short", year: "2-digit" });
+    for (const m of monthsInRange) {
+      const key = `${m.year}-${String(m.month).padStart(2, "0")}`;
+      const monthLabel = `${MONTH_NAMES[m.month - 1]} ${String(m.year).slice(-2)}`;
       timelineMap[key] = { label: monthLabel, booked: 0, received: 0 };
     }
   }
 
   for (const deal of allDealsForTimeline) {
-    const d = new Date(deal.bookingDate || deal.createdAt);
-    const key =
-      daysDiff <= 31
-        ? d.toISOString().slice(0, 10)
-        : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-
+    const dayStr = getDealEffectiveDateStr(deal);
+    const key = daysDiff <= 35 ? dayStr : dayStr.slice(0, 7);
     if (timelineMap[key]) {
       timelineMap[key].booked += Number(deal.totalValue || deal.value || 0);
     }
   }
 
-  for (const payment of verifiedPayments) {
-    const d = new Date(payment.paymentDate || payment.createdAt);
-    const key =
-      daysDiff <= 31
-        ? d.toISOString().slice(0, 10)
-        : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-
+  for (const [dayStr, col] of collectionsSummary.dailyMap.entries()) {
+    const key = daysDiff <= 35 ? dayStr : dayStr.slice(0, 7);
     if (timelineMap[key]) {
-      timelineMap[key].received += Number(payment.amount || 0);
+      timelineMap[key].received += col.amount;
     }
   }
 
@@ -934,13 +896,18 @@ export async function getSuperAdminDashboardData(
     );
   });
 
+  const salesTargetMap = new Map<string, number>();
+  for (const t of salesTargets) {
+    salesTargetMap.set(`${t.bdmId}:${t.year}:${t.month}`, Number(t.targetAmount));
+  }
+
   const bdmLeaderboard = salesStaff.map((bdm) => {
     let achievedAmount = 0;
     let dealsWon = 0;
 
-    for (const deal of dealsInPeriod) {
+    for (const deal of dedupedDealsInPeriod) {
       let factor = 0;
-      if (deal.partnerBdmId) {
+      if (deal.partnerBdmId && deal.partnerBdmId !== deal.assignedEmployeeId) {
         if (deal.assignedEmployeeId === bdm.id) factor = 0.5;
         else if (deal.partnerBdmId === bdm.id) factor = 0.5;
       } else {
@@ -953,10 +920,12 @@ export async function getSuperAdminDashboardData(
       }
     }
 
-    const targetRecord = salesTargets.find((t) => t.bdmId === bdm.id);
-    const targetAmount = targetRecord
-      ? Number(targetRecord.targetAmount)
-      : Number(bdm.monthlyTarget || 0);
+    const targetAmount = computeEmployeePeriodTarget(
+      bdm.id,
+      bdm.monthlyTarget,
+      monthsInRange,
+      salesTargetMap
+    );
 
     const attainmentRate =
       targetAmount > 0

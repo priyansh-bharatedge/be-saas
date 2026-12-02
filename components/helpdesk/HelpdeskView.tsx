@@ -1,7 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
@@ -61,6 +65,18 @@ export default function HelpdeskView({
   initialAllTickets,
   isSupportStaff,
 }: HelpdeskViewProps) {
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
+  const {
+    selectedIds,
+    isDeleting: isBulkDeleting,
+    toggleOne,
+    togglePageAll,
+    clearSelection,
+    getPageSelectionState,
+    runBulkDelete,
+  } = useSuperAdminBulkSelect();
+
   const [activeTab, setActiveTab] = useState<"my" | "desk">(isSupportStaff ? "desk" : "my");
   const [myTickets, setMyTickets] = useState<TicketItem[]>(initialMyTickets);
   const [allTickets, setAllTickets] = useState<TicketItem[]>(initialAllTickets);
@@ -211,13 +227,43 @@ export default function HelpdeskView({
         </div>
       ) : (
         <div className="space-y-3">
+          {isSuperAdmin && (
+            <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-white/75 border border-slate-200/80 text-xs text-slate-600 shadow-2xs">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  ref={(el) => {
+                    if (el) {
+                      el.indeterminate = getPageSelectionState(records.map((r) => r.id)).isIndeterminate;
+                    }
+                  }}
+                  type="checkbox"
+                  checked={getPageSelectionState(records.map((r) => r.id)).isAllPageSelected}
+                  onChange={() => togglePageAll(records.map((r) => r.id))}
+                  className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                />
+                <span>Select All ({records.length})</span>
+              </label>
+            </div>
+          )}
+
           {records.map((item) => (
             <div
               key={item.id}
               onClick={() => setSelectedTicket(item)}
               className="p-5 rounded-2xl bg-white/85 backdrop-blur-md border border-slate-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:border-[#ACCAD5] cursor-pointer"
             >
-              <div className="space-y-1.5 flex-1 text-xs">
+              <div className="flex items-start gap-3 flex-1">
+                {isSuperAdmin && (
+                  <div className="pt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(item.id)}
+                      onChange={() => toggleOne(item.id)}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </div>
+                )}
+                <div className="space-y-1.5 flex-1 text-xs">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono font-bold text-slate-800 text-xs px-2 py-0.5 rounded-full bg-slate-100">
                     {item.ticketNumber}
@@ -249,6 +295,7 @@ export default function HelpdeskView({
                       <span>{item.attachments.length} attachment(s)</span>
                     </>
                   )}
+                </div>
                 </div>
               </div>
 
@@ -372,6 +419,24 @@ export default function HelpdeskView({
           </DialogContent>
         </Dialog>
       )}
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedIds.length}
+        moduleName="Helpdesk Ticket"
+        onClear={clearSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runBulkDelete({
+            moduleKey: "helpdesk",
+            onDeleted: (deletedIds) => {
+              setMyTickets((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              setAllTickets((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
+      />
     </div>
   );
 }

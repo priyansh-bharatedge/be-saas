@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Calendar as CalendarIcon,
   RotateCw,
@@ -9,6 +9,7 @@ import {
   CalendarDays,
   Clock,
   Sparkles,
+  History,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -22,12 +23,21 @@ interface ExecutiveDateFilterBarProps {
   onRefresh: () => void;
 }
 
+function toIstDateInput(value?: string): string {
+  if (!value) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
+}
+
 const PRESETS = [
   { id: "daily", label: "Daily (Today)", icon: Clock },
   { id: "weekly", label: "Weekly (7D)", icon: CalendarDays },
-  { id: "monthly", label: "Monthly (30D)", icon: CalendarIcon },
+  { id: "monthly", label: "This Month", icon: CalendarIcon },
+  { id: "last_month", label: "Last Month", icon: History },
   { id: "quarterly", label: "Quarterly (90D)", icon: CalendarDays },
-  { id: "yearly", label: "Yearly (1Y)", icon: Sparkles },
+  { id: "yearly", label: "Yearly (FY)", icon: Sparkles },
 ];
 
 export function ExecutiveDateFilterBar({
@@ -40,12 +50,19 @@ export function ExecutiveDateFilterBar({
   onRefresh,
 }: ExecutiveDateFilterBarProps) {
   const [showCustomRange, setShowCustomRange] = useState(currentRange === "custom");
-  const [customFrom, setCustomFrom] = useState(
-    startDate ? new Date(startDate).toISOString().slice(0, 10) : ""
-  );
-  const [customTo, setCustomTo] = useState(
-    endDate ? new Date(endDate).toISOString().slice(0, 10) : ""
-  );
+  const [customFrom, setCustomFrom] = useState(() => toIstDateInput(startDate));
+  const [customTo, setCustomTo] = useState(() => toIstDateInput(endDate));
+
+  useEffect(() => {
+    setShowCustomRange(currentRange === "custom");
+  }, [currentRange]);
+
+  useEffect(() => {
+    const nextFrom = toIstDateInput(startDate);
+    const nextTo = toIstDateInput(endDate);
+    if (nextFrom) setCustomFrom(nextFrom);
+    if (nextTo) setCustomTo(nextTo);
+  }, [startDate, endDate]);
 
   const handlePresetClick = (presetId: string) => {
     setShowCustomRange(false);

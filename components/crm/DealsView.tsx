@@ -40,6 +40,9 @@ import DealDetailModal from "@/components/crm/DealDetailModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   SerializedDeal,
   DealFormData,
@@ -94,7 +97,17 @@ export default function DealsView({
   // Modal states
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedDeal, setSelectedDeal] = useState<SerializedDeal | null>(null);
-  const [selectedDealIds, setSelectedDealIds] = useState<string[]>([]);
+  const isSuperAdmin = useIsSuperAdmin();
+  const {
+    selectedIds: selectedDealIds,
+    setSelectedIds: setSelectedDealIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleDealOne,
+    togglePageAll: toggleDealAll,
+    clearSelection: clearDealSelection,
+    getPageSelectionState: getDealSelectionState,
+    runBulkDelete: runDealBulkDelete,
+  } = useSuperAdminBulkSelect();
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [viewDeal, setViewDeal] = useState<SerializedDeal | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -810,12 +823,12 @@ export default function DealsView({
           </div>
 
           <div className="flex items-center justify-end gap-2">
-            {selectedDealIds.length > 0 && (
+            {isSuperAdmin && selectedDealIds.length > 0 && (
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
                 <span>{selectedDealIds.length} selected</span>
                 <button
                   type="button"
-                  onClick={() => setSelectedDealIds([])}
+                  onClick={clearDealSelection}
                   className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
                 >
                   Clear
@@ -861,20 +874,21 @@ export default function DealsView({
           <table className="w-full text-left text-xs text-slate-600">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
               <tr>
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={filteredDeals.length > 0 && selectedDealIds.length === filteredDeals.length}
-                    onChange={() => {
-                      if (selectedDealIds.length === filteredDeals.length) {
-                        setSelectedDealIds([]);
-                      } else {
-                        setSelectedDealIds(filteredDeals.map((d) => d.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getDealSelectionState(filteredDeals.map((d) => d.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getDealSelectionState(filteredDeals.map((d) => d.id)).isAllPageSelected}
+                      onChange={() => toggleDealAll(filteredDeals.map((d) => d.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="px-4 py-3.5">Deal Number</th>
                 <th className="px-4 py-3.5">Client & Company</th>
                 <th className="px-4 py-3.5">BDM & Partner</th>
@@ -888,7 +902,7 @@ export default function DealsView({
             <tbody className="divide-y divide-slate-100">
               {filteredDeals.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
                     <Briefcase className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                     <p className="font-medium text-slate-600">No deals found</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
@@ -905,20 +919,16 @@ export default function DealsView({
 
                   return (
                     <tr key={d.id} className="hover:bg-slate-50/70 transition-colors group">
-                      <td className="py-3 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={selectedDealIds.includes(d.id)}
-                          onChange={() =>
-                            setSelectedDealIds((prev) =>
-                              prev.includes(d.id)
-                                ? prev.filter((id) => id !== d.id)
-                                : [...prev, d.id]
-                            )
-                          }
-                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                        />
-                      </td>
+                      {isSuperAdmin && (
+                        <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedDealIds.includes(d.id)}
+                            onChange={() => toggleDealOne(d.id)}
+                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                          />
+                        </td>
+                      )}
                       {/* Deal Number & Date */}
                       <td className="px-4 py-3.5 font-medium text-slate-900">
                         <div className="flex flex-col">
@@ -1200,6 +1210,23 @@ export default function DealsView({
         onOpenChange={setIsImportOpen}
         moduleKey="deals"
         onSuccess={() => window.location.reload()}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedDealIds.length}
+        moduleName="Deals"
+        onClear={clearDealSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runDealBulkDelete({
+            moduleKey: "deals",
+            onDeleted: (deletedIds) => {
+              setDeals((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

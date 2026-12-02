@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { ApprovalStatus } from "@prisma/client";
 import { reviewLeaveAsTLAction, reviewLeaveAsHRAction } from "@/lib/actions/leave";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,9 @@ import { CheckCircle2, XCircle, Clock, ShieldCheck, UserCheck } from "lucide-rea
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 
 interface QueueItem {
   id: string;
@@ -43,6 +47,27 @@ export default function LeaveApprovalQueue({
   isTL,
   onRefresh,
 }: LeaveApprovalQueueProps) {
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
+  const [tlItems, setTlItems] = useState<QueueItem[]>(tlQueue);
+  const [hrItems, setHrItems] = useState<QueueItem[]>(hrQueue);
+  useEffect(() => {
+    setTlItems(tlQueue);
+  }, [tlQueue]);
+  useEffect(() => {
+    setHrItems(hrQueue);
+  }, [hrQueue]);
+
+  const {
+    selectedIds,
+    isDeleting: isBulkDeleting,
+    toggleOne,
+    togglePageAll,
+    clearSelection,
+    getPageSelectionState,
+    runBulkDelete,
+  } = useSuperAdminBulkSelect();
+
   const [activeTab, setActiveTab] = useState<"tl" | "hr">(isTL && tlQueue.length > 0 ? "tl" : "hr");
   const [isPending, startTransition] = useTransition();
 
@@ -92,7 +117,7 @@ export default function LeaveApprovalQueue({
     });
   };
 
-  const currentList = activeTab === "tl" ? tlQueue : hrQueue;
+  const currentList = activeTab === "tl" ? tlItems : hrItems;
 
   return (
     <div className="space-y-4">
@@ -143,12 +168,42 @@ export default function LeaveApprovalQueue({
         </div>
       ) : (
         <div className="space-y-3">
+          {isSuperAdmin && (
+            <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-slate-50/80 border border-slate-200/70 text-xs text-slate-600">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                <input
+                  ref={(el) => {
+                    if (el) {
+                      el.indeterminate = getPageSelectionState(currentList.map((i) => i.id)).isIndeterminate;
+                    }
+                  }}
+                  type="checkbox"
+                  checked={getPageSelectionState(currentList.map((i) => i.id)).isAllPageSelected}
+                  onChange={() => togglePageAll(currentList.map((i) => i.id))}
+                  className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                />
+                <span>Select All in Queue ({currentList.length})</span>
+              </label>
+            </div>
+          )}
+
           {currentList.map((item) => (
             <div
               key={item.id}
               className="p-5 rounded-2xl bg-white/80 border border-slate-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:border-[#ACCAD5]"
             >
-              <div className="space-y-1">
+              <div className="flex items-start gap-3">
+                {isSuperAdmin && (
+                  <div className="pt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(item.id)}
+                      onChange={() => toggleOne(item.id)}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </div>
+                )}
+                <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <h4 className="text-sm font-bold text-slate-900">{item.employeeName}</h4>
                   <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
@@ -189,6 +244,7 @@ export default function LeaveApprovalQueue({
                     ✓ Tier-1 TL Approved ({item.teamLeaderName}): &quot;{item.tlComments}&quot;
                   </div>
                 )}
+                </div>
               </div>
 
               {/* Action Buttons */}
@@ -262,6 +318,25 @@ export default function LeaveApprovalQueue({
           </div>
         </DialogContent>
       </Dialog>
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedIds.length}
+        moduleName="Leave Request"
+        onClear={clearSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runBulkDelete({
+            moduleKey: "leaves",
+            onDeleted: (deletedIds) => {
+              setTlItems((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              setHrItems((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+              onRefresh?.();
+            },
+          })
+        }
+      />
     </div>
   );
 }

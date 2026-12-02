@@ -210,8 +210,8 @@ export function UnifiedSuperAdminDashboard({
         {/* 1. TOP GLOBAL DATE FILTER BAR & ACTIONS */}
         <ExecutiveDateFilterBar
           currentRange={currentRange}
-          startDate={currentFrom}
-          endDate={currentTo}
+          startDate={currentFrom || data.filter.startDate}
+          endDate={currentTo || data.filter.endDate}
           label={data.filter.label}
           isLoading={isLoading}
           onFilterChange={handleFilterChange}
@@ -243,6 +243,7 @@ export function UnifiedSuperAdminDashboard({
                     data={bentoData}
                     selection={bentoSelection}
                     onSelectSubordinate={handleSelectSubordinate}
+                    onFilterChange={handleFilterChange}
                     onRefresh={handleRefresh}
                   />
                 </>

@@ -1,7 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -57,6 +61,19 @@ export default function ResignationsView({
   allResignations,
   isReviewer,
 }: ResignationsViewProps) {
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
+  const [resignationsList, setResignationsList] = useState<ResignationRecord[]>(allResignations);
+  const {
+    selectedIds,
+    isDeleting: isBulkDeleting,
+    toggleOne,
+    togglePageAll,
+    clearSelection,
+    getPageSelectionState,
+    runBulkDelete,
+  } = useSuperAdminBulkSelect();
+
   const [activeTab, setActiveTab] = useState<"my" | "admin">(isReviewer ? "admin" : "my");
   const [isApplyOpen, setIsApplyOpen] = useState(false);
   const [proposedLWD, setProposedLWD] = useState("");
@@ -320,7 +337,7 @@ export default function ResignationsView({
         )
       ) : (
         /* Admin Desk */
-        allResignations.length === 0 ? (
+        resignationsList.length === 0 ? (
           <div className="text-center py-16 bg-white/60 rounded-3xl border border-slate-200/60 p-8">
             <CheckCircle2 className="h-10 w-10 mx-auto text-slate-300 mb-2" />
             <h3 className="text-sm font-bold text-slate-700">No staff resignations found</h3>
@@ -328,12 +345,42 @@ export default function ResignationsView({
           </div>
         ) : (
           <div className="space-y-3">
-            {allResignations.map((item) => (
+            {isSuperAdmin && (
+              <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-white/75 border border-slate-200/80 text-xs text-slate-600 shadow-2xs">
+                <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                  <input
+                    ref={(el) => {
+                      if (el) {
+                        el.indeterminate = getPageSelectionState(resignationsList.map((r) => r.id)).isIndeterminate;
+                      }
+                    }}
+                    type="checkbox"
+                    checked={getPageSelectionState(resignationsList.map((r) => r.id)).isAllPageSelected}
+                    onChange={() => togglePageAll(resignationsList.map((r) => r.id))}
+                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                  />
+                  <span>Select All ({resignationsList.length})</span>
+                </label>
+              </div>
+            )}
+
+            {resignationsList.map((item) => (
               <div
                 key={item.id}
                 className="p-5 rounded-2xl bg-white/85 backdrop-blur-md border border-slate-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4"
               >
-                <div className="space-y-1.5 flex-1 text-xs">
+                <div className="flex items-start gap-3 flex-1">
+                  {isSuperAdmin && (
+                    <div className="pt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(item.id)}
+                        onChange={() => toggleOne(item.id)}
+                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-1.5 flex-1 text-xs">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h4 className="text-sm font-bold text-slate-900">{item.employeeName}</h4>
                     <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
@@ -366,6 +413,7 @@ export default function ResignationsView({
                       HR Exit Notes: &quot;{item.exitInterviewNotes}&quot;
                     </div>
                   )}
+                  </div>
                 </div>
 
                 {/* Review Actions */}
@@ -529,6 +577,23 @@ export default function ResignationsView({
           </div>
         </DialogContent>
       </Dialog>
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedIds.length}
+        moduleName="Resignation"
+        onClear={clearSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runBulkDelete({
+            moduleKey: "resignations",
+            onDeleted: (deletedIds) => {
+              setResignationsList((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
+      />
     </div>
   );
 }

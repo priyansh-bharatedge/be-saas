@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
 import {
   PhoneCall,
@@ -22,6 +23,9 @@ import {
   getSalesCallReportsAction,
 } from "@/lib/actions/sales-reports";
 import { toast } from "sonner";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 
 interface SalesReportsViewProps {
   initialReports: SerializedSalesCallReport[];
@@ -74,6 +78,18 @@ export default function SalesReportsView({
   todayStr,
   initialSummary,
 }: SalesReportsViewProps) {
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
+  const {
+    selectedIds: selectedReportIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleReportOne,
+    togglePageAll: toggleReportAll,
+    clearSelection: clearReportSelection,
+    getPageSelectionState: getReportSelectionState,
+    runBulkDelete: runReportBulkDelete,
+  } = useSuperAdminBulkSelect();
+
   const [reports, setReports] = useState<SerializedSalesCallReport[]>(initialReports);
   const [summary, setSummary] = useState(initialSummary);
   const [month, setMonth] = useState(initialMonth);
@@ -404,7 +420,22 @@ export default function SalesReportsView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-[#E7EAEF]/70 dark:bg-slate-800 text-slate-500 uppercase text-[11px] font-semibold">
-                <th className="py-3 px-4 rounded-l-xl">Report Date</th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center rounded-l-xl">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getReportSelectionState(filteredReports.map((r) => r.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getReportSelectionState(filteredReports.map((r) => r.id)).isAllPageSelected}
+                      onChange={() => toggleReportAll(filteredReports.map((r) => r.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
+                <th className={`py-3 px-4 ${isSuperAdmin ? "" : "rounded-l-xl"}`}>Report Date</th>
                 <th className="py-3 px-4">BDM Name</th>
                 <th className="py-3 px-4">Work Email</th>
                 <th className="py-3 px-4">Branch</th>
@@ -416,7 +447,7 @@ export default function SalesReportsView({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredReports.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 8 : 7} className="py-12 text-center text-slate-400">
                     {isPending
                       ? "Loading call reports..."
                       : "No sales talk-time snapshots recorded for this period."}
@@ -425,6 +456,16 @@ export default function SalesReportsView({
               ) : (
                 filteredReports.map((r) => (
                   <tr key={r.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                    {isSuperAdmin && (
+                      <td className="py-3.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedReportIds.includes(r.id)}
+                          onChange={() => toggleReportOne(r.id)}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="py-3.5 px-4 font-mono font-semibold text-slate-700 dark:text-slate-200">
                       {r.reportDate}
                     </td>
@@ -622,6 +663,23 @@ export default function SalesReportsView({
           </div>
         </DialogContent>
       </Dialog>
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedReportIds.length}
+        moduleName="Sales Call Report"
+        onClear={clearReportSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runReportBulkDelete({
+            moduleKey: "sales-reports",
+            onDeleted: (deletedIds) => {
+              setReports((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   Calendar as CalendarIcon,
   Download,
@@ -19,6 +20,9 @@ import { Button } from "@/components/ui/button";
 import AttendanceDetailModal from "@/components/attendance/AttendanceDetailModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   AttendanceRecordRow,
   getAttendanceReportAction,
@@ -68,9 +72,22 @@ export default function AttendanceReportView({
   const [startDate, setStartDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [endDate, setEndDate] = useState(() => new Date().toISOString().split("T")[0]);
 
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
-  const [selectedRecordIds, setSelectedRecordIds] = useState<string[]>([]);
+  const {
+    selectedIds: selectedRecordIds,
+    setSelectedIds: setSelectedRecordIds,
+    selectAllFiltered,
+    setSelectAllFiltered,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleAttendanceOne,
+    togglePageAll: toggleAttendanceAll,
+    clearSelection: clearAttendanceSelection,
+    getPageSelectionState: getAttendanceSelectionState,
+    runBulkDelete: runAttendanceBulkDelete,
+  } = useSuperAdminBulkSelect();
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [viewRecord, setViewRecord] = useState<AttendanceRecordRow | null>(null);
   const pageSize = 10;
@@ -363,12 +380,12 @@ export default function AttendanceReportView({
 
           {/* Export & Import Action Buttons */}
           <div className="flex items-center gap-2">
-            {selectedRecordIds.length > 0 && (
+            {isSuperAdmin && selectedRecordIds.length > 0 && (
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
-                <span>{selectedRecordIds.length} selected</span>
+                <span>{selectAllFiltered ? total : selectedRecordIds.length} selected</span>
                 <button
                   type="button"
-                  onClick={() => setSelectedRecordIds([])}
+                  onClick={clearAttendanceSelection}
                   className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
                 >
                   Clear
@@ -482,23 +499,24 @@ export default function AttendanceReportView({
             {/* Table Header: shaded row matching reference aesthetic */}
             <thead>
               <tr className="bg-[#E7EAEF]/60 rounded-xl text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                <th className="py-3.5 px-3 w-10 text-center rounded-l-xl">
-                  <input
-                    type="checkbox"
-                    checked={records.length > 0 && selectedRecordIds.length === records.length}
-                    onChange={() => {
-                      if (selectedRecordIds.length === records.length) {
-                        setSelectedRecordIds([]);
-                      } else {
-                        setSelectedRecordIds(records.map((r) => r.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3.5 px-3 w-10 text-center rounded-l-xl">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getAttendanceSelectionState(records.map((r) => r.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getAttendanceSelectionState(records.map((r) => r.id)).isAllPageSelected}
+                      onChange={() => toggleAttendanceAll(records.map((r) => r.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 {isSelfService ? (
                   <>
-                    <th className="py-3.5 px-3">Date</th>
+                    <th className={`py-3.5 px-3 ${isSuperAdmin ? "" : "rounded-l-xl"}`}>Date</th>
                     <th className="py-3.5 px-3">Clock-In Time</th>
                     <th className="py-3.5 px-3">Clock-Out Time</th>
                     <th className="py-3.5 px-3">Total Working Hours</th>
@@ -508,7 +526,7 @@ export default function AttendanceReportView({
                   </>
                 ) : (
                   <>
-                    <th className="py-3.5 px-3">Employee ID</th>
+                    <th className={`py-3.5 px-3 ${isSuperAdmin ? "" : "rounded-l-xl"}`}>Employee ID</th>
                     <th className="py-3.5 px-3">Staff Name</th>
                     <th className="py-3.5 px-3">Department & Role</th>
                     <th className="py-3.5 px-3">Clock-In Time</th>
@@ -526,7 +544,7 @@ export default function AttendanceReportView({
             <tbody className="divide-y divide-[#EAEFF4]/70">
               {records.length === 0 ? (
                 <tr>
-                  <td colSpan={isSelfService ? 8 : 10} className="py-12 text-center text-sm text-slate-400">
+                  <td colSpan={isSelfService ? (isSuperAdmin ? 8 : 7) : isSuperAdmin ? 10 : 9} className="py-12 text-center text-sm text-slate-400">
                     {isPending ? "Filtering records..." : "No attendance logs found for this filter criteria."}
                   </td>
                 </tr>
@@ -539,20 +557,16 @@ export default function AttendanceReportView({
                       key={r.id}
                       className="hover:bg-white/50 transition-colors text-xs text-slate-800"
                     >
-                      <td className="py-4 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={selectedRecordIds.includes(r.id)}
-                          onChange={() =>
-                            setSelectedRecordIds((prev) =>
-                              prev.includes(r.id)
-                                ? prev.filter((id) => id !== r.id)
-                                : [...prev, r.id]
-                            )
-                          }
-                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                        />
-                      </td>
+                      {isSuperAdmin && (
+                        <td className="py-4 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectAllFiltered || selectedRecordIds.includes(r.id)}
+                            onChange={() => toggleAttendanceOne(r.id)}
+                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                          />
+                        </td>
+                      )}
                       {isSelfService ? (
                         /* Date for Self Service */
                         <td className="py-4 pl-4 pr-3 font-medium text-slate-900">
@@ -775,6 +789,35 @@ export default function AttendanceReportView({
         onOpenChange={setIsImportOpen}
         moduleKey="attendance"
         onSuccess={() => window.location.reload()}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectAllFiltered ? total : selectedRecordIds.length}
+        pageCount={records.length}
+        totalFilteredCount={total}
+        isAllPageSelected={getAttendanceSelectionState(records.map((r) => r.id)).isAllPageSelected}
+        selectAllFiltered={selectAllFiltered}
+        onSelectAllFiltered={() => setSelectAllFiltered(true)}
+        moduleName="Attendance Log"
+        onClear={clearAttendanceSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runAttendanceBulkDelete({
+            moduleKey: "attendance",
+            filters: {
+              department: selectedDept,
+              status: selectedStatus,
+              search,
+              startDate,
+              endDate,
+            },
+            onDeleted: () => {
+              refetchData(currentPage);
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

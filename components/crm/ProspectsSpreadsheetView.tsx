@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   Table2,
   Plus,
@@ -33,6 +34,9 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
   SerializedProspectTab,
@@ -74,6 +78,18 @@ export default function ProspectsSpreadsheetView({
   canManageTabs,
   availableEmployees,
 }: ProspectsSpreadsheetViewProps) {
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
+  const {
+    selectedIds: selectedRowIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleRowOne,
+    togglePageAll: toggleRowAll,
+    clearSelection: clearRowSelection,
+    getPageSelectionState: getRowSelectionState,
+    runBulkDelete: runRowBulkDelete,
+  } = useSuperAdminBulkSelect();
+
   const [tabs, setTabs] = useState<SerializedProspectTab[]>(initialTabs);
   const [activeTab, setActiveTab] = useState<SerializedProspectTab | null>(initialActiveTab);
   const [activeSheet, setActiveSheet] = useState<SerializedProspectSheet | null>(initialActiveSheet);
@@ -621,6 +637,7 @@ export default function ProspectsSpreadsheetView({
 
           <BulkExportMenu
             moduleKey="prospects"
+            selectedIds={isSuperAdmin ? selectedRowIds : []}
             totalCount={rows.length}
             filters={{ sheetId: activeSheet?.id }}
             searchQuery={search}
@@ -656,6 +673,21 @@ export default function ProspectsSpreadsheetView({
             {/* Sticky Table Header */}
             <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-slate-700 font-bold text-[11px]">
               <tr>
+                {isSuperAdmin && (
+                  <th className="py-2.5 px-3 w-10 text-center bg-slate-200/80 border-r border-slate-300">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getRowSelectionState(filteredRows.map((r) => r.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getRowSelectionState(filteredRows.map((r) => r.id)).isAllPageSelected}
+                      onChange={() => toggleRowAll(filteredRows.map((r) => r.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-2.5 px-3 w-12 text-center bg-slate-200/80 border-r border-slate-300 text-slate-500 font-mono">
                   #
                 </th>
@@ -682,7 +714,7 @@ export default function ProspectsSpreadsheetView({
               {filteredRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={columns.length + 2}
+                    colSpan={columns.length + (isSuperAdmin ? 3 : 2)}
                     className="py-16 text-center text-slate-400 bg-slate-50/40"
                   >
                     <FileSpreadsheet className="h-8 w-8 mx-auto text-slate-300 mb-2" />
@@ -702,6 +734,19 @@ export default function ProspectsSpreadsheetView({
                         isConverted ? "bg-emerald-50/30" : ""
                       }`}
                     >
+                      {isSuperAdmin && (
+                        <td
+                          className="py-1 px-2 text-center bg-slate-50 border-r border-slate-200"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedRowIds.includes(row.id)}
+                            onChange={() => toggleRowOne(row.id)}
+                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                          />
+                        </td>
+                      )}
                       {/* Sticky Row Index */}
                       <td className="py-1 px-2 text-center bg-slate-50 border-r border-slate-200 text-slate-400 font-mono text-[10px]">
                         {rowIdx + 1}
@@ -1151,6 +1196,23 @@ export default function ProspectsSpreadsheetView({
         description="Are you sure you want to remove this row from the spreadsheet? This action cannot be reversed."
         confirmLabel="Delete Row"
         onConfirm={handleDeleteRowConfirm}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedRowIds.length}
+        moduleName="Prospect"
+        onClear={clearRowSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runRowBulkDelete({
+            moduleKey: "prospects",
+            onDeleted: (deletedIds) => {
+              setRows((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import {
   GitBranch,
   Search,
@@ -32,6 +33,9 @@ import OperationDetailModal from "@/components/crm/OperationDetailModal";
 import QualityAuditModal from "@/components/crm/QualityAuditModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   SerializedOperation,
   OperationMasterData,
@@ -89,9 +93,19 @@ export default function OperationsView({
   const [auditTarget, setAuditTarget] = useState<SerializedOperation | null>(null);
   const [isSubmittingAudit, setIsSubmittingAudit] = useState(false);
 
+  const router = useRouter();
+  const isSuperAdmin = useIsSuperAdmin();
   // Bulk Upload Modal
   const [isBulkOpen, setIsBulkOpen] = useState(false);
-  const [selectedOperationIds, setSelectedOperationIds] = useState<string[]>([]);
+  const {
+    selectedIds: selectedOperationIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleOperationOne,
+    togglePageAll: toggleOperationAll,
+    clearSelection: clearOperationSelection,
+    getPageSelectionState: getOperationSelectionState,
+    runBulkDelete: runOperationBulkDelete,
+  } = useSuperAdminBulkSelect();
 
   // Quick Action Pending
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
@@ -422,12 +436,12 @@ export default function OperationsView({
 
         {/* Export & Import Action Buttons */}
         <div className="flex items-center gap-2">
-          {selectedOperationIds.length > 0 && (
+          {isSuperAdmin && selectedOperationIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedOperationIds.length} selected</span>
               <button
                 type="button"
-                onClick={() => setSelectedOperationIds([])}
+                onClick={clearOperationSelection}
                 className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
               >
                 Clear
@@ -598,20 +612,21 @@ export default function OperationsView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 font-semibold uppercase tracking-wider text-[11px]">
-                <th className="py-3 px-3 w-10 text-center">
-                  <input
-                    type="checkbox"
-                    checked={filteredOperations.length > 0 && selectedOperationIds.length === filteredOperations.length}
-                    onChange={() => {
-                      if (selectedOperationIds.length === filteredOperations.length) {
-                        setSelectedOperationIds([]);
-                      } else {
-                        setSelectedOperationIds(filteredOperations.map((o) => o.id));
-                      }
-                    }}
-                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                  />
-                </th>
+                {isSuperAdmin && (
+                  <th className="py-3 px-3 w-10 text-center">
+                    <input
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate = getOperationSelectionState(filteredOperations.map((o) => o.id)).isIndeterminate;
+                        }
+                      }}
+                      type="checkbox"
+                      checked={getOperationSelectionState(filteredOperations.map((o) => o.id)).isAllPageSelected}
+                      onChange={() => toggleOperationAll(filteredOperations.map((o) => o.id))}
+                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3 px-4">Operation #</th>
                 <th className="py-3 px-4">Parent Deal & Company</th>
                 <th className="py-3 px-4">Service & Team Type</th>
@@ -627,7 +642,7 @@ export default function OperationsView({
             <tbody className="divide-y divide-slate-100">
               {filteredOperations.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-slate-400">
+                  <td colSpan={isSuperAdmin ? 11 : 10} className="py-12 text-center text-slate-400">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <GitBranch className="h-8 w-8 text-slate-300" />
                       <p className="font-semibold text-slate-600">No operations found</p>
@@ -648,20 +663,16 @@ export default function OperationsView({
                       key={op.id}
                       className="hover:bg-slate-50/60 transition-colors group"
                     >
-                      <td className="py-3 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={selectedOperationIds.includes(op.id)}
-                          onChange={() =>
-                            setSelectedOperationIds((prev) =>
-                              prev.includes(op.id)
-                                ? prev.filter((id) => id !== op.id)
-                                : [...prev, op.id]
-                            )
-                          }
-                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                        />
-                      </td>
+                      {isSuperAdmin && (
+                        <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedOperationIds.includes(op.id)}
+                            onChange={() => toggleOperationOne(op.id)}
+                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                          />
+                        </td>
+                      )}
                       {/* Operation Number */}
                       <td className="py-3 px-4">
                         <div className="font-mono font-bold text-slate-900 flex items-center gap-1.5">
@@ -922,6 +933,23 @@ export default function OperationsView({
         onOpenChange={setIsBulkOpen}
         moduleKey="operations"
         onSuccess={() => window.location.reload()}
+      />
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={isSuperAdmin}
+        selectedCount={selectedOperationIds.length}
+        moduleName="Internal Operations"
+        onClear={clearOperationSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runOperationBulkDelete({
+            moduleKey: "operations",
+            onDeleted: (deletedIds) => {
+              setOperations((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
       />
     </div>
   );

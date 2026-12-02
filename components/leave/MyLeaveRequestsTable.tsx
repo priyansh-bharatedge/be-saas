@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { LeaveType, ApprovalStatus } from "@prisma/client";
 import { Clock, CheckCircle2, XCircle, AlertCircle, MessageSquare, Edit2, Trash2, Lock, UploadCloud } from "lucide-react";
@@ -9,6 +9,9 @@ import EditLeaveModal from "./EditLeaveModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
+import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { cancelMyLeaveRequestAction } from "@/lib/actions/leave";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -41,7 +44,21 @@ interface MyLeaveRequestsTableProps {
 
 export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableProps) {
   const router = useRouter();
-  const [selectedLeaveIds, setSelectedLeaveIds] = useState<string[]>([]);
+  const isSuperAdmin = useIsSuperAdmin();
+  const [leaveRows, setLeaveRows] = useState<PersonalLeaveRequest[]>(requests);
+  useEffect(() => {
+    setLeaveRows(requests);
+  }, [requests]);
+
+  const {
+    selectedIds: selectedLeaveIds,
+    isDeleting: isBulkDeleting,
+    toggleOne: toggleLeaveOne,
+    togglePageAll: toggleLeaveAll,
+    clearSelection: clearLeaveSelection,
+    getPageSelectionState: getLeaveSelectionState,
+    runBulkDelete: runLeaveBulkDelete,
+  } = useSuperAdminBulkSelect();
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [editingRequest, setEditingRequest] = useState<PersonalLeaveRequest | null>(null);
   const [requestToCancel, setRequestToCancel] = useState<PersonalLeaveRequest | null>(null);
@@ -116,7 +133,7 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
     }
   };
 
-  if (requests.length === 0) {
+  if (leaveRows.length === 0) {
     return (
       <div className="text-center py-12 text-slate-400 text-sm">
         No leave applications on record yet. Use &quot;Apply for Leave&quot; above to submit your first request.
@@ -129,12 +146,12 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
       {/* Top Action Toolbar for Leaves */}
       <div className="relative z-20 flex items-center justify-between gap-3 pb-2">
         <div className="flex items-center gap-2">
-          {selectedLeaveIds.length > 0 && (
+          {isSuperAdmin && selectedLeaveIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedLeaveIds.length} selected</span>
               <button
                 type="button"
-                onClick={() => setSelectedLeaveIds([])}
+                onClick={clearLeaveSelection}
                 className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
               >
                 Clear
@@ -146,8 +163,8 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
         <div className="flex items-center gap-2">
           <BulkExportMenu
             moduleKey="leaves"
-            selectedIds={selectedLeaveIds}
-            totalCount={requests.length}
+            selectedIds={isSuperAdmin ? selectedLeaveIds : []}
+            totalCount={leaveRows.length}
           />
 
           <Button
@@ -167,21 +184,22 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-[#E7EAEF]/60 rounded-xl text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              <th className="py-3.5 px-3 w-10 text-center rounded-l-xl">
-                <input
-                  type="checkbox"
-                  checked={requests.length > 0 && selectedLeaveIds.length === requests.length}
-                  onChange={() => {
-                    if (selectedLeaveIds.length === requests.length) {
-                      setSelectedLeaveIds([]);
-                    } else {
-                      setSelectedLeaveIds(requests.map((r) => r.id));
-                    }
-                  }}
-                  className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                />
-              </th>
-              <th className="py-3.5 px-3">Category</th>
+              {isSuperAdmin && (
+                <th className="py-3.5 px-3 w-10 text-center rounded-l-xl">
+                  <input
+                    ref={(el) => {
+                      if (el) {
+                        el.indeterminate = getLeaveSelectionState(leaveRows.map((r) => r.id)).isIndeterminate;
+                      }
+                    }}
+                    type="checkbox"
+                    checked={getLeaveSelectionState(leaveRows.map((r) => r.id)).isAllPageSelected}
+                    onChange={() => toggleLeaveAll(leaveRows.map((r) => r.id))}
+                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                  />
+                </th>
+              )}
+              <th className={`py-3.5 px-3 ${isSuperAdmin ? "" : "rounded-l-xl"}`}>Category</th>
               <th className="py-3.5 px-3">Date Range</th>
               <th className="py-3.5 px-3">Duration</th>
               <th className="py-3.5 px-3">Tier 1: Team Leader</th>
@@ -191,26 +209,22 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
             </tr>
           </thead>
           <tbody className="divide-y divide-[#EAEFF4]/70">
-            {requests.map((r) => {
+            {leaveRows.map((r) => {
               const isPendingAndModifiable =
                 r.finalStatus === ApprovalStatus.PENDING && r.tlStatus === ApprovalStatus.PENDING;
 
               return (
                 <tr key={r.id} className="hover:bg-white/50 transition-colors text-xs text-slate-800">
-                  <td className="py-4 px-3 text-center">
-                    <input
-                      type="checkbox"
-                      checked={selectedLeaveIds.includes(r.id)}
-                      onChange={() =>
-                        setSelectedLeaveIds((prev) =>
-                          prev.includes(r.id)
-                            ? prev.filter((id) => id !== r.id)
-                            : [...prev, r.id]
-                        )
-                      }
-                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                    />
-                  </td>
+                  {isSuperAdmin && (
+                    <td className="py-4 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selectedLeaveIds.includes(r.id)}
+                        onChange={() => toggleLeaveOne(r.id)}
+                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                      />
+                    </td>
+                  )}
                   {/* Category & Reason */}
                   <td className="py-4 pl-4 pr-3">
                     <div className="flex items-center gap-1.5">
@@ -354,6 +368,23 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
           onOpenChange={setIsImportOpen}
           moduleKey="leaves"
           onSuccess={() => window.location.reload()}
+        />
+
+        <SuperAdminBulkActionBar
+          isSuperAdmin={isSuperAdmin}
+          selectedCount={selectedLeaveIds.length}
+          moduleName="Leave Request"
+          onClear={clearLeaveSelection}
+          isDeleting={isBulkDeleting}
+          onConfirmDelete={() =>
+            runLeaveBulkDelete({
+              moduleKey: "leaves",
+              onDeleted: (deletedIds) => {
+                setLeaveRows((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+                router.refresh();
+              },
+            })
+          }
         />
       </div>
       );

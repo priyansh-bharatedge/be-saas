@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { ArrowUpRight, Calendar, IndianRupee } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { BentoWeeklyRevenueDay } from "@/lib/actions/super-admin-bento";
@@ -8,64 +8,71 @@ import { formatCompactINR, formatINR } from "./bento-utils";
 
 interface WeeklyRevenueCardProps {
   timeline: BentoWeeklyRevenueDay[];
+  periodStartDate?: string;
+  periodEndDate?: string;
   onDateRangeChange?: (from: string, to: string) => void;
   className?: string;
 }
 
+function toIstDateStr(val?: string): string {
+  if (!val) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(val.trim())) return val.trim();
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
+}
+
 export function WeeklyRevenueCard({
   timeline,
+  periodStartDate,
+  periodEndDate,
   onDateRangeChange,
   className,
 }: WeeklyRevenueCardProps) {
-  // Local state for 7-day date inputs
-  const defaultFrom = timeline.length > 0 ? timeline[0].date : new Date().toISOString().slice(0, 10);
+  const defaultFrom =
+    toIstDateStr(periodStartDate) ||
+    (timeline.length > 0 ? timeline[0].date : toIstDateStr(new Date().toISOString()));
   const defaultTo =
-    timeline.length > 0
+    toIstDateStr(periodEndDate) ||
+    (timeline.length > 0
       ? timeline[timeline.length - 1].date
-      : new Date().toISOString().slice(0, 10);
+      : toIstDateStr(new Date().toISOString()));
 
   const [fromDate, setFromDate] = useState(defaultFrom);
   const [toDate, setToDate] = useState(defaultTo);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  // Compute maximum allowed To date: From + 6 days (max 7-day range)
-  const maxToDate = useMemo(() => {
-    if (!fromDate) return "";
-    const d = new Date(fromDate);
-    d.setDate(d.getDate() + 6);
-    return d.toISOString().slice(0, 10);
-  }, [fromDate]);
+  useEffect(() => {
+    const nextFrom =
+      toIstDateStr(periodStartDate) || (timeline.length > 0 ? timeline[0].date : "");
+    const nextTo =
+      toIstDateStr(periodEndDate) ||
+      (timeline.length > 0 ? timeline[timeline.length - 1].date : "");
+    if (nextFrom) setFromDate(nextFrom);
+    if (nextTo) setToDate(nextTo);
+    setHoveredIdx(null);
+  }, [periodStartDate, periodEndDate, timeline]);
 
   const handleFromChange = (newFrom: string) => {
     setFromDate(newFrom);
-    // If current toDate is beyond newFrom + 6 or before newFrom, clamp it
-    const dFrom = new Date(newFrom);
-    const dMax = new Date(newFrom);
-    dMax.setDate(dFrom.getDate() + 6);
-    const maxStr = dMax.toISOString().slice(0, 10);
-
     let nextTo = toDate;
-    if (toDate < newFrom || toDate > maxStr) {
-      nextTo = maxStr;
-      setToDate(maxStr);
+    if (nextTo && nextTo < newFrom) {
+      nextTo = newFrom;
+      setToDate(nextTo);
     }
-    if (onDateRangeChange) {
+    if (onDateRangeChange && newFrom && nextTo) {
       onDateRangeChange(newFrom, nextTo);
     }
   };
 
   const handleToChange = (newTo: string) => {
-    // Clamp to at most maxToDate
-    let clampedTo = newTo;
-    if (maxToDate && newTo > maxToDate) {
-      clampedTo = maxToDate;
+    let validTo = newTo;
+    if (fromDate && validTo < fromDate) {
+      validTo = fromDate;
     }
-    if (fromDate && clampedTo < fromDate) {
-      clampedTo = fromDate;
-    }
-    setToDate(clampedTo);
-    if (onDateRangeChange) {
-      onDateRangeChange(fromDate, clampedTo);
+    setToDate(validTo);
+    if (onDateRangeChange && fromDate && validTo) {
+      onDateRangeChange(fromDate, validTo);
     }
   };
 
@@ -73,7 +80,8 @@ export function WeeklyRevenueCard({
   const totalWeeklyRevenue = timeline.reduce((acc, d) => acc + d.amount, 0);
   const maxDayVal = Math.max(...timeline.map((d) => d.amount), 1);
   const peakIdx = timeline.findIndex((d) => d.isPeak);
-  const activeIdx = hoveredIdx !== null ? hoveredIdx : peakIdx !== -1 ? peakIdx : 3;
+  const fallbackIdx = Math.max(0, Math.min(timeline.length - 1, 3));
+  const activeIdx = hoveredIdx !== null ? hoveredIdx : peakIdx !== -1 ? peakIdx : fallbackIdx;
   const activeDay = timeline[activeIdx] || timeline[0];
 
   return (
@@ -83,12 +91,12 @@ export function WeeklyRevenueCard({
         className
       )}
     >
-      {/* Header with Title & Compact 7-day Date Range Picker */}
+      {/* Header with Title & Compact Date Range Picker */}
       <div>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-black text-slate-900 uppercase tracking-wider">
-              Weekly Revenue
+              Collections
             </span>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/60">
               Payment Records
@@ -100,7 +108,7 @@ export function WeeklyRevenueCard({
           </div>
         </div>
 
-        {/* Dynamic Compact From - To Selector (enforces max 7-day range) */}
+        {/* Dynamic Compact From - To Selector (synced to active period, customizable) */}
         <div className="mt-2 flex items-center gap-1.5 text-[11px] bg-slate-50/80 p-1.5 rounded-xl border border-slate-200/60">
           <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
           <div className="flex items-center gap-1 min-w-0">
@@ -110,7 +118,7 @@ export function WeeklyRevenueCard({
               value={fromDate}
               onChange={(e) => handleFromChange(e.target.value)}
               className="bg-transparent text-slate-800 font-bold text-[10px] outline-none cursor-pointer p-0"
-              title="From Date (starts 7-day range)"
+              title="Collection Start Date"
             />
           </div>
           <span className="text-slate-300">→</span>
@@ -120,10 +128,9 @@ export function WeeklyRevenueCard({
               type="date"
               value={toDate}
               min={fromDate}
-              max={maxToDate}
               onChange={(e) => handleToChange(e.target.value)}
               className="bg-transparent text-slate-800 font-bold text-[10px] outline-none cursor-pointer p-0"
-              title="To Date (max 7 days from start)"
+              title="Collection End Date"
             />
           </div>
         </div>
@@ -135,7 +142,7 @@ export function WeeklyRevenueCard({
               {formatINR(totalWeeklyRevenue)}
             </div>
             <div className="text-[10px] text-slate-400 font-medium">
-              Collected via live payment records
+              Verified collections &amp; deal receipts
             </div>
           </div>
           <div className="text-[10px] font-extrabold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200/50">
