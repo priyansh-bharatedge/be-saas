@@ -12,42 +12,10 @@ import {
 const db = new PrismaClient();
 
 /**
- * Editable mapping from ambiguous or abbreviated Zoho names (lowercased)
- * directly to a target Employee's workEmail in PostgreSQL.
- * Populate this dictionary after reviewing `--dry-run` output before `--commit`.
+ * Optional local email overrides keyed by lowercased Employee Key (or name).
+ * Primary source of truth is tab `4_Employee_Mapping` (`BE SAAS Work Email`).
  */
-export const EMPLOYEE_EMAIL_OVERRIDES: Record<string, string> = {
-  "ABHISHEK PRAJAPATI": "abhishek@bharat-edge.com",
-  "Abhi Prajapati": "abhishek@bharat-edge.com",
-  "Muliyashiya": "ajit@bharat-edge.com",
-  "Trivedi": "vraj@bharat-edge.com",
-
-  // Confirm which Sales account should own each first-name-only BDM:
-  "Abhishek": "abhishekr@bharat-edge.com",     // or "abhishekp@bharat-edge.com"
-  "abhishek": "abhishekr@bharat-edge.com",     // or "abhishekp@bharat-edge.com"
-  "Monika": "monika@bharat-edge.com",          // or "monikag@bharat-edge.com"
-  "Shubham": "shubhamj@bharat-edge.com",       // or "subham@bharat-edge.com"
-  "Rahul": "rahulandani@bharat-edge.com",      // or "rahuljain@bharat-edge.com"
-};
-
-/**
- * Canonical Zoho abbreviation -> full employee name normalization map (case-insensitive).
- */
-export const EMPLOYEE_CANONICAL_ALIASES: Record<string, string> = {
-  "pratham": "Pratham Chouhan",
-  "pratham kantilal chouhan": "Pratham Chouhan",
-  "sujal": "Sujal Patel",
-  "ankit": "Ankit Adarsh",
-  "vineet": "Vineet Goswami",
-  "hitesh": "Hitesh Sharad",
-  "abhi prajapati": "Abhishek Prajapati",
-  "shreya tolia": "Shreya Jatin Tolia",
-  "jatin rupwat": "Jatin Rupawat",
-  "charmi": "Charmi Tanna",
-  "muskan": "Muskan Jain",
-  "vrunda u fadadu": "Vrunda Fadadu",
-  "akash kushwaha": "Akash Kushwaha",
-};
+export const EMPLOYEE_EMAIL_OVERRIDES: Record<string, string> = {};
 
 interface DbEmployeeEntry {
   id: string;
@@ -58,132 +26,119 @@ interface DbEmployeeEntry {
   department: string;
 }
 
-interface RawDealRow {
-  rowNum: number;
-  stage: string;
-  bookingDate: string;
-  employee: string;
-  schema: string;
-  internalTeamType: string;
-  projectsAssignDate: string;
-  operationStages: string;
-  operationTl: string;
-  operationTm: string;
-  dealName: string;
-  companyName: string;
-  clientEmail: string;
-  clientPhone: string;
-  dprCreators: string;
-  dprDate: string;
-  dprStatus: string;
-  financeCreators: string;
-  financeDate: string;
-  financeStatus: string;
-  applicationSubmitters: string;
-  applicationDate: string;
-  applicationStatus: string;
-  idOfApplication: string;
-  password: string;
-  incubatorName: string;
+interface ExcelEmployeeMappingRow {
+  employeeKey: string;
+  zohoEmployeeId: string;
+  roles: string;
+  mentions: number;
+  workEmail: string;
+  employeeName: string;
+  mappingStatus: string;
+  notes: string;
 }
 
-interface RawOpRow {
-  rowNum: number;
-  recordId: string;
-  serviceName: string;
-  tag: string;
-  parentDealId: string;
-  parentDealName: string;
-  teamLeader: string;
-  teamMember: string;
-  caCs1: string;
-  caCs2: string;
-  teamType: string;
-  operationStage: string;
-  stages: string;
-  companyType: string;
-  afterAllocation: string;
-  docCollectionName: string;
-  docCollectionDate: string;
-  docCollectionStatus: string;
-  dprName: string;
-  dprDate: string;
-  dprStatus: string;
-  financeName: string;
-  financeDate: string;
-  financeStatus: string;
-  appSubName: string;
-  appSubDate: string;
-  appSubStatus: string;
-  portalUserId: string;
-  portalPassword: string;
-  appRegNumber: string;
-  nameAppName: string;
-  nameAppDate: string;
-  nameAppStatus: string;
-  nameAppApproved: string;
-  dscName: string;
-  dscDate: string;
-  dscStatus: string;
-  finalFilingName: string;
-  finalFilingDate: string;
-  finalFilingStatus: string;
-  boardResName: string;
-  boardResDate: string;
-  boardResStatus: string;
-  directorItrName: string;
-  directorItrDate: string;
-  directorItrStatus: string;
-  directorItrDocCol: string;
-  directorItrFileReq: string;
-}
-
-interface MergedChildOperation {
-  dealGroupKey: string;
-  serviceName: string;
-  normalizedServiceKey: string;
-  teamType: "Incorporation" | "Compliance" | "Funding" | "Certification" | "Digital Marketing";
-  beStage: OperationStage;
-  internalStage: string;
-  status: string;
-  projectAssignDate: Date | null;
-  tlName: string;
-  tmName: string;
-  caCs1Name: string;
-  caCs2Name: string;
-  applicationId: string | null;
-  applicationPassword: string | null;
-  incubatorName: string | null;
-  completionDate: Date | null;
-  workflowData: Record<string, any>;
-  sourceOrigin: "DEALS_ONLY" | "OPS_ONLY" | "MERGED";
-  involvedNames: string[];
-}
-
-interface ConsolidatedParentDeal {
-  groupKey: string;
-  dealNumber: string;
-  companyName: string;
-  companyUpper: string;
+interface ParentDealInput {
+  importDealRef: string;
+  primaryZohoDealId: string;
   bookingDateStr: string;
   bookingDate: Date | null;
-  dealNames: string[];
-  dealTitle: string;
+  dealName: string;
+  companyName: string;
+  companyUpper: string;
   clientName: string;
   clientEmail: string;
   clientPhone: string;
-  bdmName: string;
-  beDealStage: "Sales" | "Legal" | "Operation" | "Quality";
-  prismaStage: DealStage;
-  accountsStatus: string;
-  internalLegalStatus: LegalStatus;
-  isQualityPassed: boolean;
+  beSaasStage: string;
+  zohoStages: string;
+  legalStatusRaw: string;
+  bdmKey: string;
+  bdmZohoId: string;
+  bdmWorkEmail: string;
+  totalDealAmount: number;
+  amountWithoutGst: number;
+  gstAmount: number;
+  receivedAmount: number;
+  pendingAmount: number;
+  paymentStatus: string;
+  servicesCount: number;
+  childOpsCount: number;
+  servicesSummary: string;
+  notes: string;
+}
+
+interface SubformRowInput {
+  importDealRef: string;
+  zohoParentDealId: string;
+  companyName: string;
+  bookingDateStr: string;
+  serviceName: string;
+  normalizedServiceKey: string;
+  agreementAmount: number;
+  withoutGst: number;
+  gstAmount: number;
+  receivedAmount: number;
+  pendingAmount: number;
+  paymentType: string;
+  successFeesPct: string;
+  amountAfterDisbursement: string;
+  teamType: "Incorporation" | "Compliance" | "Funding" | "Certification" | "Digital Marketing";
+  internalLegalStatusRaw: string;
+  bdmKey: string;
+}
+
+interface ChildOperationInput {
+  importDealRef: string;
+  companyName: string;
+  bookingDateStr: string;
+  serviceName: string;
+  normalizedServiceKey: string;
+  teamType: "Incorporation" | "Compliance" | "Funding" | "Certification" | "Digital Marketing";
+  beOperationStage: string;
+  zohoOperationStage: string;
+  sentToQuality: boolean;
+  projectAssignDate: Date | null;
+  tlName: string;
+  tlEmail: string;
+  tmName: string;
+  tmEmail: string;
+  caCs1Name: string;
+  caCs2Name: string;
   companyType: string;
-  children: MergedChildOperation[];
+  docCollectionName: string;
+  docCollectionDate: string;
+  docCollectionStatus: string;
+  dprCreator: string;
+  dprDate: string;
+  dprStatus: string;
+  financeCreator: string;
+  financeDate: string;
+  financeStatus: string;
+  applicationSubmitter: string;
+  applicationDate: string;
+  applicationStatus: string;
+  applicationId: string | null;
+  applicationPassword: string | null;
+  registrationNumber: string;
+  incubatorName: string | null;
+  allAssignedStaffRaw: string;
+  bdmKeyParent: string;
+  dataSource: string;
 }
 
 function cleanStr(val: unknown): string {
   return String(val ?? "").replace(/\u00A0/g, " ").trim();
+}
+
+function round2(val: number): number {
+  return Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+}
+
+function toNum(val: unknown): number {
+  if (typeof val === "number") return Number.isFinite(val) ? round2(val) : 0;
+  const cleaned = cleanStr(val).replace(/[₹,\s]/g, "");
+  if (!cleaned) return 0;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? round2(n) : 0;
 }
 
 function parseExcelDate(val: unknown): Date | null {
@@ -215,23 +170,6 @@ function formatDateIso(d: Date | null): string {
   return d ? d.toISOString().split("T")[0] : "";
 }
 
-function extractCompanyFromDealName(dealName: string): string {
-  // Strip trailing (DL-xxxx) or (107847...) Zoho IDs and optional duplicate title suffix
-  let s = cleanStr(dealName);
-  s = s.replace(/\s*\((?:DL-\d+|\d{12,25})\)\s*$/i, "").trim();
-  // Remove second duplicated part if "Company - Contact" -> prefer part before " - " if non-empty
-  if (s.includes(" - ")) {
-    const firstPart = s.split(" - ")[0].trim();
-    if (firstPart) return firstPart;
-  }
-  return s;
-}
-
-function extractZohoDealId(text: string): string | null {
-  const m = cleanStr(text).match(/\((\d{15,25})\)/);
-  return m ? m[1] : null;
-}
-
 function normalizePhone10(raw: string): string {
   const digits = cleanStr(raw).replace(/\D/g, "");
   if (!digits) return "";
@@ -259,102 +197,128 @@ function mapTeamType(
   return "Funding";
 }
 
-function mapOperationStage(
-  rawOpStage: string,
-  rawQualityStages: string
-): { beStage: OperationStage; internalStage: string; status: string } {
-  const qs = cleanStr(rawQualityStages).toLowerCase();
-  const os = cleanStr(rawOpStage).toLowerCase();
+function mapLegalStatus(raw: string): LegalStatus {
+  const s = cleanStr(raw).toLowerCase();
+  if (s === "received" || s === "completed" || s === "executed") {
+    return LegalStatus.RECEIVED;
+  }
+  if (s.includes("progress") || s === "drafted" || s === "sent") {
+    return LegalStatus.IN_PROGRESS;
+  }
+  return LegalStatus.PENDING;
+}
 
-  if (qs === "quality" || os === "quality") {
-    return { beStage: OperationStage.QUALITY, internalStage: "Closed Won", status: "Approved" };
-  }
-  if (os.includes("stage 7") || os.includes("application submitted")) {
-    return { beStage: OperationStage.OPERATION, internalStage: "Closed Won", status: "Filed" };
-  }
-  if (os.includes("ineligible")) {
-    return { beStage: OperationStage.OPERATION, internalStage: "Ineligible", status: "Ineligible" };
-  }
-  if (os.includes("transfer")) {
-    return { beStage: OperationStage.OPERATION, internalStage: "Transfer", status: "Transfer" };
-  }
-  if (os.includes("stage 6")) {
-    return { beStage: OperationStage.OPERATION, internalStage: "Hold", status: "Hold" };
-  }
-  if (os.includes("stage 5")) {
-    return { beStage: OperationStage.OPERATION, internalStage: "Final Filing", status: "In-process" };
-  }
-  if (os.includes("stage 2") || os.includes("incorporation pending")) {
+function mapDealStage(beStage: string): {
+  beDealStage: "Sales" | "Legal" | "Operation" | "Quality";
+  prismaStage: DealStage;
+  accountsStatus: string;
+  isQualityPassed: boolean;
+} {
+  const s = cleanStr(beStage).toLowerCase();
+  if (s === "quality") {
     return {
-      beStage: OperationStage.OPERATION,
+      beDealStage: "Quality",
+      prismaStage: DealStage.CLOSED_WON,
+      accountsStatus: "QUALITY",
+      isQualityPassed: true,
+    };
+  }
+  if (s === "operation" || s === "operations") {
+    return {
+      beDealStage: "Operation",
+      prismaStage: DealStage.CLOSED_WON,
+      accountsStatus: "SENT_TO_OPERATION",
+      isQualityPassed: false,
+    };
+  }
+  if (s === "legal") {
+    return {
+      beDealStage: "Legal",
+      prismaStage: DealStage.CLOSED_WON,
+      accountsStatus: "SENT_TO_LEGAL",
+      isQualityPassed: false,
+    };
+  }
+  return {
+    beDealStage: "Sales",
+    prismaStage: DealStage.NEGOTIATION,
+    accountsStatus: "ACCOUNTS_VERIFIED",
+    isQualityPassed: false,
+  };
+}
+
+function mapChildOperationStatus(op: ChildOperationInput): {
+  stage: OperationStage;
+  internalStage: string;
+  status: string;
+} {
+  const internalStage = op.beOperationStage || "Doc Collection";
+  const zohoLower = op.zohoOperationStage.toLowerCase();
+  const stageLower = internalStage.toLowerCase();
+
+  if (op.sentToQuality) {
+    return {
+      stage: OperationStage.QUALITY,
+      internalStage: internalStage || "Closed Won",
+      status: "Approved",
+    };
+  }
+
+  if (stageLower === "closed won" || zohoLower.includes("stage 7") || zohoLower.includes("application submitted")) {
+    return {
+      stage: OperationStage.OPERATION,
+      internalStage: "Closed Won",
+      status: "Filed",
+    };
+  }
+  if (stageLower === "ineligible") {
+    return { stage: OperationStage.OPERATION, internalStage: "Ineligible", status: "Ineligible" };
+  }
+  if (stageLower === "transfer") {
+    return { stage: OperationStage.OPERATION, internalStage: "Transfer", status: "Transfer" };
+  }
+  if (stageLower === "hold") {
+    return { stage: OperationStage.OPERATION, internalStage: "Hold", status: "Hold" };
+  }
+  if (stageLower === "incorporation pending") {
+    return {
+      stage: OperationStage.OPERATION,
       internalStage: "Incorporation Pending",
       status: "Pending",
     };
   }
-  // Stage 1 / Document pending from client / Stage 3 / Stage 4 / blank
   return {
-    beStage: OperationStage.OPERATION,
-    internalStage: "Doc Collection",
+    stage: OperationStage.OPERATION,
+    internalStage,
     status: "In-process",
   };
 }
 
-function mapZohoDealStage(rawStage: string): "Sales" | "Legal" | "Operation" | "Quality" {
-  const s = cleanStr(rawStage).toLowerCase();
-  if (s === "quality") return "Quality";
-  if (s.includes("operation")) return "Operation";
-  if (s === "legal") return "Legal";
-  return "Sales";
-}
-
-function parseTagField(tagRaw: string): {
-  tm: string;
-  caCs1: string;
-  caCs2: string;
-} {
-  const result = { tm: "", caCs1: "", caCs2: "" };
-  const raw = cleanStr(tagRaw);
-  if (!raw) return result;
-
-  const segments = raw.split(",").map((s) => s.trim()).filter(Boolean);
-  for (const seg of segments) {
-    const tmMatch = seg.match(/^TM\s*:\s*(.+)$/i);
-    if (tmMatch) {
-      result.tm = tmMatch[1].trim();
-      continue;
-    }
-    const ca1Match = seg.match(/^CA\/CS\s*1\s*:\s*(.+)$/i);
-    if (ca1Match) {
-      result.caCs1 = ca1Match[1].trim();
-      continue;
-    }
-    const ca2Match = seg.match(/^CA\/CS\s*2\s*:\s*(.+)$/i);
-    if (ca2Match) {
-      result.caCs2 = ca2Match[1].trim();
-      continue;
-    }
-  }
-  return result;
-}
-
-function resolveFilePath(candidates: string[]): string {
+function resolveWorkbookPath(): string {
+  const candidates = [
+    "migration-data/November_2026_Complete_Import_Ready.xlsx",
+  ];
   for (const rel of candidates) {
     const abs = path.resolve(process.cwd(), rel);
     if (fs.existsSync(abs)) return abs;
   }
-  throw new Error(`Migration file not found. Checked: ${candidates.join(", ")}`);
+  throw new Error(`Migration workbook not found. Checked: ${candidates.join(", ")}`);
 }
 
-class EmployeeResolver {
+class WorkbookEmployeeResolver {
   private byEmail = new Map<string, DbEmployeeEntry>();
   private byFullName = new Map<string, DbEmployeeEntry[]>();
   private byFirstName = new Map<string, DbEmployeeEntry[]>();
+  private mappingByKey = new Map<string, ExcelEmployeeMappingRow>();
 
-  public resolvedLog = new Map<string, DbEmployeeEntry>();
-  public unresolvedNames = new Set<string>();
-  public ambiguousMap = new Map<string, DbEmployeeEntry[]>();
+  public mappingRows: ExcelEmployeeMappingRow[] = [];
+  public resolvedMappingRows: { key: string; emp: DbEmployeeEntry; source: string }[] = [];
+  public ambiguousMappingRows: { key: string; notes: string; candidates: string }[] = [];
+  public unresolvedMappingRows: { key: string; notes: string; roles: string }[] = [];
+  public adhocUnresolved = new Set<string>();
 
-  constructor(employees: DbEmployeeEntry[]) {
+  constructor(employees: DbEmployeeEntry[], excelMappings: ExcelEmployeeMappingRow[]) {
+    this.mappingRows = excelMappings;
     for (const emp of employees) {
       this.byEmail.set(emp.workEmail.toLowerCase().trim(), emp);
 
@@ -368,87 +332,117 @@ class EmployeeResolver {
         this.byFirstName.get(firstKey)!.push(emp);
       }
     }
+
+    for (const m of excelMappings) {
+      const k = m.employeeKey.toLowerCase().replace(/\s+/g, " ").trim();
+      if (k) this.mappingByKey.set(k, m);
+    }
+
+    this.auditExcelMappings();
   }
 
-  resolve(rawName?: string | null): DbEmployeeEntry | null {
-    const clean = cleanStr(rawName).replace(/\s+/g, " ");
-    if (!clean) return null;
+  private auditExcelMappings() {
+    for (const m of this.mappingRows) {
+      const keyLower = m.employeeKey.toLowerCase().replace(/\s+/g, " ").trim();
+      const overrideEmail = EMPLOYEE_EMAIL_OVERRIDES[keyLower];
+      const emailToTry = cleanStr(m.workEmail || overrideEmail).toLowerCase();
 
-    const lowerRaw = clean.toLowerCase();
+      if (emailToTry) {
+        const matched = this.byEmail.get(emailToTry);
+        if (matched) {
+          this.resolvedMappingRows.push({
+            key: m.employeeKey,
+            emp: matched,
+            source: overrideEmail ? "OVERRIDE" : "4_Employee_Mapping",
+          });
+          continue;
+        }
+        this.unresolvedMappingRows.push({
+          key: m.employeeKey,
+          notes: `Email "${emailToTry}" in 4_Employee_Mapping not found in PostgreSQL employees table`,
+          roles: m.roles,
+        });
+        continue;
+      }
 
-    // 1. Explicit email override dictionary
-    const overrideEmail = EMPLOYEE_EMAIL_OVERRIDES[lowerRaw];
+      // If BE SAAS Work Email is blank, inspect mapping notes / DB name matches to classify Ambiguous vs Unresolved
+      const notesLower = m.notes.toLowerCase();
+      if (notesLower.includes("pick ") || notesLower.includes("two ")) {
+        this.ambiguousMappingRows.push({
+          key: m.employeeKey,
+          notes: m.notes,
+          candidates: m.notes,
+        });
+      } else {
+        const cleanBase = m.employeeKey.replace(/\s*\(ID:\d+\)\s*/i, "").trim().toLowerCase();
+        const nameCandidates = this.byFullName.get(cleanBase) || this.byFirstName.get(cleanBase.split(" ")[0]);
+        if (nameCandidates && nameCandidates.length > 1) {
+          this.ambiguousMappingRows.push({
+            key: m.employeeKey,
+            notes: m.notes || "Multiple DB matches",
+            candidates: nameCandidates.map((c) => `${c.fullName} <${c.workEmail}>`).join(" | "),
+          });
+        } else {
+          this.unresolvedMappingRows.push({
+            key: m.employeeKey,
+            notes: m.notes || "Blank BE SAAS Work Email",
+            roles: m.roles,
+          });
+        }
+      }
+    }
+  }
+
+  resolve(keyOrName?: string | null, directEmail?: string | null): DbEmployeeEntry | null {
+    // 1. Direct email column on Tab 1 or Tab 3
+    const directLower = cleanStr(directEmail).toLowerCase();
+    if (directLower) {
+      const matched = this.byEmail.get(directLower);
+      if (matched) return matched;
+    }
+
+    const cleanKey = cleanStr(keyOrName).replace(/\s+/g, " ");
+    if (!cleanKey) return null;
+    const keyLower = cleanKey.toLowerCase();
+
+    // 2. Local override dictionary
+    const overrideEmail = EMPLOYEE_EMAIL_OVERRIDES[keyLower];
     if (overrideEmail) {
       const matched = this.byEmail.get(overrideEmail.toLowerCase().trim());
-      if (matched) {
-        this.resolvedLog.set(clean, matched);
-        return matched;
-      }
+      if (matched) return matched;
     }
 
-    // 2. Canonical Zoho alias expansion
-    const aliased = EMPLOYEE_CANONICAL_ALIASES[lowerRaw] || clean;
-    const aliasedLower = aliased.toLowerCase().trim();
-
-    // 2b. Check email override on aliased name too
-    const aliasedOverrideEmail = EMPLOYEE_EMAIL_OVERRIDES[aliasedLower];
-    if (aliasedOverrideEmail) {
-      const matched = this.byEmail.get(aliasedOverrideEmail.toLowerCase().trim());
-      if (matched) {
-        this.resolvedLog.set(clean, matched);
-        return matched;
+    // 3. Tab 4_Employee_Mapping lookup by Employee Key
+    const mapped = this.mappingByKey.get(keyLower);
+    if (mapped) {
+      if (mapped.workEmail) {
+        const matched = this.byEmail.get(mapped.workEmail.toLowerCase().trim());
+        if (matched) return matched;
       }
+      return null;
     }
 
-    // 3. Exact case-insensitive full name match
-    const fullMatches = this.byFullName.get(aliasedLower);
+    // 4. Fallback exact full-name or unambiguous first-name match in DB
+    const fullMatches = this.byFullName.get(keyLower);
     if (fullMatches && fullMatches.length === 1) {
-      this.resolvedLog.set(clean, fullMatches[0]);
       return fullMatches[0];
     }
-    if (fullMatches && fullMatches.length > 1) {
-      this.ambiguousMap.set(clean, fullMatches);
-      return null;
-    }
-
-    // 4. Unambiguous first-name match (when input is single token or aliased didn't match full)
-    const firstToken = aliasedLower.split(" ")[0];
-    const firstMatches = this.byFirstName.get(firstToken);
-    if (firstMatches && firstMatches.length === 1) {
-      this.resolvedLog.set(clean, firstMatches[0]);
+    const firstMatches = this.byFirstName.get(keyLower.split(" ")[0]);
+    if (!keyLower.includes(" ") && firstMatches && firstMatches.length === 1) {
       return firstMatches[0];
     }
-    if (firstMatches && firstMatches.length > 1) {
-      this.ambiguousMap.set(clean, firstMatches);
-      return null;
-    }
 
-    this.unresolvedNames.add(aliased);
+    this.adhocUnresolved.add(cleanKey);
     return null;
   }
 }
 
-function isEmptyAutoStub(op: RawOpRow): boolean {
-  const tag = parseTagField(op.tag);
-  const hasAnyPeople = Boolean(
-    op.teamLeader || op.teamMember || tag.tm || tag.caCs1 || tag.caCs2 || op.caCs1 || op.caCs2
-  );
-  const nameLower = op.serviceName.toLowerCase().trim();
-  return (
-    !hasAnyPeople &&
-    (nameLower === "business advisory" || nameLower === "resubmission")
-  );
-}
-
-function buildWorkflowData(params: {
-  teamType: "Incorporation" | "Compliance" | "Funding" | "Certification" | "Digital Marketing";
-  dealRow?: RawDealRow;
-  opRow?: RawOpRow;
-  resolver: EmployeeResolver;
-  tlId: string | null;
-  tmId: string | null;
-}): { workflowData: Record<string, any>; stageEmployeeIds: string[] } {
-  const { teamType, dealRow, opRow, resolver, tlId, tmId } = params;
+function buildWorkflowData(
+  op: ChildOperationInput,
+  resolver: WorkbookEmployeeResolver,
+  tlId: string | null,
+  tmId: string | null
+): { workflowData: Record<string, any>; stageEmployeeIds: string[] } {
   const stageEmployeeIds = new Set<string>();
 
   const resolveStageEmp = (name?: string | null): string => {
@@ -460,145 +454,133 @@ function buildWorkflowData(params: {
     return "";
   };
 
+  const docColEmpId = resolveStageEmp(op.docCollectionName) || tmId || tlId || "";
+  const dprEmpId = resolveStageEmp(op.dprCreator);
+  const finEmpId = resolveStageEmp(op.financeCreator);
+  const appEmpId = resolveStageEmp(op.applicationSubmitter);
+
   const wf: Record<string, any> = {
-    companyType: opRow?.companyType || "PVT LTD",
-    afterAllocation: opRow?.afterAllocation || "No",
+    companyType: op.companyType || "PVT LTD",
+    zohoOperationStage: op.zohoOperationStage || "",
+    dataSource: op.dataSource || "",
+    registrationNumber: op.registrationNumber || "",
   };
 
-  const docColEmpId = resolveStageEmp(opRow?.docCollectionName) || tmId || tlId || "";
-  const docColDate = opRow?.docCollectionDate || "";
-  const docColStatus = opRow?.docCollectionStatus || "Pending";
-
-  const dprEmpId = resolveStageEmp(opRow?.dprName || dealRow?.dprCreators);
-  const dprDate = opRow?.dprDate || dealRow?.dprDate || "";
-  const dprStatus = opRow?.dprStatus || dealRow?.dprStatus || "Pending";
-
-  const finEmpId = resolveStageEmp(opRow?.financeName || dealRow?.financeCreators);
-  const finDate = opRow?.financeDate || dealRow?.financeDate || "";
-  const finStatus = opRow?.financeStatus || dealRow?.financeStatus || "Pending";
-
-  const appEmpId = resolveStageEmp(opRow?.appSubName || dealRow?.applicationSubmitters);
-  const appDate = opRow?.appSubDate || dealRow?.applicationDate || "";
-  const appStatus = dealRow?.applicationStatus || opRow?.appSubStatus || "Pending";
-  const portalId = opRow?.portalUserId || dealRow?.idOfApplication || "";
-  const portalPassword = opRow?.portalPassword || dealRow?.password || "";
-  const registrationNumber = opRow?.appRegNumber || "";
-
-  if (teamType === "Funding") {
+  if (op.teamType === "Funding") {
     wf.docCollection = {
       employeeId: docColEmpId,
-      date: docColDate,
-      status: docColStatus,
+      date: op.docCollectionDate,
+      status: op.docCollectionStatus || "Pending",
     };
     wf.dprPitchDeck = {
       employeeId: dprEmpId,
-      date: dprDate,
-      status: dprStatus,
+      date: op.dprDate,
+      status: op.dprStatus || "Pending",
     };
     wf.finance = {
       employeeId: finEmpId,
-      date: finDate,
-      status: finStatus,
+      date: op.financeDate,
+      status: op.financeStatus || "Pending",
     };
     wf.applicationSubmission = {
       employeeId: appEmpId,
-      date: appDate,
-      status: appStatus,
-      portalId,
-      portalPassword,
-      registrationNumber,
+      date: op.applicationDate,
+      status: op.applicationStatus || "Pending",
+      portalId: op.applicationId || "",
+      portalPassword: op.applicationPassword || "",
+      registrationNumber: op.registrationNumber || "",
     };
-  } else if (teamType === "Certification") {
+  } else if (op.teamType === "Certification") {
     wf.docCollectionDsc = {
       employeeId: docColEmpId,
-      date: docColDate,
-      status: docColStatus,
+      date: op.docCollectionDate,
+      status: op.docCollectionStatus || "Pending",
     };
     wf.finalApplication = {
       employeeId: appEmpId,
-      date: appDate,
-      status: appStatus,
+      date: op.applicationDate,
+      status: op.applicationStatus || "Pending",
     };
-    if (portalId || portalPassword || registrationNumber) {
+    if (op.applicationId || op.applicationPassword || op.registrationNumber) {
       wf.applicationSubmission = {
         employeeId: appEmpId,
-        date: appDate,
-        status: appStatus,
-        portalId,
-        portalPassword,
-        registrationNumber,
+        date: op.applicationDate,
+        status: op.applicationStatus || "Pending",
+        portalId: op.applicationId || "",
+        portalPassword: op.applicationPassword || "",
+        registrationNumber: op.registrationNumber || "",
       };
     }
-  } else if (teamType === "Incorporation") {
+  } else if (op.teamType === "Incorporation") {
     wf.docCollection = {
       employeeId: docColEmpId,
-      date: docColDate,
-      status: docColStatus,
+      date: op.docCollectionDate,
+      status: op.docCollectionStatus || "Pending",
     };
     wf.nameApplication = {
-      employeeId: resolveStageEmp(opRow?.nameAppName),
-      approvedName: opRow?.nameAppApproved || "",
-      date: opRow?.nameAppDate || "",
-      status: opRow?.nameAppStatus || "In-process",
+      employeeId: "",
+      approvedName: "",
+      date: "",
+      status: "In-process",
       resubmissions: [],
     };
     wf.dscCreation = {
-      employeeId: resolveStageEmp(opRow?.dscName),
-      date: opRow?.dscDate || "",
-      status: opRow?.dscStatus || "Pending",
+      employeeId: dprEmpId || docColEmpId,
+      date: op.dprDate,
+      status: op.dprStatus || "Pending",
     };
     wf.finalFiling = {
-      employeeId: resolveStageEmp(opRow?.finalFilingName),
-      date: opRow?.finalFilingDate || "",
-      status: opRow?.finalFilingStatus || "Pending",
+      employeeId: appEmpId,
+      date: op.applicationDate,
+      status: op.applicationStatus || "Pending",
       resubmissions: [],
     };
     wf.boardResolution = {
-      employeeId: resolveStageEmp(opRow?.boardResName),
-      date: opRow?.boardResDate || "",
-      status: opRow?.boardResStatus || "Pending",
+      employeeId: finEmpId,
+      date: op.financeDate,
+      status: op.financeStatus || "Pending",
     };
-  } else if (teamType === "Compliance") {
+  } else if (op.teamType === "Compliance") {
     wf.docCollection = {
       employeeId: docColEmpId,
-      date: docColDate,
-      status: docColStatus,
+      date: op.docCollectionDate,
+      status: op.docCollectionStatus || "Pending",
     };
     wf.directorItr = {
-      employeeId: resolveStageEmp(opRow?.directorItrName),
-      date: opRow?.directorItrDate || "",
-      status: opRow?.directorItrStatus || "Pending",
-      fileRequired: opRow?.directorItrFileReq || "Yes",
-      docCollection: opRow?.directorItrDocCol || "Pending",
+      employeeId: appEmpId,
+      date: op.applicationDate,
+      status: op.applicationStatus || "Pending",
+      fileRequired: "Yes",
+      docCollection: op.docCollectionStatus || "Pending",
     };
     wf.accounting = {
-      employeeId: resolveStageEmp(opRow?.nameAppName),
-      date: opRow?.nameAppDate || "",
-      status: opRow?.nameAppStatus || "Pending",
-      docCollection: "Pending",
+      employeeId: dprEmpId,
+      date: op.dprDate,
+      status: op.dprStatus || "Pending",
+      docCollection: op.docCollectionStatus || "Pending",
     };
     wf.audit = {
-      employeeId: resolveStageEmp(opRow?.boardResName),
-      date: opRow?.boardResDate || "",
-      status: opRow?.boardResStatus || "Pending",
-      docCollection: "Pending",
+      employeeId: finEmpId,
+      date: op.financeDate,
+      status: op.financeStatus || "Pending",
+      docCollection: op.docCollectionStatus || "Pending",
     };
     wf.companyItr = {
-      employeeId: resolveStageEmp(opRow?.directorItrName),
-      date: opRow?.directorItrDate || "",
-      status: opRow?.directorItrStatus || "Pending",
+      employeeId: appEmpId,
+      date: op.applicationDate,
+      status: op.applicationStatus || "Pending",
     };
   } else {
     wf.serviceScope = {
       employeeId: docColEmpId,
-      date: docColDate,
-      status: docColStatus,
+      date: op.docCollectionDate,
+      status: op.docCollectionStatus || "Pending",
       serviceTrack: "Website",
     };
     wf.executionTracker = {
       employeeId: appEmpId,
-      date: appDate,
-      status: appStatus,
+      date: op.applicationDate,
+      status: op.applicationStatus || "Pending",
     };
     wf.socialMediaCalendar = [];
   }
@@ -610,22 +592,32 @@ async function main() {
   const args = new Set(process.argv.slice(2));
   const isCommit = args.has("--commit");
   const isDryRun = !isCommit || args.has("--dry-run");
+  const replaceNov26 = args.has("--replace-nov26");
   const allowUnmapped = args.has("--allow-unmapped");
 
-  const dealsFilePath = resolveFilePath([
-    "migration-data/Deals_2026_12_01_2.xlsx",
-    "migration-data/Deals_2026_12_01.xlsx",
-  ]);
-  const opsFilePath = resolveFilePath([
-    "migration-data/Operation_Internal_CRM_2026_12_01.xlsx",
-  ]);
+  const workbookPath = resolveWorkbookPath();
+  console.log(
+    `\n=== BharatEdge November 2026 Re-Importer (${isDryRun ? "DRY-RUN" : "COMMIT"}${
+      replaceNov26 ? " | --replace-nov26" : ""
+    }) ===`
+  );
+  console.log(`Workbook: ${workbookPath}`);
 
-  console.log(`\n=== BharatEdge November 2026 Migration (${isDryRun ? "DRY-RUN" : "COMMIT"}) ===`);
-  console.log(`Deals file: ${dealsFilePath}`);
-  console.log(`Ops file:   ${opsFilePath}`);
+  const wb = XLSX.readFile(workbookPath);
+  const requiredTabs = [
+    "1_Parent_Deals",
+    "2_Deal_Services_Subform",
+    "3_Internal_Operations",
+    "4_Employee_Mapping",
+  ];
+  for (const tab of requiredTabs) {
+    if (!wb.Sheets[tab]) {
+      throw new Error(`Required worksheet "${tab}" missing from ${workbookPath}`);
+    }
+  }
 
-  // 1. Load DB lookup maps once at startup
-  const [dbEmployees, dbServices] = await Promise.all([
+  // 1. Load live DB lookup maps + check existing NOV26 import records
+  const [dbEmployees, dbServices, existingNovDeals] = await Promise.all([
     db.employee.findMany({
       select: {
         id: true,
@@ -638,9 +630,52 @@ async function main() {
     db.service.findMany({
       select: { id: true, name: true, minimumPrice: true },
     }),
+    db.deal.findMany({
+      where: {
+        OR: [
+          { dealNumber: { startsWith: "NOV26-" } },
+          { notes: { contains: "Zoho Nov-2026 Migration" } },
+          { notes: { contains: "Nov-2026 Import" } },
+        ],
+      },
+      select: { id: true, dealNumber: true },
+    }),
   ]);
 
-  const resolver = new EmployeeResolver(
+  const existingNovDealIds = existingNovDeals.map((d) => d.id);
+  const [existingNovSubformCount, existingNovOpsCount] = await Promise.all([
+    existingNovDealIds.length > 0
+      ? db.dealService.count({ where: { dealId: { in: existingNovDealIds } } })
+      : Promise.resolve(0),
+    db.internalOperation.count({
+      where: {
+        OR: [
+          ...(existingNovDealIds.length > 0 ? [{ dealId: { in: existingNovDealIds } }] : []),
+          { operationNumber: { startsWith: "OP-NOV26-" } },
+        ],
+      },
+    }),
+  ]);
+
+  // 2. Parse 4_Employee_Mapping
+  const rawEmpMappings = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+    wb.Sheets["4_Employee_Mapping"],
+    { defval: "" }
+  );
+  const excelMappings: ExcelEmployeeMappingRow[] = rawEmpMappings
+    .map((r) => ({
+      employeeKey: cleanStr(r["Employee Key (Matches Tabs 1 & 3)"]),
+      zohoEmployeeId: cleanStr(r["Zoho Employee ID"]),
+      roles: cleanStr(r["Roles in Nov Data"]),
+      mentions: Number(r["Mentions"] || 0),
+      workEmail: cleanStr(r["BE SAAS Work Email"]).toLowerCase(),
+      employeeName: cleanStr(r["BE SAAS Employee Name"]),
+      mappingStatus: cleanStr(r["Mapping Status"]),
+      notes: cleanStr(r["Notes / Action"]),
+    }))
+    .filter((m) => m.employeeKey);
+
+  const resolver = new WorkbookEmployeeResolver(
     dbEmployees.map((e) => ({
       id: e.id,
       firstName: e.firstName,
@@ -648,7 +683,8 @@ async function main() {
       fullName: `${e.firstName} ${e.lastName}`.replace(/\s+/g, " ").trim(),
       workEmail: e.workEmail,
       department: e.department,
-    }))
+    })),
+    excelMappings
   );
 
   const serviceCatalogMap = new Map<
@@ -663,593 +699,300 @@ async function main() {
     });
   }
 
-  // 2. Parse Excel Sheets
-  const rawDealsJson = XLSX.utils.sheet_to_json<Record<string, any>>(
-    XLSX.readFile(dealsFilePath).Sheets["Sheet0"],
+  // 3. Parse 1_Parent_Deals
+  const rawParentDeals = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+    wb.Sheets["1_Parent_Deals"],
     { defval: "" }
   );
-  const rawOpsJson = XLSX.utils.sheet_to_json<Record<string, any>>(
-    XLSX.readFile(opsFilePath).Sheets["Sheet0"],
-    { defval: "" }
-  );
-
-  const dealRows: RawDealRow[] = rawDealsJson.map((r, idx) => {
-    const dealName = cleanStr(r["Deal Name"]);
-    let companyName = cleanStr(r["Company name"]);
-    if (!companyName) {
-      companyName = extractCompanyFromDealName(dealName);
-    }
-
-    let schema = cleanStr(r["Schema"]);
-    if (!schema && dealName.toUpperCase().includes("KADAM SADI CENTER")) {
-      schema = "GUJARAT SAMRIDDHI YOJANA";
-    }
-
-    return {
-      rowNum: idx + 2,
-      stage: cleanStr(r["Stage"]),
-      bookingDate: formatDateIso(parseExcelDate(r["Booking date"])) || cleanStr(r["Booking date"]),
-      employee: cleanStr(r["Employee"]),
-      schema,
-      internalTeamType: cleanStr(r["Internal team type"]),
-      projectsAssignDate:
-        formatDateIso(parseExcelDate(r["Projects assign date"])) ||
-        cleanStr(r["Projects assign date"]),
-      operationStages: cleanStr(r["Operation stages"]),
-      operationTl: cleanStr(r["Operation team leader"]),
-      operationTm: cleanStr(r["Operation team member"]),
-      dealName,
-      companyName,
-      clientEmail: cleanStr(r["Client Email address"]).toLowerCase(),
-      clientPhone: normalizePhone10(cleanStr(r["Client contact detail"])),
-      dprCreators: cleanStr(r["DPR creators"]),
-      dprDate: formatDateIso(parseExcelDate(r["DPR date"])) || cleanStr(r["DPR date"]),
-      dprStatus: cleanStr(r["DPR status"]),
-      financeCreators: cleanStr(r["Finance creators"]),
-      financeDate: formatDateIso(parseExcelDate(r["Finance date"])) || cleanStr(r["Finance date"]),
-      financeStatus: cleanStr(r["Finance status"]),
-      applicationSubmitters: cleanStr(r["Application submitters"]),
-      applicationDate:
-        formatDateIso(parseExcelDate(r["Application date"])) || cleanStr(r["Application date"]),
-      applicationStatus: cleanStr(r["Application status"]),
-      idOfApplication: cleanStr(r["ID of application"]),
-      password: cleanStr(r["Password"]),
-      incubatorName: cleanStr(r["Incubator name"]),
-    };
-  });
-
-  const opRows: RawOpRow[] = rawOpsJson.map((r, idx) => ({
-    rowNum: idx + 2,
-    recordId: cleanStr(r["Record Id"]),
-    serviceName: cleanStr(r["{0} Name"]),
-    tag: cleanStr(r["Tag"]),
-    parentDealId: cleanStr(r["Parent Record / Deal.id"]).replace(/^zcrm_/i, ""),
-    parentDealName: cleanStr(r["Parent Record / Deal"]),
-    teamLeader: cleanStr(r["Team Leader (TL)"]),
-    teamMember: cleanStr(r["Team Member (TM)"]),
-    caCs1: cleanStr(r["CA/CS 1"]),
-    caCs2: cleanStr(r["CA/CS 2"]),
-    teamType: cleanStr(r["Team Type"]),
-    operationStage: cleanStr(r["Operation Stage"]),
-    stages: cleanStr(r["Stages"]),
-    companyType: cleanStr(r["Company Type"]),
-    afterAllocation: cleanStr(r["After Allocation Workflow"]),
-    docCollectionName: cleanStr(r["Doc collection name-I/C"]),
-    docCollectionDate:
-      formatDateIso(parseExcelDate(r["Doc collection Date-I/C"])) ||
-      cleanStr(r["Doc collection Date-I/C"]),
-    docCollectionStatus: cleanStr(r["Doc collection status-I/C"]),
-    dprName: cleanStr(r["DPR / Pitch deck creation/INC name"]),
-    dprDate:
-      formatDateIso(parseExcelDate(r["DPR / Pitch deck creation/INC Date"])) ||
-      cleanStr(r["DPR / Pitch deck creation/INC Date"]),
-    dprStatus: cleanStr(r["DPR / Pitch deck creation/INC status"]),
-    financeName: cleanStr(r["Finance / Projected Financials/Form 3 name-I/C"]),
-    financeDate:
-      formatDateIso(parseExcelDate(r["Finance / Projected Financials/Form 3 Date-I/C"])) ||
-      cleanStr(r["Finance / Projected Financials/Form 3 Date-I/C"]),
-    financeStatus: cleanStr(r["Finance / Projected Financials/Form 3 Status-I/C"]),
-    appSubName: cleanStr(r["Application submission/LLP agreement preparation name"]),
-    appSubDate:
-      formatDateIso(
-        parseExcelDate(r["Application submission  Submission/LLP agreement preparation Date"])
-      ) || cleanStr(r["Application submission  Submission/LLP agreement preparation Date"]),
-    appSubStatus: cleanStr(r["Application submission/LLP agreement preparation status"]),
-    portalUserId: cleanStr(r["Application submission Portal User ID"]),
-    portalPassword: cleanStr(r["Application submission Portal Password"]),
-    appRegNumber: cleanStr(r["Application registration number"]),
-    nameAppName: cleanStr(r["Name Application/Accounting name"]),
-    nameAppDate:
-      formatDateIso(parseExcelDate(r["Name Application/Accounting date"])) ||
-      cleanStr(r["Name Application/Accounting date"]),
-    nameAppStatus: cleanStr(r["Name Application/Accounting status"]),
-    nameAppApproved: cleanStr(r["Name Application approved name"]),
-    dscName: cleanStr(r["DSC Creation name"]),
-    dscDate: formatDateIso(parseExcelDate(r["DSC Creation Date"])) || cleanStr(r["DSC Creation Date"]),
-    dscStatus: cleanStr(r["DSC Creation status"]),
-    finalFilingName: cleanStr(r["Final Filing name"]),
-    finalFilingDate:
-      formatDateIso(parseExcelDate(r["Final Filing Date"])) || cleanStr(r["Final Filing Date"]),
-    finalFilingStatus: cleanStr(r["Final Filing status"]),
-    boardResName: cleanStr(r["Board Resolution/Audit name"]),
-    boardResDate:
-      formatDateIso(parseExcelDate(r["Board Resolution/Audit Date"])) ||
-      cleanStr(r["Board Resolution/Audit Date"]),
-    boardResStatus: cleanStr(r["Board Resolution/Audit status"]),
-    directorItrName: cleanStr(r["Director ITR/Company ITR name"]),
-    directorItrDate:
-      formatDateIso(parseExcelDate(r["Director ITR/Company ITR Date"])) ||
-      cleanStr(r["Director ITR/Company ITR Date"]),
-    directorItrStatus: cleanStr(r["Director ITR/Company ITR status"]),
-    directorItrDocCol: cleanStr(r["Director ITR Doc collection"]),
-    directorItrFileReq: cleanStr(r["Director ITR File required"]),
-  }));
-
-  // 3. Group Flat Deals into Consolidated Parent Deals by (UPPER(Company Name) + Booking Date)
-  const groupedDealsMap = new Map<string, RawDealRow[]>();
-  const duplicateRowWarnings: string[] = [];
-
-  for (const row of dealRows) {
-    const compUpper = row.companyName.toUpperCase().replace(/\s+/g, " ").trim();
-    const key = `${compUpper}::${row.bookingDate}`;
-    if (!groupedDealsMap.has(key)) {
-      groupedDealsMap.set(key, []);
-    }
-    groupedDealsMap.get(key)!.push(row);
-  }
-
-  // Index Parent Deal Groups by Deal Name & 19-digit Zoho Deal ID for Operation_Internal_CRM matching
-  const dealNameToGroupKey = new Map<string, string>();
-  const dealIdToGroupKey = new Map<string, string>();
-
-  for (const [groupKey, rows] of groupedDealsMap.entries()) {
-    for (const r of rows) {
-      if (r.dealName) {
-        dealNameToGroupKey.set(r.dealName.toLowerCase(), groupKey);
-        const zId = extractZohoDealId(r.dealName);
-        if (zId) dealIdToGroupKey.set(zId, groupKey);
-      }
-    }
-  }
-
-  // Match Operation_Internal_CRM rows against November Parent Deals
-  const opsByGroupKey = new Map<string, RawOpRow[]>();
-  let skippedBlankParentOps = 0;
-  let skippedOutOfMonthOps = 0;
-  let unmatchedWithActiveWork = 0;
-  let matchedOpsCount = 0;
-
-  for (const op of opRows) {
-    if (!op.parentDealName) {
-      skippedBlankParentOps++;
-      continue;
-    }
-
-    const groupKey =
-      dealNameToGroupKey.get(op.parentDealName.toLowerCase()) ||
-      (op.parentDealId ? dealIdToGroupKey.get(op.parentDealId) : undefined);
-
-    if (!groupKey) {
-      skippedOutOfMonthOps++;
-      const tag = parseTagField(op.tag);
-      if (op.teamLeader || op.teamMember || tag.tm || tag.caCs1 || tag.caCs2) {
-        unmatchedWithActiveWork++;
-      }
-      continue;
-    }
-
-    matchedOpsCount++;
-    if (!opsByGroupKey.has(groupKey)) opsByGroupKey.set(groupKey, []);
-    opsByGroupKey.get(groupKey)!.push(op);
-  }
-
-  // Sort Parent Deal Groups deterministically for NOV26-001..N numbering
-  const sortedGroupEntries = Array.from(groupedDealsMap.entries()).sort(([a], [b]) =>
-    a.localeCompare(b)
-  );
-
-  const consolidatedDeals: ConsolidatedParentDeal[] = [];
-
-  for (let gIdx = 0; gIdx < sortedGroupEntries.length; gIdx++) {
-    const [groupKey, rows] = sortedGroupEntries[gIdx];
-    const dealNumber = `NOV26-${String(gIdx + 1).padStart(3, "0")}`;
-
-    // Backfill BDM across sibling rows
-    const bdmName = rows.find((r) => r.employee)?.employee || "";
-    const firstRow = rows[0];
-    const companyUpper = firstRow.companyName.toUpperCase().replace(/\s+/g, " ").trim();
-    const clientEmail = rows.find((r) => r.clientEmail)?.clientEmail || "";
-    const clientPhone = rows.find((r) => r.clientPhone)?.clientPhone || "";
-
-    // Infer contact/client display name cleanly
-    let clientName = firstRow.companyName;
-    for (const r of rows) {
-      const parts = r.dealName.replace(/\s*\([^)]*\)\s*$/g, "").split(" - ");
-      if (parts.length >= 2 && parts[1].trim() && !parts[1].trim().startsWith("QT-")) {
-        clientName = parts[1].trim();
-        break;
-      }
-    }
-
-    // Determine Parent Deal Stage (Quality only if ALL rows are Quality; else Operation if any Operation; else Legal; else Sales)
-    const mappedDealRowStages = rows.map((r) => mapZohoDealStage(r.stage));
-    const matchedOpsForDeal = opsByGroupKey.get(groupKey) || [];
-    const hasQualityOp = matchedOpsForDeal.some((o) => o.stages.toLowerCase() === "quality");
-
-    let beDealStage: "Sales" | "Legal" | "Operation" | "Quality";
-    if (mappedDealRowStages.every((s) => s === "Quality")) {
-      beDealStage = "Quality";
-    } else if (
-      mappedDealRowStages.some((s) => s === "Operation" || s === "Quality") ||
-      matchedOpsForDeal.length > 0
-    ) {
-      beDealStage =
-        hasQualityOp && mappedDealRowStages.every((s) => s === "Quality")
-          ? "Quality"
-          : "Operation";
-    } else if (mappedDealRowStages.some((s) => s === "Legal")) {
-      beDealStage = "Legal";
-    } else {
-      beDealStage = "Sales";
-    }
-
-    const prismaStage =
-      beDealStage === "Sales" ? DealStage.NEGOTIATION : DealStage.CLOSED_WON;
-    const accountsStatus =
-      beDealStage === "Quality"
-        ? "QUALITY"
-        : beDealStage === "Operation"
-          ? "SENT_TO_OPERATION"
-          : beDealStage === "Legal"
-            ? "SENT_TO_LEGAL"
-            : "ACCOUNTS_VERIFIED";
-    const internalLegalStatus =
-      beDealStage === "Operation" || beDealStage === "Quality"
-        ? LegalStatus.RECEIVED
-        : beDealStage === "Legal"
-          ? LegalStatus.IN_PROGRESS
-          : LegalStatus.PENDING;
-
-    // Collect Deal-side service rows & detect exact duplicates inside Deals sheet
-    const dealServiceMap = new Map<string, RawDealRow>();
-    const dealRowsByServiceSig = new Map<string, number>();
-
-    for (const r of rows) {
-      if (!r.schema) continue;
-      const sKey = normalizeServiceKey(r.schema);
-      dealRowsByServiceSig.set(sKey, (dealRowsByServiceSig.get(sKey) || 0) + 1);
-      if (!dealServiceMap.has(sKey)) {
-        dealServiceMap.set(sKey, r);
-      } else {
-        // Merge if sibling duplicate has richer TL/TM/app fields
-        const prev = dealServiceMap.get(sKey)!;
-        dealServiceMap.set(sKey, {
-          ...prev,
-          operationTl: prev.operationTl || r.operationTl,
-          operationTm: prev.operationTm || r.operationTm,
-          dprCreators: prev.dprCreators || r.dprCreators,
-          dprDate: prev.dprDate || r.dprDate,
-          dprStatus: prev.dprStatus || r.dprStatus,
-          financeCreators: prev.financeCreators || r.financeCreators,
-          financeDate: prev.financeDate || r.financeDate,
-          financeStatus: prev.financeStatus || r.financeStatus,
-          applicationSubmitters: prev.applicationSubmitters || r.applicationSubmitters,
-          applicationDate: prev.applicationDate || r.applicationDate,
-          applicationStatus: prev.applicationStatus || r.applicationStatus,
-          idOfApplication: prev.idOfApplication || r.idOfApplication,
-          password: prev.password || r.password,
-          incubatorName: prev.incubatorName || r.incubatorName,
-          projectsAssignDate: prev.projectsAssignDate || r.projectsAssignDate,
-        });
-      }
-    }
-
-    for (const [sKey, count] of dealRowsByServiceSig.entries()) {
-      if (count > 1) {
-        duplicateRowWarnings.push(
-          `${firstRow.companyName} (${firstRow.bookingDate}): ${count} identical/duplicate Deals rows for "${sKey}" merged into 1 child record`
-        );
-      }
-    }
-
-    // Collect Ops-side rows for this Parent Deal
-    const opsServiceMap = new Map<string, RawOpRow>();
-    const nonStubOps = matchedOpsForDeal.filter((o) => o.serviceName);
-    const hasNamedRealService =
-      dealServiceMap.size > 0 || nonStubOps.some((o) => !isEmptyAutoStub(o));
-
-    for (const op of nonStubOps) {
-      if (hasNamedRealService && isEmptyAutoStub(op)) {
-        continue;
-      }
-      const sKey = normalizeServiceKey(op.serviceName);
-      if (!opsServiceMap.has(sKey)) {
-        opsServiceMap.set(sKey, op);
-      } else {
-        const prev = opsServiceMap.get(sKey)!;
-        const prevScore =
-          (prev.teamLeader ? 2 : 0) + (prev.tag ? 2 : 0) + (prev.stages ? 1 : 0);
-        const curScore =
-          (op.teamLeader ? 2 : 0) + (op.tag ? 2 : 0) + (op.stages ? 1 : 0);
-        if (curScore > prevScore) {
-          opsServiceMap.set(sKey, op);
-        }
-      }
-    }
-
-    // Merge per (Parent Deal + Normalized Service Name)
-    const allServiceKeys = new Set<string>([
-      ...dealServiceMap.keys(),
-      ...opsServiceMap.keys(),
-    ]);
-
-    const children: MergedChildOperation[] = [];
-    for (const sKey of allServiceKeys) {
-      const dRow = dealServiceMap.get(sKey);
-      const oRow = opsServiceMap.get(sKey);
-      const tag = oRow ? parseTagField(oRow.tag) : { tm: "", caCs1: "", caCs2: "" };
-
-      const displayServiceName =
-        dRow?.schema || oRow?.serviceName || "Business Advisory";
-
-      // Prioritize richer / more advanced data across both sources
-      const teamType = mapTeamType(oRow?.teamType || dRow?.internalTeamType);
-
-      const dStageMapped = dRow ? mapOperationStage(dRow.operationStages, "") : null;
-      const oStageMapped = oRow ? mapOperationStage(oRow.operationStage, oRow.stages) : null;
-
-      // Never let default "Doc Collection" auto-stub overwrite Stage 5/7/Quality from Deals sheet
-      let finalStageInfo = oStageMapped || dStageMapped || {
-        beStage: OperationStage.OPERATION,
-        internalStage: "Doc Collection",
-        status: "In-process",
+  const parentDeals: ParentDealInput[] = rawParentDeals
+    .map((r) => {
+      const importDealRef = cleanStr(r["Import Deal Ref"]);
+      const companyName = cleanStr(r["Company Name"]) || cleanStr(r["Deal Name"]);
+      const bookingDate = parseExcelDate(r["Booking Date"]);
+      return {
+        importDealRef,
+        primaryZohoDealId: cleanStr(r["Primary Zoho Deal ID"]),
+        bookingDateStr: formatDateIso(bookingDate) || cleanStr(r["Booking Date"]),
+        bookingDate,
+        dealName: cleanStr(r["Deal Name"]) || companyName,
+        companyName,
+        companyUpper: companyName.toUpperCase().replace(/\s+/g, " ").trim(),
+        clientName: cleanStr(r["Client Name"]) || companyName,
+        clientEmail: cleanStr(r["Client Email"]).toLowerCase(),
+        clientPhone: normalizePhone10(cleanStr(r["Client Phone"])),
+        beSaasStage: cleanStr(r["BE SAAS Stage"]),
+        zohoStages: cleanStr(r["Zoho Stage(s)"]),
+        legalStatusRaw: cleanStr(r["Legal Status"]),
+        bdmKey: cleanStr(r["BDM Key"]),
+        bdmZohoId: cleanStr(r["BDM Zoho ID"]),
+        bdmWorkEmail: cleanStr(r["BDM Work Email"]).toLowerCase(),
+        totalDealAmount: toNum(r["Total Deal Amount (Incl. GST)"]),
+        amountWithoutGst: toNum(r["Amount Without GST"]),
+        gstAmount: toNum(r["GST Amount"]),
+        receivedAmount: toNum(r["Received Amount"]),
+        pendingAmount: toNum(r["Pending Amount"]),
+        paymentStatus: cleanStr(r["Payment Status"]),
+        servicesCount: Number(r["Services Count"] || 0),
+        childOpsCount: Number(r["Child Operations Count"] || 0),
+        servicesSummary: cleanStr(r["Services Summary"]),
+        notes: cleanStr(r["Notes"]),
       };
-      if (dStageMapped && oStageMapped) {
-        if (oStageMapped.beStage === OperationStage.QUALITY) {
-          finalStageInfo = oStageMapped;
-        } else if (
-          dStageMapped.internalStage !== "Doc Collection" &&
-          oStageMapped.internalStage === "Doc Collection"
-        ) {
-          finalStageInfo = dStageMapped;
-        } else if (dStageMapped.internalStage === "Closed Won") {
-          finalStageInfo = dStageMapped;
-        }
-      }
+    })
+    .filter((d) => d.importDealRef);
 
-      // If Parent Deal itself is Quality and there is only 1 child, promote to Quality
-      if (beDealStage === "Quality" && allServiceKeys.size === 1) {
-        finalStageInfo = {
-          beStage: OperationStage.QUALITY,
-          internalStage: "Closed Won",
-          status: "Approved",
-        };
-      }
-
-      const tlName = oRow?.teamLeader || dRow?.operationTl || "";
-      const tmName = tag.tm || oRow?.teamMember || dRow?.operationTm || "";
-      const caCs1Name = tag.caCs1 || oRow?.caCs1 || "";
-      const caCs2Name = tag.caCs2 || oRow?.caCs2 || "";
-
-      const tlEmp = resolver.resolve(tlName);
-      const tmEmp = resolver.resolve(tmName);
-      const ca1Emp = resolver.resolve(caCs1Name);
-      const ca2Emp = resolver.resolve(caCs2Name);
-
-      const { workflowData, stageEmployeeIds } = buildWorkflowData({
-        teamType,
-        dealRow: dRow,
-        opRow: oRow,
-        resolver,
-        tlId: tlEmp?.id || null,
-        tmId: tmEmp?.id || null,
-      });
-
-      const appId =
-        cleanStr(oRow?.portalUserId) || cleanStr(dRow?.idOfApplication) || null;
-      const appPass =
-        cleanStr(oRow?.portalPassword) || cleanStr(dRow?.password) || null;
-      const incubator = cleanStr(dRow?.incubatorName) || null;
-      const assignDate = parseExcelDate(dRow?.projectsAssignDate);
-
-      const involvedNames = [
-        tlName,
-        tmName,
-        caCs1Name,
-        caCs2Name,
-        dRow?.dprCreators,
-        dRow?.financeCreators,
-        dRow?.applicationSubmitters,
-        oRow?.docCollectionName,
-        oRow?.dprName,
-        oRow?.financeName,
-        oRow?.appSubName,
-        oRow?.nameAppName,
-        oRow?.dscName,
-        oRow?.finalFilingName,
-        oRow?.boardResName,
-        oRow?.directorItrName,
-      ]
-        .map((n) => cleanStr(n))
-        .filter(Boolean);
-
-      // Keep stage employee ids tracked
-      void stageEmployeeIds;
-
-      children.push({
-        dealGroupKey: groupKey,
-        serviceName: displayServiceName,
-        normalizedServiceKey: sKey,
-        teamType,
-        beStage: finalStageInfo.beStage,
-        internalStage: finalStageInfo.internalStage,
-        status: finalStageInfo.status,
-        projectAssignDate: assignDate,
-        tlName,
-        tmName,
-        caCs1Name,
-        caCs2Name,
-        applicationId: appId,
-        applicationPassword: appPass,
-        incubatorName: incubator,
-        completionDate:
-          finalStageInfo.beStage === OperationStage.QUALITY
-            ? parseExcelDate(dRow?.applicationDate) ||
-            parseExcelDate(firstRow.bookingDate) ||
-            new Date()
-            : null,
-        workflowData,
-        sourceOrigin: dRow && oRow ? "MERGED" : dRow ? "DEALS_ONLY" : "OPS_ONLY",
-        involvedNames,
-      });
-    }
-
-    // Resolve BDM name eagerly so resolver reports all BDM names
-    resolver.resolve(bdmName);
-
-    const companyType =
-      matchedOpsForDeal.find((o) => o.companyType)?.companyType || "PVT LTD";
-
-    consolidatedDeals.push({
-      groupKey,
-      dealNumber,
-      companyName: firstRow.companyName,
-      companyUpper,
-      bookingDateStr: firstRow.bookingDate,
-      bookingDate: parseExcelDate(firstRow.bookingDate),
-      dealNames: Array.from(new Set(rows.map((r) => r.dealName).filter(Boolean))),
-      dealTitle: firstRow.companyName,
-      clientName,
-      clientEmail,
-      clientPhone,
-      bdmName,
-      beDealStage,
-      prismaStage,
-      accountsStatus,
-      internalLegalStatus,
-      isQualityPassed: beDealStage === "Quality",
-      companyType,
-      children,
-    });
-  }
-
-  // Compute unique Companies & Clients planned
-  const uniqueCompanies = new Set(consolidatedDeals.map((d) => d.companyUpper));
-  // Unique Client key in DB must respect Client.phone (@unique) + track unique (phone + company) pairs
-  const uniqueClientPhones = new Set(
-    consolidatedDeals.map((d) => d.clientPhone).filter(Boolean)
+  // 4. Parse 2_Deal_Services_Subform
+  const rawSubforms = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+    wb.Sheets["2_Deal_Services_Subform"],
+    { defval: "" }
   );
-  const uniqueClientPhoneCompanyPairs = new Set(
-    consolidatedDeals.map((d) => `${d.clientPhone}::${d.companyUpper}`)
+  const subformsByRef = new Map<string, SubformRowInput[]>();
+  const subformRows: SubformRowInput[] = rawSubforms
+    .map((r) => {
+      const serviceName = cleanStr(r["Service Name (Scheme)"]) || "Business Advisory";
+      const bookingDate = parseExcelDate(r["Booking Date"]);
+      const row: SubformRowInput = {
+        importDealRef: cleanStr(r["Import Deal Ref"]),
+        zohoParentDealId: cleanStr(r["Zoho Parent Deal ID"]),
+        companyName: cleanStr(r["Company Name"]),
+        bookingDateStr: formatDateIso(bookingDate) || cleanStr(r["Booking Date"]),
+        serviceName,
+        normalizedServiceKey: normalizeServiceKey(serviceName),
+        agreementAmount: toNum(r["Agreement Amount (Incl. GST)"]),
+        withoutGst: toNum(r["Without GST"]),
+        gstAmount: toNum(r["GST Amount"]),
+        receivedAmount: toNum(r["Received Amount"]),
+        pendingAmount: toNum(r["Pending Amount"]),
+        paymentType: cleanStr(r["Payment Type"]),
+        successFeesPct: cleanStr(r["Success Fees (%)"]),
+        amountAfterDisbursement: cleanStr(r["Amount After Disbursement"]),
+        teamType: mapTeamType(cleanStr(r["BE SAAS Team Type"])),
+        internalLegalStatusRaw: cleanStr(r["Internal Legal Status"]),
+        bdmKey: cleanStr(r["BDM Key"]),
+      };
+      return row;
+    })
+    .filter((s) => s.importDealRef);
+
+  for (const s of subformRows) {
+    if (!subformsByRef.has(s.importDealRef)) subformsByRef.set(s.importDealRef, []);
+    subformsByRef.get(s.importDealRef)!.push(s);
+  }
+
+  // 5. Parse 3_Internal_Operations
+  const rawOps = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+    wb.Sheets["3_Internal_Operations"],
+    { defval: "" }
   );
+  const opsByRef = new Map<string, ChildOperationInput[]>();
+  const opRows: ChildOperationInput[] = rawOps
+    .map((r) => {
+      const serviceName = cleanStr(r["Service Name"]) || "Business Advisory";
+      const bookingDate = parseExcelDate(r["Booking Date"]);
+      return {
+        importDealRef: cleanStr(r["Import Deal Ref"]),
+        companyName: cleanStr(r["Company Name"]),
+        bookingDateStr: formatDateIso(bookingDate) || cleanStr(r["Booking Date"]),
+        serviceName,
+        normalizedServiceKey: normalizeServiceKey(serviceName),
+        teamType: mapTeamType(cleanStr(r["BE SAAS Team Type"])),
+        beOperationStage: cleanStr(r["BE SAAS Operation Stage"]),
+        zohoOperationStage: cleanStr(r["Zoho Operation Stage"]),
+        sentToQuality: cleanStr(r["Sent To Quality"]).toLowerCase() === "yes",
+        projectAssignDate: parseExcelDate(r["Project Assign Date"]),
+        tlName: cleanStr(r["Operation TL Name"]),
+        tlEmail: cleanStr(r["Operation TL Email"]).toLowerCase(),
+        tmName: cleanStr(r["Operation TM Name"]),
+        tmEmail: cleanStr(r["Operation TM Email"]).toLowerCase(),
+        caCs1Name: cleanStr(r["CA/CS 1"]),
+        caCs2Name: cleanStr(r["CA/CS 2"]),
+        companyType: cleanStr(r["Company Type"]),
+        docCollectionName: cleanStr(r["Doc Collection Name"]),
+        docCollectionDate:
+          formatDateIso(parseExcelDate(r["Doc Collection Date"])) ||
+          cleanStr(r["Doc Collection Date"]),
+        docCollectionStatus: cleanStr(r["Doc Collection Status"]),
+        dprCreator: cleanStr(r["DPR Creator"]),
+        dprDate: formatDateIso(parseExcelDate(r["DPR Date"])) || cleanStr(r["DPR Date"]),
+        dprStatus: cleanStr(r["DPR Status"]),
+        financeCreator: cleanStr(r["Finance Creator"]),
+        financeDate:
+          formatDateIso(parseExcelDate(r["Finance Date"])) || cleanStr(r["Finance Date"]),
+        financeStatus: cleanStr(r["Finance Status"]),
+        applicationSubmitter: cleanStr(r["Application Submitter"]),
+        applicationDate:
+          formatDateIso(parseExcelDate(r["Application Date"])) ||
+          cleanStr(r["Application Date"]),
+        applicationStatus: cleanStr(r["Application Status"]),
+        applicationId: cleanStr(r["ID of Application"]) || null,
+        applicationPassword: cleanStr(r["Password"]) || null,
+        registrationNumber: cleanStr(r["Registration Number"]),
+        incubatorName: cleanStr(r["Incubator Name"]) || null,
+        allAssignedStaffRaw: cleanStr(r["All Assigned Staff (RBAC Sync)"]),
+        bdmKeyParent: cleanStr(r["BDM Key (Parent)"]),
+        dataSource: cleanStr(r["Data Source"]),
+      };
+    })
+    .filter((o) => o.importDealRef);
 
-  // Count breakdowns
-  const dealsByStage: Record<string, number> = {
-    Sales: 0,
-    Legal: 0,
-    Operation: 0,
-    Quality: 0,
-  };
-  const opsByTeamType: Record<string, number> = {};
-  const opsByOrigin: Record<string, number> = {
-    DEALS_ONLY: 0,
-    OPS_ONLY: 0,
-    MERGED: 0,
-  };
-  let totalChildOps = 0;
+  for (const o of opRows) {
+    if (!opsByRef.has(o.importDealRef)) opsByRef.set(o.importDealRef, []);
+    opsByRef.get(o.importDealRef)!.push(o);
+  }
 
-  for (const deal of consolidatedDeals) {
-    dealsByStage[deal.beDealStage] = (dealsByStage[deal.beDealStage] || 0) + 1;
-    for (const c of deal.children) {
-      totalChildOps++;
-      opsByTeamType[c.teamType] = (opsByTeamType[c.teamType] || 0) + 1;
-      opsByOrigin[c.sourceOrigin] = (opsByOrigin[c.sourceOrigin] || 0) + 1;
+  // Validate referential integrity within workbook
+  const parentRefSet = new Set(parentDeals.map((d) => d.importDealRef));
+  const orphanWorkbookSubforms = subformRows.filter((s) => !parentRefSet.has(s.importDealRef)).length;
+  const orphanWorkbookOps = opRows.filter((o) => !parentRefSet.has(o.importDealRef)).length;
+
+  // Trigger resolver across all rows so any adhoc unmapped keys appear too
+  for (const d of parentDeals) {
+    resolver.resolve(d.bdmKey, d.bdmWorkEmail);
+  }
+  for (const op of opRows) {
+    resolver.resolve(op.tlName, op.tlEmail);
+    resolver.resolve(op.tmName, op.tmEmail);
+    resolver.resolve(op.caCs1Name);
+    resolver.resolve(op.caCs2Name);
+    for (const sName of op.allAssignedStaffRaw.split(",").map((x) => x.trim()).filter(Boolean)) {
+      resolver.resolve(sName);
     }
   }
 
-  // 4. Print Comprehensive Verification Summary
-  console.log("\n--- SUMMARY COUNTS ---");
-  console.log(`Source Deals Rows:                  ${dealRows.length}`);
-  console.log(`Source Internal Ops Rows:           ${opRows.length}`);
-  console.log(`  - Matched to November Deals:      ${matchedOpsCount}`);
-  console.log(`  - Skipped (blank Parent Deal):    ${skippedBlankParentOps}`);
-  console.log(`  - Skipped (out-of-month stubs):   ${skippedOutOfMonthOps} (with active work: ${unmatchedWithActiveWork})`);
-  console.log(`Consolidated Unique Companies:      ${uniqueCompanies.size}`);
-  console.log(`Unique Client Phone+Company Pairs:  ${uniqueClientPhoneCompanyPairs.size} (unique phones in DB: ${uniqueClientPhones.size})`);
-  console.log(`Consolidated Parent Deals:          ${consolidatedDeals.length}`);
-  console.log(`  - Stage Breakdown:`, dealsByStage);
-  console.log(`Deal Subform Rows (Services/Legal): ${totalChildOps}`);
-  console.log(`Child Internal Operations:          ${totalChildOps}`);
-  console.log(`  - By Team Type:`, opsByTeamType);
-  console.log(`  - By Source Origin:`, opsByOrigin);
+  // Grand Totals from Excel Parent Deals
+  const excelTotals = {
+    totalInclGst: round2(parentDeals.reduce((a, d) => a + d.totalDealAmount, 0)),
+    withoutGst: round2(parentDeals.reduce((a, d) => a + d.amountWithoutGst, 0)),
+    gstAmount: round2(parentDeals.reduce((a, d) => a + d.gstAmount, 0)),
+    receivedAmount: round2(parentDeals.reduce((a, d) => a + d.receivedAmount, 0)),
+    pendingAmount: round2(parentDeals.reduce((a, d) => a + d.pendingAmount, 0)),
+  };
 
-  // Sample multi-service consolidations
-  const topMulti = [...consolidatedDeals]
-    .sort((a, b) => b.children.length - a.children.length)
-    .slice(0, 5);
-  console.log("\n--- TOP MULTI-SERVICE CONSOLIDATED PARENT DEALS ---");
-  for (const d of topMulti) {
-    console.log(
-      `  ${d.dealNumber} | ${d.companyName} (${d.bookingDateStr}) | BDM: ${d.bdmName || "—"} | Stage: ${d.beDealStage} | Children: ${d.children.length}`
-    );
+  // Subform Grand Totals
+  const subformTotals = {
+    agreementInclGst: round2(subformRows.reduce((a, s) => a + s.agreementAmount, 0)),
+    withoutGst: round2(subformRows.reduce((a, s) => a + s.withoutGst, 0)),
+    gstAmount: round2(subformRows.reduce((a, s) => a + s.gstAmount, 0)),
+    receivedAmount: round2(subformRows.reduce((a, s) => a + s.receivedAmount, 0)),
+    pendingAmount: round2(subformRows.reduce((a, s) => a + s.pendingAmount, 0)),
+  };
+
+  // Print Verification Summary
+  console.log("\n--- EXISTING NOVEMBER 2026 DB RECORDS (--replace-nov26 target) ---");
+  console.log(`  Existing NOV26 Deals in DB:            ${existingNovDeals.length}`);
+  console.log(`  Existing NOV26 Subform Rows in DB:     ${existingNovSubformCount}`);
+  console.log(`  Existing NOV26 Child Operations in DB: ${existingNovOpsCount}`);
+  if (replaceNov26 && isDryRun) {
+    console.log("  [--replace-nov26 DRY-RUN]: Above records WOULD be deleted before re-import.");
   }
 
-  if (duplicateRowWarnings.length > 0) {
-    console.log(`\n--- DUPLICATE DEAL ROWS MERGED (${duplicateRowWarnings.length}) ---`);
-    for (const w of duplicateRowWarnings) {
-      console.log(`  * ${w}`);
+  console.log("\n--- INCOMING WORKBOOK COUNTS ---");
+  console.log(`  1_Parent_Deals rows:             ${parentDeals.length}`);
+  console.log(`  2_Deal_Services_Subform rows:    ${subformRows.length} (orphan refs: ${orphanWorkbookSubforms})`);
+  console.log(`  3_Internal_Operations rows:      ${opRows.length} (orphan refs: ${orphanWorkbookOps})`);
+  console.log(`  4_Employee_Mapping rows:         ${excelMappings.length}`);
+
+  const fmtInr = (n: number) =>
+    `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  console.log("\n--- INCOMING GRAND TOTALS (1_Parent_Deals) ---");
+  console.log(`  Total Deal Amount (Incl. GST):   ${fmtInr(excelTotals.totalInclGst)}`);
+  console.log(`  Amount Without GST:              ${fmtInr(excelTotals.withoutGst)}`);
+  console.log(`  GST Amount:                      ${fmtInr(excelTotals.gstAmount)}`);
+  console.log(`  Received Amount:                 ${fmtInr(excelTotals.receivedAmount)}`);
+  console.log(`  Pending Amount:                  ${fmtInr(excelTotals.pendingAmount)}`);
+
+  console.log("\n--- INCOMING SUBFORM TOTALS (2_Deal_Services_Subform) ---");
+  console.log(`  Agreement Amount (Incl. GST):    ${fmtInr(subformTotals.agreementInclGst)}`);
+  console.log(`  Without GST:                     ${fmtInr(subformTotals.withoutGst)}`);
+  console.log(`  GST Amount:                      ${fmtInr(subformTotals.gstAmount)}`);
+  console.log(`  Received Amount:                 ${fmtInr(subformTotals.receivedAmount)}`);
+  console.log(`  Pending Amount:                  ${fmtInr(subformTotals.pendingAmount)}`);
+
+  console.log(`\n--- 4_Employee_Mapping: RESOLVED (${resolver.resolvedMappingRows.length}) ---`);
+  for (const r of resolver.resolvedMappingRows) {
+    console.log(`  [RESOLVED]   "${r.key}" -> ${r.emp.fullName} <${r.emp.workEmail}> (${r.source})`);
+  }
+
+  console.log(`\n--- 4_Employee_Mapping: AMBIGUOUS (${resolver.ambiguousMappingRows.length}) ---`);
+  for (const a of resolver.ambiguousMappingRows) {
+    console.log(`  [AMBIGUOUS]  "${a.key}" -> ${a.notes}`);
+  }
+
+  console.log(`\n--- 4_Employee_Mapping: UNRESOLVED (${resolver.unresolvedMappingRows.length}) ---`);
+  for (const u of resolver.unresolvedMappingRows) {
+    console.log(`  [UNRESOLVED] "${u.key}" (${u.roles || "Staff"}) -> ${u.notes}`);
+  }
+
+  if (resolver.adhocUnresolved.size > 0) {
+    console.log(`\n--- AD-HOC UNRESOLVED REFERENCES (${resolver.adhocUnresolved.size}) ---`);
+    for (const name of Array.from(resolver.adhocUnresolved).sort()) {
+      console.log(`  [MISSING]    "${name}"`);
     }
-  }
-
-  console.log(`\n--- RESOLVED EMPLOYEES (${resolver.resolvedLog.size}) ---`);
-  for (const [raw, emp] of Array.from(resolver.resolvedLog.entries()).sort(([a], [b]) =>
-    a.localeCompare(b)
-  )) {
-    console.log(`  [MATCHED]   "${raw}" -> ${emp.fullName} <${emp.workEmail}> (${emp.department})`);
-  }
-
-  console.log(`\n--- AMBIGUOUS EMPLOYEES (${resolver.ambiguousMap.size}) ---`);
-  for (const [raw, matches] of Array.from(resolver.ambiguousMap.entries()).sort(([a], [b]) =>
-    a.localeCompare(b)
-  )) {
-    console.log(
-      `  [AMBIGUOUS] "${raw}" -> candidates: ${matches.map((m) => `${m.fullName} <${m.workEmail}>`).join(" | ")}`
-    );
-  }
-
-  console.log(`\n--- UNRESOLVED EMPLOYEES (${resolver.unresolvedNames.size}) ---`);
-  const uniqueUnresolved = Array.from(
-    new Map(
-      Array.from(resolver.unresolvedNames).map((n) => [n.toLowerCase(), n])
-    ).values()
-  ).sort((a, b) => a.localeCompare(b));
-  for (const name of uniqueUnresolved) {
-    console.log(`  [MISSING]   "${name}"`);
   }
 
   if (isDryRun) {
     console.log("\nDry-run complete. ZERO database writes were performed.");
     console.log(
-      "Review EMPLOYEE_EMAIL_OVERRIDES & employee seeds, then re-run with --commit (or --commit --allow-unmapped)."
+      "To re-import cleanly, fill missing emails in 4_Employee_Mapping (or pass --allow-unmapped) and run with --commit --replace-nov26."
     );
     return;
   }
 
-  // 5. Commit Mode Safeguard
-  if (resolver.ambiguousMap.size > 0 && !allowUnmapped) {
+  // 6. Commit Safeguards
+  const hasMappingGaps =
+    resolver.ambiguousMappingRows.length > 0 ||
+    resolver.unresolvedMappingRows.length > 0 ||
+    resolver.adhocUnresolved.size > 0;
+  if (hasMappingGaps && !allowUnmapped) {
     throw new Error(
-      `Aborting commit: ${resolver.ambiguousMap.size} ambiguous employee name(s) detected. Populate EMPLOYEE_EMAIL_OVERRIDES or pass --allow-unmapped.`
-    );
-  }
-  if (resolver.unresolvedNames.size > 0 && !allowUnmapped) {
-    throw new Error(
-      `Aborting commit: ${resolver.unresolvedNames.size} unresolved employee name(s) detected. Add them to DB or EMPLOYEE_EMAIL_OVERRIDES, or pass --allow-unmapped.`
+      `Aborting commit: ${resolver.ambiguousMappingRows.length} ambiguous and ${
+        resolver.unresolvedMappingRows.length + resolver.adhocUnresolved.size
+      } unresolved employee mappings. Fill 4_Employee_Mapping or pass --allow-unmapped.`
     );
   }
 
   console.log("\n--- COMMITTING TO POSTGRESQL ---");
 
-  // Load existing companies, clients, deals to preserve idempotency without duplicates
+  // Step A: Safe --replace-nov26 cleanup (removes ONLY previous NOV26 import records)
+  if (replaceNov26 && (existingNovDealIds.length > 0 || existingNovOpsCount > 0)) {
+    console.log(
+      `Removing previous NOV26 import (${existingNovDealIds.length} Deals, ${existingNovSubformCount} Subforms, ${existingNovOpsCount} Operations)...`
+    );
+    await db.$transaction(async (tx) => {
+      if (existingNovDealIds.length > 0) {
+        await tx.quotation.updateMany({
+          where: { dealId: { in: existingNovDealIds } },
+          data: { dealId: null },
+        });
+        await tx.paymentRecord.updateMany({
+          where: { dealId: { in: existingNovDealIds } },
+          data: { dealId: null },
+        });
+      }
+      await tx.internalOperation.deleteMany({
+        where: {
+          OR: [
+            ...(existingNovDealIds.length > 0 ? [{ dealId: { in: existingNovDealIds } }] : []),
+            { operationNumber: { startsWith: "OP-NOV26-" } },
+          ],
+        },
+      });
+      if (existingNovDealIds.length > 0) {
+        await tx.dealDocument.deleteMany({
+          where: { dealId: { in: existingNovDealIds } },
+        });
+        await tx.dealService.deleteMany({
+          where: { dealId: { in: existingNovDealIds } },
+        });
+        await tx.deal.deleteMany({
+          where: { id: { in: existingNovDealIds } },
+        });
+      }
+    });
+    console.log("Previous NOV26 import removed cleanly without touching other records.");
+  }
+
+  // Step B: Upsert Companies, Clients, Parent Deals, Subforms, & Child Operations
   const existingCompanies = await db.company.findMany();
   const companyMap = new Map(
     existingCompanies.map((c) => [c.name.toUpperCase().replace(/\s+/g, " ").trim(), c.id])
@@ -1261,19 +1004,22 @@ async function main() {
   let clientCounter = existingClients.length;
   let dealCreated = 0;
   let dealUpdated = 0;
-  let subformSynced = 0;
-  let opsSynced = 0;
+  let subformCreated = 0;
+  let opsCreated = 0;
 
-  for (const deal of consolidatedDeals) {
-    const bdmEmp = resolver.resolve(deal.bdmName);
+  for (const deal of parentDeals) {
+    const bdmEmp = resolver.resolve(deal.bdmKey, deal.bdmWorkEmail);
+    const dealSubs = subformsByRef.get(deal.importDealRef) || [];
+    const dealOps = opsByRef.get(deal.importDealRef) || [];
 
-    // 1. Upsert Company cleanly inside transaction
+    // 1. Company lookup / create
     let companyId = companyMap.get(deal.companyUpper);
     if (!companyId) {
+      const inferCompanyType = dealOps.find((o) => o.companyType)?.companyType || "PVT LTD";
       const createdCo = await db.company.create({
         data: {
           name: deal.companyName,
-          companyType: deal.companyType,
+          companyType: inferCompanyType,
           createdById: bdmEmp?.id || null,
         },
       });
@@ -1281,7 +1027,7 @@ async function main() {
       companyMap.set(deal.companyUpper, companyId);
     }
 
-    // 2. Upsert Client (reuse unique phone safely without cross-linking Company on Deal)
+    // 2. Client lookup / create by normalized 10-digit phone
     let clientId: string | null = null;
     if (deal.clientPhone) {
       const existingClient = clientByPhoneMap.get(deal.clientPhone);
@@ -1307,153 +1053,228 @@ async function main() {
       }
     }
 
-    // 3. Upsert Parent Deal + Subforms + Child InternalOperations atomically
+    const stageInfo = mapDealStage(deal.beSaasStage);
+    const legalStatus = mapLegalStatus(deal.legalStatusRaw);
+
+    const dealNotesParts = [
+      `Zoho Nov-2026 Migration`,
+      `Ref: ${deal.importDealRef}`,
+      deal.primaryZohoDealId ? `Primary Zoho ID: ${deal.primaryZohoDealId}` : "",
+      deal.paymentStatus ? `Payment: ${deal.paymentStatus}` : "",
+      deal.notes || "",
+    ].filter(Boolean);
+
+    // 3. Atomic transaction per Parent Deal + Subforms + Child Operations
     await db.$transaction(async (tx) => {
       const existingDeal = await tx.deal.findUnique({
-        where: { dealNumber: deal.dealNumber },
-        include: { services: true, internalOperations: true },
+        where: { dealNumber: deal.importDealRef },
+        select: { id: true },
       });
 
       const dealPayload = {
-        title: deal.dealTitle,
-        value: new Prisma.Decimal(0),
-        stage: deal.prismaStage,
-        probability: deal.prismaStage === DealStage.CLOSED_WON ? 1.0 : 0.75,
+        title: deal.dealName,
+        value: new Prisma.Decimal(deal.totalDealAmount.toFixed(2)),
+        totalValue: new Prisma.Decimal(deal.totalDealAmount.toFixed(2)),
+        subTotal: new Prisma.Decimal(deal.amountWithoutGst.toFixed(2)),
+        gstRate: 18.0,
+        gstAmount: new Prisma.Decimal(deal.gstAmount.toFixed(2)),
+        amountReceived: new Prisma.Decimal(deal.receivedAmount.toFixed(2)),
+        amountPending: new Prisma.Decimal(deal.pendingAmount.toFixed(2)),
+        stage: stageInfo.prismaStage,
+        probability: stageInfo.prismaStage === DealStage.CLOSED_WON ? 1.0 : 0.75,
         companyName: deal.companyName,
         contactName: deal.clientName,
         contactEmail: deal.clientEmail || null,
         contactPhone: deal.clientPhone || null,
-        notes: `Zoho Nov-2026 Migration (${deal.dealNames.slice(0, 3).join(" | ")})`,
+        notes: dealNotesParts.join(" | "),
         clientId,
         companyId,
-        subTotal: new Prisma.Decimal(0),
-        gstRate: 18.0,
-        gstAmount: new Prisma.Decimal(0),
-        totalValue: new Prisma.Decimal(0),
         bookingDate: deal.bookingDate,
-        accountsStatus: deal.accountsStatus,
-        internalLegalStatus: deal.internalLegalStatus,
-        isQualityPassed: deal.isQualityPassed,
+        accountsStatus: stageInfo.accountsStatus,
+        internalLegalStatus: legalStatus,
+        isQualityPassed: stageInfo.isQualityPassed,
+        teamType: dealSubs[0]?.teamType || dealOps[0]?.teamType || "Funding",
         assignedEmployeeId: bdmEmp?.id || null,
       };
 
-      const savedDeal = existingDeal
-        ? await tx.deal.update({
+      let savedDealId: string;
+      if (existingDeal) {
+        const updated = await tx.deal.update({
           where: { id: existingDeal.id },
           data: dealPayload,
-        })
-        : await tx.deal.create({
+        });
+        savedDealId = updated.id;
+        dealUpdated++;
+
+        // Clear existing children for clean idempotent replacement when not using --replace-nov26
+        await tx.internalOperation.deleteMany({ where: { dealId: savedDealId } });
+        await tx.dealService.deleteMany({ where: { dealId: savedDealId } });
+      } else {
+        const created = await tx.deal.create({
           data: {
-            dealNumber: deal.dealNumber,
+            dealNumber: deal.importDealRef,
             ...dealPayload,
           },
         });
+        savedDealId = created.id;
+        dealCreated++;
+      }
 
-      if (existingDeal) dealUpdated++;
-      else dealCreated++;
+      // Create all Tab 2 DealService subform rows & keep FIFO queue per serviceKey
+      const subformQueueByServiceKey = new Map<string, string[]>();
 
-      // Re-index existing subform rows and child operations for idempotent upsert
-      const existingSubformsByKey = new Map(
-        (existingDeal?.services || []).map((s) => [normalizeServiceKey(s.serviceName), s])
-      );
-      const existingOpsByNum = new Map(
-        (existingDeal?.internalOperations || []).map((o) => [o.operationNumber, o])
-      );
+      for (const sub of dealSubs) {
+        const catalogMatch = serviceCatalogMap.get(sub.normalizedServiceKey);
+        const gstRate = sub.gstAmount > 0 ? 18.0 : 0.0;
+        const basePrice = sub.withoutGst > 0 ? sub.withoutGst : sub.agreementAmount;
+        const receivedGst =
+          sub.agreementAmount > 0 && sub.gstAmount > 0
+            ? round2((sub.receivedAmount / sub.agreementAmount) * sub.gstAmount)
+            : 0;
+        const receivedWithoutGst = round2(sub.receivedAmount - receivedGst);
 
-      for (let cIdx = 0; cIdx < deal.children.length; cIdx++) {
-        const child = deal.children[cIdx];
-        const catalogMatch = serviceCatalogMap.get(child.normalizedServiceKey);
-        const unitPrice = catalogMatch?.minimumPrice || 0;
+        const subformRemarkParts = [
+          sub.paymentType ? `Payment Type: ${sub.paymentType}` : "",
+          sub.successFeesPct ? `Success Fees: ${sub.successFeesPct}%` : "",
+          sub.amountAfterDisbursement
+            ? `Amount After Disbursement: ₹${sub.amountAfterDisbursement}`
+            : "",
+        ].filter(Boolean);
 
-        // Upsert DealService (Services + Legal Subform row)
-        const existingSub = existingSubformsByKey.get(child.normalizedServiceKey);
-        const subformData = {
-          dealId: savedDeal.id,
-          serviceId: catalogMatch?.id || null,
-          serviceName: catalogMatch?.name || child.serviceName,
-          unitPrice: new Prisma.Decimal(unitPrice),
-          quantity: 1,
-          gstRate: 18.0,
-          gstAmount: new Prisma.Decimal(0),
-          withoutGstAmount: new Prisma.Decimal(0),
-          totalPrice: new Prisma.Decimal(0),
-          teamType: child.teamType,
-          legalStatus: deal.internalLegalStatus,
-        };
+        const createdSub = await tx.dealService.create({
+          data: {
+            dealId: savedDealId,
+            serviceId: catalogMatch?.id || null,
+            serviceName: catalogMatch?.name || sub.serviceName,
+            unitPrice: new Prisma.Decimal(basePrice.toFixed(2)),
+            quantity: 1,
+            gstRate,
+            gstAmount: new Prisma.Decimal(sub.gstAmount.toFixed(2)),
+            withoutGstAmount: new Prisma.Decimal(sub.withoutGst.toFixed(2)),
+            totalPrice: new Prisma.Decimal(sub.agreementAmount.toFixed(2)),
+            amountReceived: new Prisma.Decimal(sub.receivedAmount.toFixed(2)),
+            receivedGst: new Prisma.Decimal(receivedGst.toFixed(2)),
+            receivedWithoutGst: new Prisma.Decimal(receivedWithoutGst.toFixed(2)),
+            amountPending: new Prisma.Decimal(sub.pendingAmount.toFixed(2)),
+            teamType: sub.teamType,
+            legalStatus: mapLegalStatus(sub.internalLegalStatusRaw),
+            remarks: subformRemarkParts.join(" | ") || null,
+          },
+        });
 
-        const savedSubform = existingSub
-          ? await tx.dealService.update({
-            where: { id: existingSub.id },
-            data: subformData,
-          })
-          : await tx.dealService.create({ data: subformData });
-        subformSynced++;
+        subformCreated++;
+        if (!subformQueueByServiceKey.has(sub.normalizedServiceKey)) {
+          subformQueueByServiceKey.set(sub.normalizedServiceKey, []);
+        }
+        subformQueueByServiceKey.get(sub.normalizedServiceKey)!.push(createdSub.id);
+      }
 
-        // Resolve RBAC Employee IDs for Child InternalOperation
-        const tlId = resolver.resolve(child.tlName)?.id || null;
-        const tmId = resolver.resolve(child.tmName)?.id || null;
-        const caCs1Id = resolver.resolve(child.caCs1Name)?.id || null;
-        const caCs2Id = resolver.resolve(child.caCs2Name)?.id || null;
+      // Create all Tab 3 Child InternalOperations
+      for (let opIdx = 0; opIdx < dealOps.length; opIdx++) {
+        const op = dealOps[opIdx];
+        const catalogMatch = serviceCatalogMap.get(op.normalizedServiceKey);
+        const linkedSubformQueue = subformQueueByServiceKey.get(op.normalizedServiceKey);
+        const dealServiceId =
+          linkedSubformQueue && linkedSubformQueue.length > 0
+            ? linkedSubformQueue.shift()!
+            : null;
+
+        const tlEmp = resolver.resolve(op.tlName, op.tlEmail);
+        const tmEmp = resolver.resolve(op.tmName, op.tmEmail);
+        const ca1Emp = resolver.resolve(op.caCs1Name);
+        const ca2Emp = resolver.resolve(op.caCs2Name);
+
+        const { workflowData, stageEmployeeIds } = buildWorkflowData(
+          op,
+          resolver,
+          tlEmp?.id || null,
+          tmEmp?.id || null
+        );
 
         const allAssignedSet = new Set<string>();
-        [tlId, tmId, caCs1Id, caCs2Id].forEach((id) => id && allAssignedSet.add(id));
-        for (const empName of child.involvedNames) {
-          const resolved = resolver.resolve(empName);
-          if (resolved) allAssignedSet.add(resolved.id);
+        [tlEmp?.id, tmEmp?.id, ca1Emp?.id, ca2Emp?.id, ...stageEmployeeIds].forEach(
+          (id) => id && allAssignedSet.add(id)
+        );
+        for (const staffName of op.allAssignedStaffRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)) {
+          const staffEmp = resolver.resolve(staffName);
+          if (staffEmp) allAssignedSet.add(staffEmp.id);
         }
 
-        const operationNumber = `OP-${deal.dealNumber}-${String(cIdx + 1).padStart(2, "0")}`;
-        const opPayload = {
-          dealId: savedDeal.id,
-          dealServiceId: savedSubform.id,
-          serviceId: catalogMatch?.id || null,
-          serviceName: child.serviceName,
-          teamType: child.teamType,
-          stage: child.beStage,
-          internalStage: child.internalStage,
-          status: child.status,
-          assignedTlId: tlId,
-          assignedTmId: tmId,
-          caCs1Id,
-          caCs2Id,
-          assignedEmployeeIds: Array.from(allAssignedSet),
-          workflowData: child.workflowData as Prisma.InputJsonValue,
-          projectAssignDate: child.projectAssignDate,
-          applicationId: child.applicationId,
-          applicationPassword: child.applicationPassword,
-          incubatorName: child.incubatorName,
-          completionDate: child.completionDate,
-        };
+        const opStageInfo = mapChildOperationStatus(op);
+        const operationNumber = `OP-${deal.importDealRef}-${String(opIdx + 1).padStart(2, "0")}`;
 
-        const existingOp = existingOpsByNum.get(operationNumber);
-        if (existingOp) {
-          await tx.internalOperation.update({
-            where: { id: existingOp.id },
-            data: opPayload,
-          });
-        } else {
-          await tx.internalOperation.create({
-            data: {
-              operationNumber,
-              ...opPayload,
-            },
-          });
-        }
-        opsSynced++;
+        await tx.internalOperation.create({
+          data: {
+            operationNumber,
+            dealId: savedDealId,
+            dealServiceId,
+            serviceId: catalogMatch?.id || null,
+            serviceName: catalogMatch?.name || op.serviceName,
+            teamType: op.teamType,
+            stage: opStageInfo.stage,
+            internalStage: opStageInfo.internalStage,
+            status: opStageInfo.status,
+            assignedTlId: tlEmp?.id || null,
+            assignedTmId: tmEmp?.id || null,
+            caCs1Id: ca1Emp?.id || null,
+            caCs2Id: ca2Emp?.id || null,
+            assignedEmployeeIds: Array.from(allAssignedSet),
+            workflowData: workflowData as Prisma.InputJsonValue,
+            projectAssignDate: op.projectAssignDate,
+            applicationId: op.applicationId,
+            applicationPassword: op.applicationPassword,
+            incubatorName: op.incubatorName,
+            completionDate:
+              opStageInfo.stage === OperationStage.QUALITY
+                ? parseExcelDate(op.applicationDate) || deal.bookingDate || new Date()
+                : null,
+          },
+        });
+        opsCreated++;
       }
     });
   }
 
-  // Verify 0 orphan child records
-  const orphanOpsCount = await db.internalOperation.count({
-    where: {
-      operationNumber: { startsWith: "OP-NOV26-" },
-      dealServiceId: null,
-    },
-  });
+  // Step C: Post-Commit PostgreSQL Integrity & Financial Sum Verification
+  const [dbAgg, orphanByDealOpsCount] = await Promise.all([
+    db.deal.aggregate({
+      where: { dealNumber: { startsWith: "NOV26-" } },
+      _count: { id: true },
+      _sum: {
+        totalValue: true,
+        subTotal: true,
+        gstAmount: true,
+        amountReceived: true,
+        amountPending: true,
+      },
+    }),
+    db.$queryRaw<{ count: bigint }[]>`
+      SELECT COUNT(*)::bigint AS count
+      FROM internal_operations io
+      LEFT JOIN deals d ON d.id = io."dealId"
+      WHERE io."operationNumber" LIKE 'OP-NOV26-%' AND d.id IS NULL
+    `,
+  ]);
 
-  console.log("\n=== COMMIT COMPLETE ===");
-  console.log({ dealCreated, dealUpdated, subformSynced, opsSynced, orphanOpsCount });
+  const orphanOpsCount = Number(orphanByDealOpsCount[0]?.count ?? 0);
+
+  console.log("\n=== COMMIT COMPLETE & VERIFIED ===");
+  console.log({
+    dealCreated,
+    dealUpdated,
+    subformCreated,
+    opsCreated,
+    orphanOpsCount,
+    dbNov26DealsCount: dbAgg._count.id,
+    dbTotalValueSum: Number(dbAgg._sum.totalValue || 0).toFixed(2),
+    dbWithoutGstSum: Number(dbAgg._sum.subTotal || 0).toFixed(2),
+    dbGstAmountSum: Number(dbAgg._sum.gstAmount || 0).toFixed(2),
+    dbReceivedAmountSum: Number(dbAgg._sum.amountReceived || 0).toFixed(2),
+    dbPendingAmountSum: Number(dbAgg._sum.amountPending || 0).toFixed(2),
+  });
 }
 
 main()
