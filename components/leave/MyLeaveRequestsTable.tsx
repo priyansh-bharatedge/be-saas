@@ -151,7 +151,7 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
   return (
     <div className="space-y-4">
       {/* Top Action Toolbar for Leaves */}
-      <div className="relative z-20 flex items-center justify-between gap-3 pb-2">
+      <div className="relative z-50 flex items-center justify-between gap-3 pb-2">
         <div className="flex items-center gap-2">
           {canBulkDeleteLeave && selectedLeaveIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
@@ -354,55 +354,55 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
       </div>
 
       {/* Edit Leave Request Modal */}
-        <EditLeaveModal
-          open={!!editingRequest}
-          onOpenChange={(open) => !open && setEditingRequest(null)}
-          request={editingRequest}
-          onSuccess={() => {
-            setEditingRequest(null);
-            router.refresh();
-          }}
-        />
+      <EditLeaveModal
+        open={!!editingRequest}
+        onOpenChange={(open) => !open && setEditingRequest(null)}
+        request={editingRequest}
+        onSuccess={() => {
+          setEditingRequest(null);
+          router.refresh();
+        }}
+      />
 
-        {/* Cancel Confirmation Modal */}
-        <ConfirmationModal
-          open={!!requestToCancel}
-          onOpenChange={(open) => !open && setRequestToCancel(null)}
-          title="Cancel Leave Application"
-          description={`Are you sure you want to cancel your ${requestToCancel?.leaveType} leave application for ${requestToCancel?.totalDays} day(s)? This will remove it from the approval queue.`}
-          confirmLabel="Yes, Cancel Request"
-          cancelLabel="Keep Request"
-          isDestructive={true}
-          isPending={isPending}
-          onConfirm={handleConfirmCancel}
-        />
+      {/* Cancel Confirmation Modal */}
+      <ConfirmationModal
+        open={!!requestToCancel}
+        onOpenChange={(open) => !open && setRequestToCancel(null)}
+        title="Cancel Leave Application"
+        description={`Are you sure you want to cancel your ${requestToCancel?.leaveType} leave application for ${requestToCancel?.totalDays} day(s)? This will remove it from the approval queue.`}
+        confirmLabel="Yes, Cancel Request"
+        cancelLabel="Keep Request"
+        isDestructive={true}
+        isPending={isPending}
+        onConfirm={handleConfirmCancel}
+      />
 
-        {/* Bulk Import Leaves Wizard */}
-        {canImportLeave && (
-          <BulkImportWizard
-            open={isImportOpen}
-            onOpenChange={setIsImportOpen}
-            moduleKey="leaves"
-            onSuccess={() => window.location.reload()}
-          />
-        )}
-
-        <SuperAdminBulkActionBar
-          isSuperAdmin={canBulkDeleteLeave}
-          selectedCount={selectedLeaveIds.length}
-          moduleName="Leave Request"
-          onClear={clearLeaveSelection}
-          isDeleting={isBulkDeleting}
-          onConfirmDelete={() =>
-            runLeaveBulkDelete({
-              moduleKey: "leaves",
-              onDeleted: (deletedIds) => {
-                setLeaveRows((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
-                router.refresh();
-              },
-            })
-          }
+      {/* Bulk Import Leaves Wizard */}
+      {canImportLeave && (
+        <BulkImportWizard
+          open={isImportOpen}
+          onOpenChange={setIsImportOpen}
+          moduleKey="leaves"
+          onSuccess={() => window.location.reload()}
         />
-      </div>
-      );
+      )}
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={canBulkDeleteLeave}
+        selectedCount={selectedLeaveIds.length}
+        moduleName="Leave Request"
+        onClear={clearLeaveSelection}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runLeaveBulkDelete({
+            moduleKey: "leaves",
+            onDeleted: (deletedIds) => {
+              setLeaveRows((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              router.refresh();
+            },
+          })
+        }
+      />
+    </div>
+  );
 }

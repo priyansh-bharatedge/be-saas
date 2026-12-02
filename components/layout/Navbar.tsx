@@ -151,7 +151,7 @@ export function Navbar({ user }: NavbarProps) {
   const Icon = crumb.icon;
 
   return (
-    <header className="h-16 px-6 sm:px-8 border-b border-white/50 dark:border-slate-800/70 flex items-center justify-between shrink-0 bg-white/75 dark:bg-[#0E131F]/80 backdrop-blur-md select-none transition-colors">
+    <header className="sticky top-0 z-50 h-16 px-6 sm:px-8 border-b border-white/50 dark:border-slate-800/70 flex items-center justify-between shrink-0 bg-white/75 dark:bg-[#0E131F]/80 backdrop-blur-md select-none transition-colors">
       {/* Breadcrumbs on Left (matching reference: Maham > Schedule) */}
       <div className="flex items-center gap-2 text-xs">
         <span className="text-slate-400 dark:text-slate-500 font-medium">{crumb.parent}</span>

@@ -354,7 +354,7 @@ export default function AttendanceReportView({
       {/* 2. Main Light Glassmorphic Container matching Reference Aesthetic */}
       <div className="rounded-[36px] bg-white/70 backdrop-blur-2xl border border-white/80 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 sm:p-8">
         {/* Top Controls: Department Filter Pills & Export Report Button */}
-        <div className="relative z-20 flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100/80">
+        <div className="relative z-50 flex flex-col xl:flex-row xl:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100/80">
           {/* Department Pills or Self-Service Header */}
           {!isSelfService ? (
             <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">

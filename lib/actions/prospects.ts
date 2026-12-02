@@ -117,91 +117,7 @@ export async function getProspectsDataAction(params: {
 
     const scope = await getCrmUserScope(user, "prospects");
 
-    // Ensure at least one default TL tab exists if the database is fresh
-    let tabsCount = await db.prospectTab.count();
-    if (tabsCount === 0) {
-      const adminEmployee = await db.employee.findFirst({
-        where: { role: "Admin" },
-      });
-
-      const initialTab = await db.prospectTab.create({
-        data: {
-          name: "Direct Sales Team",
-          teamLeaderId: adminEmployee?.id || user.id,
-          order: 0,
-          isActive: true,
-        },
-      });
-
-      // Create default columns for this tab
-      for (let i = 0; i < DEFAULT_COLUMNS.length; i++) {
-        const col = DEFAULT_COLUMNS[i];
-        await db.prospectColumn.create({
-          data: {
-            tabId: initialTab.id,
-            name: col.name,
-            key: col.key,
-            type: col.type,
-            options: col.options || undefined,
-            order: i,
-            width: col.width,
-            isSystem: i < 4,
-          },
-        });
-      }
-
-      // Create default sub-sheet
-      const initialSheet = await db.prospectSheet.create({
-        data: {
-          tabId: initialTab.id,
-          name: "Sales Master Sheet",
-          assignedBdmId: user.id,
-          order: 0,
-        },
-      });
-
-      // Insert 2 demo rows
-      await db.prospectRow.createMany({
-        data: [
-          {
-            sheetId: initialSheet.id,
-            rowIndex: 0,
-            assignedBdmId: user.id,
-            data: {
-              company_name: "Apex Logistics India",
-              contact_person: "Manoj Agrawal",
-              phone: "9825091234",
-              email: "manoj@apexlogistics.in",
-              location: "Ahmedabad, Gujarat",
-              service_inquired: "Company Registration",
-              estimated_value: "45000",
-              status: "Interested",
-              followup_date: "2026-11-25",
-              notes: "Interested in Private Limited incorporation + Trademark TM-A filing.",
-            },
-          },
-          {
-            sheetId: initialSheet.id,
-            rowIndex: 1,
-            assignedBdmId: user.id,
-            data: {
-              company_name: "BlueSky Digital Labs",
-              contact_person: "Neha Parekh",
-              phone: "9876501234",
-              email: "neha@blueskylabs.co",
-              location: "Surat, Gujarat",
-              service_inquired: "ROC Annual Compliance",
-              estimated_value: "30000",
-              status: "Call Scheduled",
-              followup_date: "2026-11-23",
-              notes: "Annual ROC compliance due next week. Follow up with quotation.",
-            },
-          },
-        ],
-      });
-    }
-
-    // Fetch all active tabs with nested sheets
+    // Fetch all active tabs with nested sheets (never auto-seed default tabs or sample rows)
     const tabs = await db.prospectTab.findMany({
       where: { isActive: true },
       orderBy: { order: "asc" },
@@ -560,9 +476,34 @@ export async function deleteProspectTabAction(
       },
     });
 
-    // Delete tab (PostgreSQL cascades deletion to sheets, columns, and rows)
-    await db.prospectTab.delete({
-      where: { id: tabId },
+    // Permanently delete child prospect rows, columns, person sub-sheets, and the TL tab in PostgreSQL
+    await db.$transaction(async (tx) => {
+      const childSheets = await tx.prospectSheet.findMany({
+        where: { tabId },
+        select: { id: true },
+      });
+      const sheetIds = childSheets.map((s) => s.id);
+
+      if (sheetIds.length > 0) {
+        await tx.prospectRow.deleteMany({
+          where: { sheetId: { in: sheetIds } },
+        });
+        await tx.prospectColumn.deleteMany({
+          where: { sheetId: { in: sheetIds } },
+        });
+      }
+
+      await tx.prospectColumn.deleteMany({
+        where: { tabId },
+      });
+
+      await tx.prospectSheet.deleteMany({
+        where: { tabId },
+      });
+
+      await tx.prospectTab.delete({
+        where: { id: tabId },
+      });
     });
 
     revalidatePath("/crm/prospects");
@@ -612,7 +553,9 @@ export async function createProspectSheetAction(
   }
 }
 
-export async function deleteProspectSheetAction(sheetId: string): Promise<ActionResult<{ success: boolean }>> {
+export async function deleteProspectSheetAction(
+  sheetId: string
+): Promise<ActionResult<{ success: boolean; nextSheetId: string | null }>> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
@@ -622,12 +565,43 @@ export async function deleteProspectSheetAction(sheetId: string): Promise<Action
       return { success: false, error: "Only HOD or Team Leaders can delete BDM sub-sheets." };
     }
 
-    await db.prospectSheet.delete({
+    const targetSheet = await db.prospectSheet.findUnique({
       where: { id: sheetId },
+      select: { id: true, tabId: true },
+    });
+    if (!targetSheet) {
+      return { success: false, error: "Person sheet not found." };
+    }
+
+    const nextSheet = await db.prospectSheet.findFirst({
+      where: {
+        tabId: targetSheet.tabId,
+        id: { not: sheetId },
+      },
+      orderBy: { order: "asc" },
+      select: { id: true },
+    });
+
+    await db.$transaction(async (tx) => {
+      await tx.prospectRow.deleteMany({
+        where: { sheetId },
+      });
+      await tx.prospectColumn.deleteMany({
+        where: { sheetId },
+      });
+      await tx.prospectSheet.delete({
+        where: { id: sheetId },
+      });
     });
 
     revalidatePath("/crm/prospects");
-    return { success: true, data: { success: true } };
+    return {
+      success: true,
+      data: {
+        success: true,
+        nextSheetId: nextSheet?.id || null,
+      },
+    };
   } catch (error: any) {
     return { success: false, error: error.message || "Failed to delete sheet." };
   }

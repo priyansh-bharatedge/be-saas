@@ -245,74 +245,74 @@ export default function QuotationsView({
 
   return (
     <PermissionGuard product="CRM" moduleKey="quotations">
-    <div className="space-y-6">
-      {/* 1. METRICS CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                Total Quotations
-              </p>
-              <h3 className="text-2xl font-bold text-slate-900 mt-1">{totalCount}</h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">Active quote registry</p>
-            </div>
-            <div className="h-10 w-10 rounded-xl bg-[#ACCAD5]/20 flex items-center justify-center text-[#2A4365]">
-              <FileText className="h-5 w-5 text-slate-700" />
-            </div>
-          </CardContent>
-        </Card>
+      <div className="space-y-6">
+        {/* 1. METRICS CARDS */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                  Total Quotations
+                </p>
+                <h3 className="text-2xl font-bold text-slate-900 mt-1">{totalCount}</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">Active quote registry</p>
+              </div>
+              <div className="h-10 w-10 rounded-xl bg-[#ACCAD5]/20 flex items-center justify-center text-[#2A4365]">
+                <FileText className="h-5 w-5 text-slate-700" />
+              </div>
+            </CardContent>
+          </Card>
 
-        <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                Proposals Emailed
-              </p>
-              <h3 className="text-2xl font-bold text-sky-700 mt-1">{sentCount}</h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">Dispatched to clients</p>
-            </div>
-            <div className="h-10 w-10 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600">
-              <Mail className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
+          <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                  Proposals Emailed
+                </p>
+                <h3 className="text-2xl font-bold text-sky-700 mt-1">{sentCount}</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">Dispatched to clients</p>
+              </div>
+              <div className="h-10 w-10 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600">
+                <Mail className="h-5 w-5" />
+              </div>
+            </CardContent>
+          </Card>
 
-        <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                Deals Accepted
-              </p>
-              <h3 className="text-2xl font-bold text-emerald-700 mt-1">{acceptedCount}</h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">Ready for invoice / deal</p>
-            </div>
-            <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
-              <CheckCircle2 className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
+          <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                  Deals Accepted
+                </p>
+                <h3 className="text-2xl font-bold text-emerald-700 mt-1">{acceptedCount}</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">Ready for invoice / deal</p>
+              </div>
+              <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+            </CardContent>
+          </Card>
 
-        <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                Quotation Pipeline
-              </p>
-              <h3 className="text-2xl font-bold text-[#F0944D] mt-1">
-                ₹{totalPipelineValue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">Cumulative net value</p>
-            </div>
-            <div className="h-10 w-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
-              <TrendingUp className="h-5 w-5" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+          <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
+            <CardContent className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                  Quotation Pipeline
+                </p>
+                <h3 className="text-2xl font-bold text-[#F0944D] mt-1">
+                  ₹{totalPipelineValue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">Cumulative net value</p>
+              </div>
+              <div className="h-10 w-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600">
+                <TrendingUp className="h-5 w-5" />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
 
       {/* 2. FILTER & ACTION TOOLBAR */}
-      <div className="relative z-20 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
+      <div className="relative z-50 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
         <div className="flex flex-1 items-center gap-3">
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -323,370 +323,357 @@ export default function QuotationsView({
               className="pl-9 text-xs bg-white/80 border-slate-200/80 shadow-2xs h-9"
             />
           </div>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 rounded-md border border-slate-200 bg-white/90 px-3 text-xs text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#F0944D]/20"
-          >
-            <option value="ALL">All Statuses</option>
-            <option value={QuotationStatus.DRAFT}>Draft</option>
-            <option value={QuotationStatus.SENT}>Sent to Client</option>
-            <option value={QuotationStatus.ACCEPTED}>Accepted</option>
-            <option value={QuotationStatus.REJECTED}>Declined</option>
-            <option value={QuotationStatus.EXPIRED}>Expired</option>
-          </select>
         </div>
 
         <div className="flex items-center gap-2">
-          {canBulkDeleteQuotation && selectedQuotationIds.length > 0 && (
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
-              <span>{selectedQuotationIds.length} selected</span>
-              <button
+            {canBulkDeleteQuotation && selectedQuotationIds.length > 0 && (
+              <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
+                <span>{selectedQuotationIds.length} selected</span>
+                <button
+                  type="button"
+                  onClick={clearQuotationSelection}
+                  className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
+
+            {canExportQuotation && (
+              <BulkExportMenu
+                moduleKey="quotations"
+                selectedIds={selectedQuotationIds}
+                totalCount={filteredQuotations.length}
+                searchQuery={search}
+              />
+            )}
+
+            {canImportQuotation && (
+              <Button
                 type="button"
-                onClick={clearQuotationSelection}
-                className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsImportOpen(true)}
+                className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
               >
-                Clear
-              </button>
-            </div>
-          )}
+                <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+                Import Quotes
+              </Button>
+            )}
 
-          {canExportQuotation && (
-            <BulkExportMenu
-              moduleKey="quotations"
-              selectedIds={selectedQuotationIds}
-              totalCount={filteredQuotations.length}
-              searchQuery={search}
-            />
-          )}
-
-          {canImportQuotation && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setIsImportOpen(true)}
-              className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
-            >
-              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-              Import Quotes
-            </Button>
-          )}
-
-          {canCreateQuotation && (
-            <Button
-              onClick={() => {
-                setSelectedQuotation(null);
-                setIsFormOpen(true);
-              }}
-              className="h-9 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95"
-            >
-              <Plus className="h-3.5 w-3.5 mr-1.5" />
-              New Quotation
-            </Button>
-          )}
+            {canCreateQuotation && (
+              <Button
+                onClick={() => {
+                  setSelectedQuotation(null);
+                  setIsFormOpen(true);
+                }}
+                className="h-9 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95"
+              >
+                <Plus className="h-3.5 w-3.5 mr-1.5" />
+                New Quotation
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* 3. QUOTATIONS DATA TABLE */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-600">
-            <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
-              <tr>
-                {canBulkDeleteQuotation && (
-                  <th className="py-3 px-3 w-10 text-center">
-                    <input
-                      ref={(el) => {
-                        if (el) {
-                          el.indeterminate = getQuotationSelectionState(filteredQuotations.map((q) => q.id)).isIndeterminate;
-                        }
-                      }}
-                      type="checkbox"
-                      checked={getQuotationSelectionState(filteredQuotations.map((q) => q.id)).isAllPageSelected}
-                      onChange={() => toggleQuotationAll(filteredQuotations.map((q) => q.id))}
-                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                    />
-                  </th>
-                )}
-                <th className="px-4 py-3.5">Quotation Ref</th>
-                <th className="px-4 py-3.5">Client & Contact</th>
-                <th className="px-4 py-3.5">Company / Entity</th>
-                <th className="px-4 py-3.5">Services Quoted</th>
-                <th className="px-4 py-3.5">Net Payable</th>
-                <th className="px-4 py-3.5">Status</th>
-                <th className="px-4 py-3.5">Prepared By</th>
-                <th className="px-4 py-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filteredQuotations.length === 0 ? (
+        {/* 3. QUOTATIONS DATA TABLE */}
+        <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-600">
+              <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
                 <tr>
-                  <td colSpan={canBulkDeleteQuotation ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
-                    <FileText className="h-8 w-8 mx-auto mb-2 text-slate-300" />
-                    <p className="font-medium text-slate-600">No quotations found</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Create your first client quotation using the button above.
-                    </p>
-                  </td>
+                  {canBulkDeleteQuotation && (
+                    <th className="py-3 px-3 w-10 text-center">
+                      <input
+                        ref={(el) => {
+                          if (el) {
+                            el.indeterminate = getQuotationSelectionState(filteredQuotations.map((q) => q.id)).isIndeterminate;
+                          }
+                        }}
+                        type="checkbox"
+                        checked={getQuotationSelectionState(filteredQuotations.map((q) => q.id)).isAllPageSelected}
+                        onChange={() => toggleQuotationAll(filteredQuotations.map((q) => q.id))}
+                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                      />
+                    </th>
+                  )}
+                  <th className="px-4 py-3.5">Quotation Ref</th>
+                  <th className="px-4 py-3.5">Client & Contact</th>
+                  <th className="px-4 py-3.5">Company / Entity</th>
+                  <th className="px-4 py-3.5">Services Quoted</th>
+                  <th className="px-4 py-3.5">Net Payable</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-4 py-3.5">Prepared By</th>
+                  <th className="px-4 py-3.5 text-right">Actions</th>
                 </tr>
-              ) : (
-                filteredQuotations.map((q) => (
-                  <tr
-                    key={q.id}
-                    className="hover:bg-slate-50/70 transition-colors group"
-                  >
-                    {canBulkDeleteQuotation && (
-                      <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selectedQuotationIds.includes(q.id)}
-                          onChange={() => toggleQuotationOne(q.id)}
-                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                        />
-                      </td>
-                    )}
-                    {/* Ref Number & Date */}
-                    <td className="px-4 py-3.5 font-medium text-slate-900">
-                      <div className="flex flex-col">
-                        <span className="font-semibold text-slate-900 tracking-tight flex items-center gap-1.5">
-                          <FileText className="h-3.5 w-3.5 text-[#F0944D]" />
-                          {q.quotationNumber}
-                        </span>
-                        <span className="text-[10px] text-slate-400 mt-0.5">
-                          {new Date(q.createdAt).toLocaleDateString("en-IN", {
-                            day: "2-digit",
-                            month: "short",
-                            year: "numeric",
-                          })}
-                        </span>
-                      </div>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredQuotations.length === 0 ? (
+                  <tr>
+                    <td colSpan={canBulkDeleteQuotation ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
+                      <FileText className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+                      <p className="font-medium text-slate-600">No quotations found</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Create your first client quotation using the button above.
+                      </p>
                     </td>
-
-                    {/* Client */}
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-col">
-                        <span className="font-medium text-slate-800">{q.clientName}</span>
-                        <span className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                          <Phone className="h-3 w-3 text-slate-400" />
-                          {q.clientPhone || "—"}
-                        </span>
-                        {q.clientEmail && (
-                          <span className="text-[10px] text-slate-400 truncate max-w-[150px]">
-                            {q.clientEmail}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Company */}
-                    <td className="px-4 py-3.5">
-                      {q.companyName ? (
+                  </tr>
+                ) : (
+                  filteredQuotations.map((q) => (
+                    <tr
+                      key={q.id}
+                      className="hover:bg-slate-50/70 transition-colors group"
+                    >
+                      {canBulkDeleteQuotation && (
+                        <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedQuotationIds.includes(q.id)}
+                            onChange={() => toggleQuotationOne(q.id)}
+                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                          />
+                        </td>
+                      )}
+                      {/* Ref Number & Date */}
+                      <td className="px-4 py-3.5 font-medium text-slate-900">
                         <div className="flex flex-col">
-                          <span className="font-medium text-slate-800 flex items-center gap-1">
-                            <Building2 className="h-3 w-3 text-slate-400" />
-                            {q.companyName}
+                          <span className="font-semibold text-slate-900 tracking-tight flex items-center gap-1.5">
+                            <FileText className="h-3.5 w-3.5 text-[#F0944D]" />
+                            {q.quotationNumber}
                           </span>
-                          <span className="text-[10px] text-slate-500">
-                            {q.companyType || "Enterprise"}
+                          <span className="text-[10px] text-slate-400 mt-0.5">
+                            {new Date(q.createdAt).toLocaleDateString("en-IN", {
+                              day: "2-digit",
+                              month: "short",
+                              year: "numeric",
+                            })}
                           </span>
                         </div>
-                      ) : (
-                        <span className="text-slate-400 italic">Individual Client</span>
-                      )}
-                    </td>
+                      </td>
 
-                    {/* Services Breakdown */}
-                    <td className="px-4 py-3.5 max-w-[200px]">
-                      {q.services.length > 0 ? (
-                        <div className="space-y-0.5">
-                          <p className="font-medium text-slate-800 truncate" title={q.services[0].serviceName}>
-                            {q.services[0].serviceName}
-                          </p>
-                          {q.services.length > 1 && (
-                            <span className="inline-block text-[10px] text-slate-500 font-medium bg-slate-100 px-1.5 py-0.2 rounded">
-                              +{q.services.length - 1} more service{q.services.length > 2 ? "s" : ""}
+                      {/* Client */}
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-col">
+                          <span className="font-medium text-slate-800">{q.clientName}</span>
+                          <span className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                            <Phone className="h-3 w-3 text-slate-400" />
+                            {q.clientPhone || "—"}
+                          </span>
+                          {q.clientEmail && (
+                            <span className="text-[10px] text-slate-400 truncate max-w-[150px]">
+                              {q.clientEmail}
                             </span>
                           )}
                         </div>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
-                    </td>
+                      </td>
 
-                    {/* Grand Total */}
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-col">
-                        <span className="font-bold text-slate-900 text-sm">
-                          ₹{q.grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      {/* Company */}
+                      <td className="px-4 py-3.5">
+                        {q.companyName ? (
+                          <div className="flex flex-col">
+                            <span className="font-medium text-slate-800 flex items-center gap-1">
+                              <Building2 className="h-3 w-3 text-slate-400" />
+                              {q.companyName}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {q.companyType || "Enterprise"}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 italic">Individual Client</span>
+                        )}
+                      </td>
+
+                      {/* Services Breakdown */}
+                      <td className="px-4 py-3.5 max-w-[200px]">
+                        {q.services.length > 0 ? (
+                          <div className="space-y-0.5">
+                            <p className="font-medium text-slate-800 truncate" title={q.services[0].serviceName}>
+                              {q.services[0].serviceName}
+                            </p>
+                            {q.services.length > 1 && (
+                              <span className="inline-block text-[10px] text-slate-500 font-medium bg-slate-100 px-1.5 py-0.2 rounded">
+                                +{q.services.length - 1} more service{q.services.length > 2 ? "s" : ""}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+
+                      {/* Grand Total */}
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-col">
+                          <span className="font-bold text-slate-900 text-sm">
+                            ₹{q.grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            (GST: ₹{q.gstAmount.toLocaleString("en-IN")})
+                          </span>
+                        </div>
+                      </td>
+
+                      {/* Status */}
+                      <td className="px-4 py-3.5">{getStatusBadge(q.status)}</td>
+
+                      {/* Prepared By */}
+                      <td className="px-4 py-3.5 text-slate-600">
+                        <span className="inline-flex items-center gap-1 text-[11px]">
+                          <User className="h-3 w-3 text-slate-400" />
+                          {q.preparedByName || "Staff"}
                         </span>
-                        <span className="text-[10px] text-slate-400">
-                          (GST: ₹{q.gstAmount.toLocaleString("en-IN")})
-                        </span>
-                      </div>
-                    </td>
+                      </td>
 
-                    {/* Status */}
-                    <td className="px-4 py-3.5">{getStatusBadge(q.status)}</td>
-
-                    {/* Prepared By */}
-                    <td className="px-4 py-3.5 text-slate-600">
-                      <span className="inline-flex items-center gap-1 text-[11px]">
-                        <User className="h-3 w-3 text-slate-400" />
-                        {q.preparedByName || "Staff"}
-                      </span>
-                    </td>
-
-                    {/* Actions */}
-                    <td className="px-4 py-3.5 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {/* View Quotation Details */}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => setViewQuotation(q)}
-                          className="h-8 w-8 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
-                          title="View Quotation Details"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </Button>
-
-                        {/* Direct Email to Client */}
-                        {canEditQuotation && (
+                      {/* Actions */}
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {/* View Quotation Details */}
                           <Button
                             variant="ghost"
                             size="icon"
-                            disabled={sendingId === q.id}
-                            onClick={() => handleSendToClient(q)}
-                            className="h-8 w-8 text-sky-600 hover:text-sky-800 hover:bg-sky-50"
-                            title={q.clientEmail ? `Send PDF to ${q.clientEmail}` : "Client email missing"}
-                          >
-                            {sendingId === q.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Send className="h-3.5 w-3.5" />
-                            )}
-                          </Button>
-                        )}
-
-                        {/* View / Download PDF */}
-                        {q.pdfUrl ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openDocumentPreview(
-                                q.pdfUrl!,
-                                `${q.quotationNumber} — Quotation PDF`,
-                                "pdf"
-                              )
-                            }
-                            className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 transition-colors cursor-pointer"
-                            title="Preview Quotation PDF"
+                            onClick={() => setViewQuotation(q)}
+                            className="h-8 w-8 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
+                            title="View Quotation Details"
                           >
                             <Eye className="h-3.5 w-3.5" />
-                          </button>
-                        ) : null}
-
-                        {/* Edit Quotation */}
-                        {canEditQuotation && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => {
-                              setSelectedQuotation(q);
-                              setIsFormOpen(true);
-                            }}
-                            className="h-8 w-8 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                            title="Edit Quotation"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
                           </Button>
-                        )}
 
-                        {/* Delete Quotation */}
-                        {canDeleteQuotation && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setDeleteTarget(q)}
-                            className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
-                            title="Delete Quotation"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                          {/* Direct Email to Client */}
+                          {canEditQuotation && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              disabled={sendingId === q.id}
+                              onClick={() => handleSendToClient(q)}
+                              className="h-8 w-8 text-sky-600 hover:text-sky-800 hover:bg-sky-50"
+                              title={q.clientEmail ? `Send PDF to ${q.clientEmail}` : "Client email missing"}
+                            >
+                              {sendingId === q.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Send className="h-3.5 w-3.5" />
+                              )}
+                            </Button>
+                          )}
+
+                          {/* View / Download PDF */}
+                          {q.pdfUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openDocumentPreview(
+                                  q.pdfUrl!,
+                                  `${q.quotationNumber} — Quotation PDF`,
+                                  "pdf"
+                                )
+                              }
+                              className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 transition-colors cursor-pointer"
+                              title="Preview Quotation PDF"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+
+                          {/* Edit Quotation */}
+                          {canEditQuotation && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => {
+                                setSelectedQuotation(q);
+                                setIsFormOpen(true);
+                              }}
+                              className="h-8 w-8 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                              title="Edit Quotation"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+
+                          {/* Delete Quotation */}
+                          {canDeleteQuotation && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setDeleteTarget(q)}
+                              className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                              title="Delete Quotation"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
 
-      {/* 4. MODALS */}
-      <QuotationDetailModal
-        open={Boolean(viewQuotation)}
-        onOpenChange={(open) => !open && setViewQuotation(null)}
-        quotation={viewQuotation}
-        onEdit={() => {
-          if (viewQuotation) {
-            setSelectedQuotation(viewQuotation);
-            setIsFormOpen(true);
-          }
-        }}
-        canEdit={true}
-      />
-
-      <QuotationFormModal
-        open={isFormOpen}
-        onOpenChange={setIsFormOpen}
-        quotation={selectedQuotation}
-        masterData={masterData}
-        onSubmit={handleFormSubmit}
-        isSubmitting={isSubmitting}
-      />
-
-      <ConfirmationModal
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-        title="Delete Quotation"
-        description={`Are you sure you want to delete quotation ${deleteTarget?.quotationNumber} for ${deleteTarget?.clientName}? This action cannot be undone.`}
-        confirmLabel="Delete Quotation"
-        isDestructive={true}
-        onConfirm={handleDeleteConfirm}
-        isPending={isDeleting}
-      />
-
-      {/* Bulk Import Wizard */}
-      {canImportQuotation && (
-        <BulkImportWizard
-          open={isImportOpen}
-          onOpenChange={setIsImportOpen}
-          moduleKey="quotations"
-          onSuccess={() => window.location.reload()}
+        {/* 4. MODALS */}
+        <QuotationDetailModal
+          open={Boolean(viewQuotation)}
+          onOpenChange={(open) => !open && setViewQuotation(null)}
+          quotation={viewQuotation}
+          onEdit={() => {
+            if (viewQuotation) {
+              setSelectedQuotation(viewQuotation);
+              setIsFormOpen(true);
+            }
+          }}
+          canEdit={true}
         />
-      )}
 
-      <SuperAdminBulkActionBar
-        isSuperAdmin={canBulkDeleteQuotation}
-        selectedCount={selectedQuotationIds.length}
-        moduleName="Quotations"
-        onClear={clearQuotationSelection}
-        isDeleting={isBulkDeleting}
-        onConfirmDelete={() =>
-          runQuotationBulkDelete({
-            moduleKey: "quotations",
-            onDeleted: (deletedIds) => {
-              setQuotations((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
-              router.refresh();
-            },
-          })
-        }
-      />
-    </div>
+        <QuotationFormModal
+          open={isFormOpen}
+          onOpenChange={setIsFormOpen}
+          quotation={selectedQuotation}
+          masterData={masterData}
+          onSubmit={handleFormSubmit}
+          isSubmitting={isSubmitting}
+        />
+
+        <ConfirmationModal
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => !open && setDeleteTarget(null)}
+          title="Delete Quotation"
+          description={`Are you sure you want to delete quotation ${deleteTarget?.quotationNumber} for ${deleteTarget?.clientName}? This action cannot be undone.`}
+          confirmLabel="Delete Quotation"
+          isDestructive={true}
+          onConfirm={handleDeleteConfirm}
+          isPending={isDeleting}
+        />
+
+        {/* Bulk Import Wizard */}
+        {canImportQuotation && (
+          <BulkImportWizard
+            open={isImportOpen}
+            onOpenChange={setIsImportOpen}
+            moduleKey="quotations"
+            onSuccess={() => window.location.reload()}
+          />
+        )}
+
+        <SuperAdminBulkActionBar
+          isSuperAdmin={canBulkDeleteQuotation}
+          selectedCount={selectedQuotationIds.length}
+          moduleName="Quotations"
+          onClear={clearQuotationSelection}
+          isDeleting={isBulkDeleting}
+          onConfirmDelete={() =>
+            runQuotationBulkDelete({
+              moduleKey: "quotations",
+              onDeleted: (deletedIds) => {
+                setQuotations((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+                router.refresh();
+              },
+            })
+          }
+        />
+      </div>
     </PermissionGuard>
   );
 }

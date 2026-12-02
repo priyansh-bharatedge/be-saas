@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import {
   Building2,
   ChevronRight,
@@ -55,6 +55,30 @@ export function TierHierarchyDrillDown({
     onSearchChange?.(q);
   };
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+
+  // Close hierarchy dropdown cleanly on click outside or Escape key
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setIsSearchFocused(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsSearchFocused(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
   // Active Branch
   const activeBranch = useMemo(() => {
@@ -137,9 +161,9 @@ export function TierHierarchyDrillDown({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="relative z-30 space-y-4">
       {/* Top Header: Breadcrumbs & Quick Search */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white/60 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] rounded-2xl p-3">
+      <div className="relative z-50 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white/60 backdrop-blur-xl border border-white/90 shadow-[inset_0_1px_1px_rgba(255,255,255,0.9),0_8px_28px_rgba(15,23,42,0.05)] rounded-2xl p-3">
         {/* Breadcrumb Bar */}
         <div className="flex items-center flex-wrap gap-1.5 text-xs">
           <button
@@ -243,23 +267,31 @@ export function TierHierarchyDrillDown({
 
         {/* Right side: Live Telemetry Status & Quick Search */}
         <div className="flex items-center gap-2.5 w-full md:w-auto">
-
-
-          <div className="relative w-full md:w-72">
+          <div ref={searchContainerRef} className="relative z-50 w-full md:w-72">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setIsSearchFocused(true);
+                }}
                 onFocus={() => setIsSearchFocused(true)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setIsSearchFocused(false);
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
                 placeholder="Search employee by name or role..."
                 className="w-full pl-8 pr-7 py-1.5 text-xs bg-white/60 backdrop-blur-md border border-slate-200/80 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-[#E86C2C]/30 focus:border-[#E86C2C] placeholder:text-slate-400 font-medium transition-all"
               />
               {searchQuery && (
                 <button
+                  type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -268,15 +300,16 @@ export function TierHierarchyDrillDown({
 
             {/* Search Dropdown */}
             {isSearchFocused && searchResults.length > 0 && (
-              <div className="absolute right-0 mt-1.5 w-80 bg-white/95 backdrop-blur-xl border border-slate-200 rounded-2xl shadow-xl p-2 z-50 space-y-1">
+              <div className="absolute top-full right-0 mt-2 w-80 bg-white/95 backdrop-blur-xl border border-slate-200/90 rounded-xl shadow-2xl p-2 z-[9999] max-h-80 overflow-y-auto space-y-1">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 py-1">
                   Hierarchy Matches ({searchResults.length})
                 </div>
                 {searchResults.map((item) => (
                   <button
                     key={item.id}
+                    type="button"
                     onClick={() => handleSelectSearchResult(item)}
-                    className="w-full p-2 rounded-xl text-left hover:bg-slate-50 flex items-center justify-between group transition-colors"
+                    className="w-full p-2 rounded-xl text-left hover:bg-slate-50 flex items-center justify-between group transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0">
@@ -310,7 +343,7 @@ export function TierHierarchyDrillDown({
       </div>
 
       {/* Level 1 — Branches (Always Visible: Jaipur, Ahmedabad, Chennai) */}
-      <div>
+      <div className="relative z-10">
         <div className="flex items-center justify-between mb-2 px-1">
           <div className="flex items-center gap-1.5">
             <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">

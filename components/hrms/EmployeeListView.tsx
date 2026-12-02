@@ -390,7 +390,7 @@ export function EmployeeListView({
         </div>
 
         {/* Action Row: Create Button + Search & Filters */}
-        <div className="relative z-20 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
+        <div className="relative z-50 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
           {/* Create Employee + Import + Export Actions */}
           <div className="flex flex-wrap items-center gap-2">
             {canCreateEmp && (

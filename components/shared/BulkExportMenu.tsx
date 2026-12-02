@@ -39,15 +39,24 @@ export default function BulkExportMenu({
   const config = MODULE_REGISTRY[moduleKey];
   const selectedCount = selectedIds.length;
 
-  // Close menu on click outside
+  // Close menu on click outside or Escape key
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+    };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
   const handleExport = async (format: "xlsx" | "csv", scope: "selected" | "all") => {
@@ -109,7 +118,7 @@ export default function BulkExportMenu({
   };
 
   return (
-    <div className={`relative inline-block text-left z-30 ${className}`} ref={menuRef}>
+    <div className={`relative inline-block text-left z-50 ${className}`} ref={menuRef}>
       <Button
         type="button"
         variant="outline"
@@ -133,7 +142,7 @@ export default function BulkExportMenu({
       </Button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-1.5 w-64 rounded-2xl bg-white border border-slate-200 shadow-2xl z-[100] p-2.5 text-xs space-y-1.5 animate-in fade-in zoom-in-95 duration-100">
+        <div className="absolute top-full right-0 mt-2 w-64 rounded-xl bg-white/95 backdrop-blur-xl border border-slate-200/90 shadow-2xl z-[9999] max-h-80 overflow-y-auto p-2.5 text-xs space-y-1.5 animate-in fade-in zoom-in-95 duration-100">
           <div className="px-2.5 py-1.5 border-b border-slate-100 mb-1">
             <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
               Export {config?.label || "Records"}
