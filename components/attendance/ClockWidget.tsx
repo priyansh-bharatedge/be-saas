@@ -557,44 +557,51 @@ export default function ClockWidget({
     });
   };
 
+  const shiftProgressPct = Math.min(
+    100,
+    Math.round((liveActiveSeconds / (8.5 * 3600)) * 100)
+  );
+  const ringRadius = 36;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset =
+    ringCircumference - (shiftProgressPct / 100) * ringCircumference;
+
   return (
     <div
-      className={`relative overflow-hidden rounded-[32px] bg-white/75 backdrop-blur-2xl border border-white/80 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 sm:p-8 transition-all ${className}`}
+      className={`relative overflow-hidden rounded-[28px] bg-white/65 dark:bg-slate-900/65 backdrop-blur-2xl border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 shadow-[0_10px_35px_-10px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200 p-6 sm:p-7 ${className}`}
     >
-      {/* Background ambient subtle brand tint (sky slate #ACCAD5 & sunset amber #F0944D) */}
+      {/* Background two-tone soft frosted glow */}
       <div
-        className={`absolute -right-24 -top-24 h-64 w-64 rounded-full blur-3xl pointer-events-none transition-colors duration-700 ${currentStatus === "ACTIVE"
-          ? "bg-[#ACCAD5]/25"
+        className={`absolute -right-24 -top-24 h-72 w-72 rounded-full blur-3xl pointer-events-none transition-colors duration-700 ${currentStatus === "ACTIVE"
+          ? "bg-[#ACCAD5]/30"
           : currentStatus === "MEETING_MODE"
             ? "bg-emerald-500/20"
             : currentStatus === "ON_BREAK"
               ? "bg-amber-400/25"
               : currentStatus === "IDLE"
-                ? "bg-[#F0944D]/20"
-                : "bg-[#ACCAD5]/15"
+                ? "bg-[#F0944D]/25"
+                : "bg-[#ACCAD5]/20"
           }`}
       />
+      <div className="pointer-events-none absolute -left-16 -bottom-24 h-60 w-60 rounded-full bg-[#E8EEF5]/70 dark:bg-slate-800/30 blur-3xl" />
 
       {/* Header section with employee info and live status badge */}
-      <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-2xl bg-[#EBF3F6] border border-[#ACCAD5]/50 flex items-center justify-center text-[#588594]">
+      <div className="relative flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-slate-200/60 dark:border-slate-800/70">
+        <div className="flex items-center gap-3.5">
+          <div className="h-11 w-11 rounded-2xl bg-white/80 dark:bg-slate-800/80 backdrop-blur-md border border-white/80 dark:border-slate-700 flex items-center justify-center text-[#588594] shadow-xs">
             <Clock className="h-5 w-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold text-slate-900">
-                Time & Attendance Tracker
-              </h1>
-
-            </div>
-            <p className="text-md font-bold text-slate-500 mt-0.5">
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+              Time &amp; Attendance Tracker
+            </h1>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
               {data?.employeeName || "Staff Member"}
             </p>
           </div>
         </div>
 
-        {/* Status Pill Badge: Styled with BharatEdge Brand Accents */}
+        {/* Status Pill Badge */}
         <AnimatePresence mode="wait">
           {currentStatus === "ACTIVE" && (
             <motion.div
@@ -602,7 +609,7 @@ export default function ClockWidget({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EBF3F6] border border-[#ACCAD5]/70 text-[#3D6472] text-xs font-semibold shadow-2xs"
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/80 dark:bg-slate-800/80 backdrop-blur-md border border-[#ACCAD5]/70 text-[#3D6472] dark:text-[#ACCAD5] text-xs font-semibold shadow-2xs"
             >
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#588594] opacity-75"></span>
@@ -618,7 +625,7 @@ export default function ClockWidget({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-xs font-semibold shadow-2xs"
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-50/90 border border-amber-300/80 text-amber-800 text-xs font-semibold shadow-2xs"
             >
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
@@ -635,7 +642,7 @@ export default function ClockWidget({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold shadow-2xs"
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-emerald-50/90 border border-emerald-300/80 text-emerald-800 text-xs font-semibold shadow-2xs"
             >
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
@@ -651,7 +658,7 @@ export default function ClockWidget({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#FDEFE6] border border-[#F0944D]/50 text-[#C66318] text-xs font-semibold shadow-2xs"
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#FDEFE6] border border-[#F0944D]/50 text-[#C66318] text-xs font-semibold shadow-2xs"
             >
               <Coffee className="h-3.5 w-3.5 text-[#F0944D] animate-pulse" />
               IDLE (PAUSED)
@@ -664,7 +671,7 @@ export default function ClockWidget({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-slate-100/80 border border-slate-200/80 text-slate-500 text-xs font-semibold"
+              className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/80 dark:bg-slate-800/80 backdrop-blur-md border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-semibold shadow-2xs"
             >
               <span className="h-2 w-2 rounded-full bg-slate-400" />
               CLOCKED OUT
@@ -673,42 +680,79 @@ export default function ClockWidget({
         </AnimatePresence>
       </div>
 
-      {/* Main Display: Live Counter & Working Hours */}
-      <div className="my-6 flex flex-col sm:flex-row items-center justify-between gap-6">
-        <div>
-          <div className="text-xs uppercase tracking-wider font-semibold text-slate-400 mb-1 flex items-center gap-1.5">
-            <Timer className="h-3.5 w-3.5 text-[#588594]" />
-            Active Time Logged Today
+      {/* Centerpiece Bento Glass Grid: Left Timer Sub-Tile + Right Action Zone Sub-Tile */}
+      <div className="relative my-5 grid grid-cols-1 lg:grid-cols-12 items-stretch gap-4">
+        <div className="lg:col-span-7 flex flex-col sm:flex-row items-center gap-5 p-5 rounded-2xl bg-white/55 dark:bg-slate-800/55 border border-white/85 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 backdrop-blur-xl shadow-xs">
+          {/* Circular Shift Progress Ring */}
+          <div className="relative h-[88px] w-[88px] shrink-0 flex items-center justify-center">
+            <svg className="h-full w-full -rotate-90" viewBox="0 0 88 88">
+              <circle
+                cx="44"
+                cy="44"
+                r={ringRadius}
+                stroke="currentColor"
+                strokeWidth="6"
+                fill="none"
+                className="text-slate-200/80 dark:text-slate-700/70"
+              />
+              <circle
+                cx="44"
+                cy="44"
+                r={ringRadius}
+                stroke="currentColor"
+                strokeWidth="6"
+                strokeLinecap="round"
+                fill="none"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                className="text-[#588594] dark:text-[#ACCAD5] transition-all duration-700"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="text-sm font-extrabold tabular-nums text-slate-800 dark:text-slate-100">
+                {shiftProgressPct}%
+              </span>
+              <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">
+                8.5h Goal
+              </span>
+            </div>
           </div>
-          <div className="text-4xl sm:text-5xl font-mono font-extrabold tracking-tight text-slate-900">
-            {formatTimer(liveActiveSeconds)}
-          </div>
-          <div className="text-xs text-slate-500 mt-1.5 flex flex-wrap items-center gap-3">
-            <span>
-              Net Hours:{" "}
-              <strong className="text-slate-800 font-bold">
-                {(liveActiveSeconds / 3600).toFixed(2)} hrs
-              </strong>
-            </span>
-            <span>
-              Breaks Taken:{" "}
-              <strong className="text-slate-800 font-bold">
-                {data?.breaksCount ?? 0}/2 ({data?.totalBreakMinutes ?? 0}m)
-              </strong>
-            </span>
-            {data?.clockInTime && (
-              <span>
-                First Clock-In:{" "}
-                <strong className="text-slate-800 font-bold">
-                  {formatTimeStr(data.clockInTime)}
+
+          <div className="text-center sm:text-left">
+            <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400 mb-1 flex items-center justify-center sm:justify-start gap-1.5">
+              <Timer className="h-3.5 w-3.5 text-[#588594]" />
+              Active Time Logged Today
+            </div>
+            <div className="text-4xl sm:text-[44px] leading-none font-mono font-extrabold tracking-tight tabular-nums text-slate-900 dark:text-white">
+              {formatTimer(liveActiveSeconds)}
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <span className="px-2.5 py-1 rounded-full bg-white/80 dark:bg-slate-900/70 border border-white/80 dark:border-slate-700 text-[11px]">
+                Net Hours:{" "}
+                <strong className="text-slate-800 dark:text-slate-100 font-bold">
+                  {(liveActiveSeconds / 3600).toFixed(2)} hrs
                 </strong>
               </span>
-            )}
+              <span className="px-2.5 py-1 rounded-full bg-white/80 dark:bg-slate-900/70 border border-white/80 dark:border-slate-700 text-[11px]">
+                Breaks Taken:{" "}
+                <strong className="text-slate-800 dark:text-slate-100 font-bold">
+                  {data?.breaksCount ?? 0}/2 ({data?.totalBreakMinutes ?? 0}m)
+                </strong>
+              </span>
+              {data?.clockInTime && (
+                <span className="px-2.5 py-1 rounded-full bg-white/80 dark:bg-slate-900/70 border border-white/80 dark:border-slate-700 text-[11px]">
+                  First Clock-In:{" "}
+                  <strong className="text-slate-800 dark:text-slate-100 font-bold">
+                    {formatTimeStr(data.clockInTime)}
+                  </strong>
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Action Toggle Buttons + Geofence Pill */}
-        <div className="flex flex-col items-stretch sm:items-end gap-2.5 w-full sm:w-auto">
+        {/* Right Action Zone Bento Glass Sub-Tile */}
+        <div className="lg:col-span-5 flex flex-col justify-center items-stretch sm:items-end gap-3 p-5 rounded-2xl bg-white/50 dark:bg-slate-800/45 border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 backdrop-blur-xl shadow-xs">
           {/* Live Branch 100m Geofence Status Indicator */}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {gpsStatus === "LOADING" && (
@@ -789,9 +833,9 @@ export default function ClockWidget({
                 aria-disabled={!canPunchWithGeo}
                 className={`${
                   !canPunchWithGeo
-                    ? "bg-slate-300 hover:bg-slate-300 text-slate-600 cursor-not-allowed shadow-none"
-                    : "bg-[#588594] hover:bg-[#466C78] text-white shadow-md shadow-[#588594]/20 hover:scale-[1.02] active:scale-[0.98]"
-                } disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed font-semibold px-6 py-5 rounded-2xl flex items-center justify-center gap-2 text-xs transition-all`}
+                    ? "bg-slate-200/90 hover:bg-slate-200/90 text-slate-500 border border-slate-300/60 cursor-not-allowed shadow-none"
+                    : "bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 shadow-lg shadow-slate-900/15 hover:scale-[1.02] active:scale-[0.98]"
+                } disabled:bg-slate-200/90 disabled:text-slate-500 disabled:cursor-not-allowed font-semibold px-7 py-5 rounded-full flex items-center justify-center gap-2 text-xs tracking-wide transition-all`}
               >
                 {isMobileOrTablet ? (
                   <Monitor className="h-4 w-4" />

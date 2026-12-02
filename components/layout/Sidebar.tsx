@@ -413,7 +413,7 @@ export function Sidebar({ user }: SidebarProps) {
   return (
     <aside
       className={cn(
-        "shrink-0 bg-white/65 dark:bg-[#0E131F]/90 backdrop-blur-xl border-r border-white/80 dark:border-slate-800 shadow-[4px_0_24px_rgba(15,23,42,0.03)] dark:shadow-[4px_0_24px_rgba(0,0,0,0.5)] flex flex-col h-full select-none transition-all duration-300 ease-in-out",
+        "shrink-0 bg-white/75 dark:bg-[#0E131F]/80 backdrop-blur-md border-r border-white/50 dark:border-slate-800/70 shadow-[4px_0_24px_rgba(15,23,42,0.03)] dark:shadow-[4px_0_24px_rgba(0,0,0,0.5)] flex flex-col h-full select-none transition-all duration-300 ease-in-out",
         isCollapsed ? "w-[68px]" : "w-60"
       )}
     >

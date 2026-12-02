@@ -19,6 +19,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { BirthdayPerson } from "@/lib/hrms/birthdays";
+import { getDailyQuoteIndex, getIstDateClockInfo } from "@/lib/hrms/daily-quotes";
+import HrmsHeroGreeting from "@/components/hrms/HrmsHeroGreeting";
 import PageTransition from "@/components/animations/PageTransition";
 import HoverCard from "@/components/animations/HoverCard";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -94,6 +96,8 @@ export function EmployeePersonalDashboard({
   todaysBirthdays = [],
 }: EmployeePersonalDashboardProps) {
   const isMyBirthdayToday = todaysBirthdays.some((b) => b.id === employee.id);
+  const { hour: initialIstHour } = getIstDateClockInfo();
+  const initialQuoteIndex = getDailyQuoteIndex();
   // Extract specific leave balances for Paid Leave and Short Leave
   const paidBal = leaveBalances.find((b) => b.leaveType === "PAID_LEAVE")?.remainingDays ?? 12;
   const shortBal = leaveBalances.find((b) => b.leaveType === "SHORT_LEAVE")?.remainingDays ?? 0;
@@ -225,29 +229,18 @@ export function EmployeePersonalDashboard({
           </div>
         )}
 
-        {/* 1. Employee Profile & Shift Summary Header */}
-        <div className="rounded-[32px] bg-white/75 backdrop-blur-2xl border border-white/90 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 sm:p-8">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            {/* Left: Avatar & Meta */}
-            <div className="flex items-start sm:items-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white flex items-center justify-center font-bold text-xl shadow-md shrink-0">
-                {employee.firstName.charAt(0)}
-                {employee.lastName.charAt(0)}
-              </div>
-              <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 truncate">
-                    {employee.firstName} {employee.lastName}
-                  </h1>
-
-                </div>
-
-
-              </div>
-            </div>
+        {/* 1. Dynamic Time-Aware Greeting, Daily Quote & Quick Actions */}
+        <div className="rounded-[28px] bg-white/65 dark:bg-slate-900/65 backdrop-blur-2xl border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 shadow-[0_10px_35px_-10px_rgba(15,23,42,0.08)] p-6 sm:p-7">
+          <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-5">
+            <HrmsHeroGreeting
+              fullName={`${employee.firstName} ${employee.lastName}`}
+              initialHour={initialIstHour}
+              initialQuoteIndex={initialQuoteIndex}
+              badgeText={employee.department}
+            />
 
             {/* Right: Quick Action Buttons (Add Employee strictly omitted) */}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 shrink-0 xl:pt-1">
               <Link href="/hrms/leave">
                 <Button variant="outline" size="sm" className="text-xs h-9 rounded-full px-4 border-slate-200 bg-white/80 hover:bg-white shadow-2xs text-slate-700 font-medium">
                   <Palmtree className="h-3.5 w-3.5 mr-1.5 text-[#F0944D]" /> Apply for Leave
@@ -276,12 +269,12 @@ export function EmployeePersonalDashboard({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {/* Card 1: Attendance this month */}
           <HoverCard>
-            <Card className="rounded-2xl border border-white/80 bg-white/80 backdrop-blur-md shadow-2xs">
+            <Card className="rounded-2xl bg-white/65 dark:bg-slate-900/65 backdrop-blur-2xl border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 shadow-[0_10px_35px_-10px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200">
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <CardTitle className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   My Attendance This Month
                 </CardTitle>
-                <div className="w-8 h-8 rounded-xl bg-[#EBF3F6] flex items-center justify-center text-[#588594]">
+                <div className="w-8 h-8 rounded-xl bg-emerald-500/12 border border-emerald-200/80 flex items-center justify-center text-emerald-600">
                   <UserCheck className="h-4 w-4" />
                 </div>
               </CardHeader>
@@ -300,12 +293,12 @@ export function EmployeePersonalDashboard({
 
           {/* Card 2: Leave Balance */}
           <HoverCard>
-            <Card className="rounded-2xl border border-white/80 bg-white/80 backdrop-blur-md shadow-2xs">
+            <Card className="rounded-2xl bg-white/65 dark:bg-slate-900/65 backdrop-blur-2xl border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 shadow-[0_10px_35px_-10px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200">
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <CardTitle className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   My Leave Balance
                 </CardTitle>
-                <div className="w-8 h-8 rounded-xl bg-orange-50 flex items-center justify-center text-[#F0944D]">
+                <div className="w-8 h-8 rounded-xl bg-blue-500/12 border border-blue-200/80 flex items-center justify-center text-blue-600">
                   <CalendarDays className="h-4 w-4" />
                 </div>
               </CardHeader>
@@ -323,12 +316,12 @@ export function EmployeePersonalDashboard({
 
           {/* Card 3: Pending Leave Requests */}
           <HoverCard>
-            <Card className="rounded-2xl border border-white/80 bg-white/80 backdrop-blur-md shadow-2xs">
+            <Card className="rounded-2xl bg-white/65 dark:bg-slate-900/65 backdrop-blur-2xl border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 shadow-[0_10px_35px_-10px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200">
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <CardTitle className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   Pending Leave Requests
                 </CardTitle>
-                <div className="w-8 h-8 rounded-xl bg-amber-50 flex items-center justify-center text-amber-600">
+                <div className="w-8 h-8 rounded-xl bg-amber-500/12 border border-amber-200/80 flex items-center justify-center text-amber-600">
                   <Hourglass className="h-4 w-4" />
                 </div>
               </CardHeader>
@@ -350,12 +343,12 @@ export function EmployeePersonalDashboard({
 
           {/* Card 4: Today's Shift Status */}
           <HoverCard>
-            <Card className="rounded-2xl border border-white/80 bg-white/80 backdrop-blur-md shadow-2xs">
+            <Card className="rounded-2xl bg-white/65 dark:bg-slate-900/65 backdrop-blur-2xl border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 shadow-[0_10px_35px_-10px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200">
               <CardHeader className="flex flex-row items-center justify-between pb-2">
                 <CardTitle className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   Today&apos;s Logged Hours
                 </CardTitle>
-                <div className="w-8 h-8 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600">
+                <div className="w-8 h-8 rounded-xl bg-violet-500/12 border border-violet-200/80 flex items-center justify-center text-violet-600">
                   <Activity className="h-4 w-4" />
                 </div>
               </CardHeader>
@@ -391,7 +384,7 @@ export function EmployeePersonalDashboard({
         {/* 4. Personal Recent Activity: 2-Column Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Left Column: My Recent Attendance Logs */}
-          <Card className="rounded-3xl border border-white/80 bg-white/80 backdrop-blur-md shadow-2xs overflow-hidden">
+          <Card className="rounded-2xl bg-white/65 dark:bg-slate-900/65 backdrop-blur-2xl border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 shadow-[0_10px_35px_-10px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200 overflow-hidden">
             <CardHeader className="flex flex-row items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <CardTitle className="text-base font-bold text-slate-900">My Recent Attendance Logs</CardTitle>
@@ -445,7 +438,7 @@ export function EmployeePersonalDashboard({
           </Card>
 
           {/* Right Column: My Recent Leave Applications */}
-          <Card className="rounded-3xl border border-white/80 bg-white/80 backdrop-blur-md shadow-2xs overflow-hidden">
+          <Card className="rounded-2xl bg-white/65 dark:bg-slate-900/65 backdrop-blur-2xl border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 shadow-[0_10px_35px_-10px_rgba(15,23,42,0.08)] hover:-translate-y-0.5 transition-all duration-200 overflow-hidden">
             <CardHeader className="flex flex-row items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <CardTitle className="text-base font-bold text-slate-900">My Recent Leave Requests</CardTitle>

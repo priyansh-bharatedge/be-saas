@@ -13,21 +13,25 @@ export default async function DashboardLayout({
   const user = await getCurrentUser();
 
   return (
-    <div className="min-h-screen w-full bg-[#E8EAEF] dark:bg-[#07090E] flex items-center justify-center p-2 sm:p-2.5 lg:p-3 overflow-hidden transition-colors">
-      {/* 1. Global App Container: Dynamically scales to maximize width while maintaining the floating card inset */}
-      <div className="w-full h-[calc(100vh-1rem)] sm:h-[calc(100vh-1.25rem)] lg:h-[calc(100vh-1.5rem)] rounded-[24px] sm:rounded-[28px] lg:rounded-[32px] bg-white dark:bg-[#0E131F] shadow-[0_20px_70px_rgba(0,0,0,0.08)] dark:shadow-[0_20px_70px_rgba(0,0,0,0.6)] border border-slate-200/80 dark:border-slate-800/80 flex overflow-hidden relative transition-colors">
+    <div className="min-h-screen w-full bg-[#DCE4EE] dark:bg-[#07090E] flex items-center justify-center p-2 sm:p-2.5 lg:p-3 overflow-hidden transition-colors">
+      {/* 1. Global App Container: Soft cool-slate to warm-sand ambient gradient with dual radial glow orbs */}
+      <div className="w-full h-[calc(100vh-1rem)] sm:h-[calc(100vh-1.25rem)] lg:h-[calc(100vh-1.5rem)] rounded-[24px] sm:rounded-[28px] lg:rounded-[32px] bg-gradient-to-br from-[#E2E8F0] via-[#EDF2F7] to-[#F3ECE7] dark:from-[#0E131F] dark:via-[#0B101B] dark:to-[#080B13] shadow-[0_20px_70px_rgba(15,23,42,0.08)] dark:shadow-[0_20px_70px_rgba(0,0,0,0.65)] border border-white/80 dark:border-slate-800/80 flex overflow-hidden relative transition-colors">
+        {/* Dual Ambient Radial Glow Orbs */}
+        <div className="pointer-events-none absolute -top-28 -left-24 h-[28rem] w-[28rem] rounded-full bg-[rgba(148,163,184,0.22)] dark:bg-[#ACCAD5]/10 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-28 right-8 h-[28rem] w-[28rem] rounded-full bg-[rgba(251,146,60,0.12)] dark:bg-[#F0944D]/8 blur-3xl" />
+
         {/* 2. Fixed-Width Left Navigation Sidebar */}
-        <div className="hidden md:flex h-full shrink-0">
+        <div className="hidden md:flex h-full shrink-0 relative z-10">
           <Sidebar user={user} />
         </div>
 
         {/* 3. Main Content Area Structure: Flexes dynamically to occupy all available space */}
-        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-white dark:bg-[#0E131F]">
+        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-transparent relative z-10">
           {/* Top Navigation / Breadcrumb Header */}
           <Navbar user={user} />
 
           {/* Flexible, Scrollable Content Canvas */}
-          <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-7 bg-white dark:bg-[#0E131F] text-slate-900 dark:text-slate-100 transition-colors">
+          <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-7 bg-transparent text-slate-900 dark:text-slate-100 transition-colors">
             {children}
           </main>
         </div>
