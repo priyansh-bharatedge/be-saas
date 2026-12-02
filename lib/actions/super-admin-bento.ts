@@ -34,6 +34,16 @@ import {
   ResolvedIstDateRange,
   CanonicalBranchKey,
 } from "@/lib/dashboard/revenue";
+import {
+  buildOrgHierarchyTree,
+  normalizeDepartmentLabel,
+  type OrgHodNode,
+  type OrgTmNode,
+} from "@/lib/dashboard/org-hierarchy";
+import {
+  buildEmployeeDepartmentTelemetry,
+  type EmployeeDepartmentTelemetry,
+} from "@/lib/dashboard/department-telemetry";
 
 export interface BentoCrmSalesTelemetry {
   targetAmount: number;
@@ -156,6 +166,7 @@ export interface BentoTMData {
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
   crmSalesTelemetry?: BentoCrmSalesTelemetry;
+  departmentTelemetry?: EmployeeDepartmentTelemetry;
 }
 
 export interface BentoTLData {
@@ -203,6 +214,7 @@ export interface BentoTLData {
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
   crmSalesTelemetry?: BentoCrmSalesTelemetry;
+  departmentTelemetry?: EmployeeDepartmentTelemetry;
 }
 
 export interface BentoHODData {
@@ -242,12 +254,17 @@ export interface BentoHODData {
   monthlyCalls?: number;
   monthlyTalkTimeMinutes?: number;
   details: BentoAccordionDetails;
+  isSyntheticDeptNode?: boolean;
+  subordinateCount?: number;
   teamLeaders: BentoTLData[];
+  directMembers?: BentoTMData[];
+  unassignedMembers?: BentoTMData[];
   subordinateRoster: BentoRosterMember[];
   activityTimeline: BentoTimelineBar[];
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
   crmSalesTelemetry?: BentoCrmSalesTelemetry;
+  departmentTelemetry?: EmployeeDepartmentTelemetry;
 }
 
 export interface BentoFunnelStage {
@@ -344,6 +361,7 @@ export interface BentoBranchData {
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
   crmSalesTelemetry?: BentoCrmSalesTelemetry;
+  departmentTelemetry?: EmployeeDepartmentTelemetry;
 }
 
 export interface BentoCompanyRollUp {
@@ -367,6 +385,8 @@ export interface BentoCompanyRollUp {
   recentMilestones: BentoMilestone[];
   recentDeals: BentoDealItem[];
   crmSalesTelemetry?: BentoCrmSalesTelemetry;
+  departmentTelemetry?: EmployeeDepartmentTelemetry;
+  hods?: BentoHODData[];
 }
 
 export interface SuperAdminBentoData {
@@ -386,6 +406,7 @@ export interface SuperAdminBentoData {
     employeeId: string;
     name: string;
     designation: string;
+    department?: string;
     branch: string;
     systemRole: string;
     branchId: string;
@@ -471,6 +492,8 @@ export async function getSuperAdminBentoData(params?: {
     callStatsMap,
     salesTargetsInPeriod,
     quotationsInPeriod,
+    internalOpsInPeriod,
+    leaveRequestsInPeriod,
   ] = await Promise.all([
     db.employee.findMany({
       where: {
@@ -621,6 +644,28 @@ export async function getSuperAdminBentoData(params?: {
     db.quotation.findMany({
       where: { createdAt: { gte: startDate, lte: endDate } },
       select: { id: true, preparedById: true, createdAt: true },
+    }),
+    db.internalOperation.findMany({
+      where: effectiveOperationWhere,
+      select: {
+        id: true,
+        stage: true,
+        internalStage: true,
+        status: true,
+        qualityScore: true,
+        assignedTlId: true,
+        assignedTmId: true,
+        caCs1Id: true,
+        caCs2Id: true,
+        assignedEmployeeIds: true,
+      },
+    }),
+    db.leaveRequest.findMany({
+      where: { createdAt: { gte: startDate, lte: endDate } },
+      select: {
+        id: true,
+        finalStatus: true,
+      },
     }),
   ]);
 
@@ -1125,47 +1170,57 @@ export async function getSuperAdminBentoData(params?: {
     { id: "chennai", name: "Chennai", code: "CHE" },
   ];
 
-  const branchDataList: BentoBranchData[] = [];
-  const allEmployeesLookup: SuperAdminBentoData["allEmployeesLookup"] = [];
+  type RosterEmp = (typeof allEmployees)[number];
 
-  for (const branchDef of CORE_BRANCHES) {
-    // Filter employees belonging to this branch using canonical branch normalization
-    const branchEmps = allEmployees.filter(
-      (e) => normalizeBranchKey(e.branch) === branchDef.id
-    );
-
-    // Classify into HODs, TLs, and TMs
-    // HOD: HOD, ADMIN, or designation contains HOD / Head / Director
-    const hodEmps = branchEmps.filter(
-      (e) =>
-        e.systemRole === SystemRole.HOD ||
-        e.systemRole === SystemRole.ADMIN ||
-        /hod|head|director/i.test(e.designation || "")
-    );
-
-    // Fallback HOD if none designated
-    if (hodEmps.length === 0 && branchEmps.length > 0) {
-      hodEmps.push(branchEmps[0]);
+  const isEmpOnline = (emp: { id: string; isOnline?: boolean }) => {
+    const att = attendanceTodayMap.get(emp.id);
+    if (att) {
+      return att.status === "ACTIVE" || att.status === "MEETING_MODE" || att.status === "IDLE";
     }
+    return Boolean(emp.isOnline);
+  };
 
-    const hodIds = new Set(hodEmps.map((e) => e.id));
+  const totalPresentAcrossOrg = allEmployees.filter(isEmpOnline).length;
 
-    // TL: TEAM_LEADER or designation contains Lead / TL
-    const tlEmps = branchEmps.filter(
-      (e) =>
-        !hodIds.has(e.id) &&
-        (e.systemRole === SystemRole.TEAM_LEADER ||
-          /lead|team leader|tl/i.test(e.designation || ""))
-    );
+  function getTopServiceForIds(scopeIds: Set<string>): string | null {
+    const revByService = new Map<string, number>();
+    for (const d of periodDealsTelemetry) {
+      let factor = 0;
+      const shares = getDealOwnerShares(d);
+      for (const sh of shares) {
+        if (scopeIds.has(sh.employeeId)) factor += sh.factor;
+      }
+      if (factor <= 0) continue;
+      for (const ds of d.services || []) {
+        const sName = (ds.serviceName || "").trim();
+        if (!sName) continue;
+        revByService.set(
+          sName,
+          (revByService.get(sName) || 0) + Number(ds.totalPrice || 0) * factor
+        );
+      }
+    }
+    let bestName: string | null = null;
+    let bestRev = -1;
+    for (const [name, rev] of revByService.entries()) {
+      if (rev > bestRev) {
+        bestRev = rev;
+        bestName = name;
+      }
+    }
+    return bestName;
+  }
 
-    const tlIds = new Set(tlEmps.map((e) => e.id));
-
-    // TM: All other employees in this branch
-    const tmEmps = branchEmps.filter((e) => !hodIds.has(e.id) && !tlIds.has(e.id));
-
-    // Build TM Nodes
-    const tmMap = new Map<string, BentoTMData>();
-    for (const tm of tmEmps) {
+  function convertOrgTreeToBentoHods(
+    orgHods: OrgHodNode<RosterEmp>[],
+    branchFallbackLabel: string
+  ): BentoHODData[] {
+    const buildTmNode = (
+      tmOrg: OrgTmNode<RosterEmp>,
+      parentId: string
+    ): BentoTMData => {
+      const tm = tmOrg.employee;
+      const empBranchLabel = tm.branch || branchFallbackLabel;
       const s = empSalesMap.get(tm.id) || {
         bookedRevenue: 0,
         bookedRevenueExclGst: 0,
@@ -1191,18 +1246,19 @@ export async function getSuperAdminBentoData(params?: {
       const attainment = target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 0;
       const leaves = leaveMap.get(tm.id) || { casual: 0, sick: 0 };
       const tmCallStats = callStatsMap.get(tm.id);
+      const tmScope = new Set([tm.id]);
 
-      const tmNode: BentoTMData = {
+      return {
         id: tm.id,
         employeeId: tm.employeeId,
         name: `${tm.firstName} ${tm.lastName}`.trim(),
         email: tm.workEmail,
         avatarUrl: tm.avatarUrl,
-        designation: tm.designation || "Business Development Manager",
-        department: tm.department || "Sales",
-        branch: branchDef.name,
+        designation: tm.designation || "Team Member",
+        department: tmOrg.department,
+        branch: empBranchLabel,
         systemRole: tm.systemRole,
-        tlId: tm.teamLeaderId || "tl-default",
+        tlId: parentId,
         bookedRevenue: s.bookedRevenue,
         bookedRevenueExclGst: s.bookedRevenueExclGst,
         receivedRevenue: s.receivedRevenue,
@@ -1214,7 +1270,7 @@ export async function getSuperAdminBentoData(params?: {
         dealsClosedCount: s.dealsClosedCount,
         totalDealsCount: s.totalDealsCount,
         attendanceStatus: att.status,
-        isOnline: tm.isOnline,
+        isOnline: isEmpOnline(tm),
         activeHoursToday: att.hours,
         formattedActiveHours: formatHoursToHHMM(att.hours),
         monthlyAttendanceRate: attRate,
@@ -1224,14 +1280,14 @@ export async function getSuperAdminBentoData(params?: {
         monthlyTalkTimeMinutes: tmCallStats?.monthlyTalkTimeMinutes || 0,
         details: {
           employeeId: tm.employeeId,
-          branch: branchDef.name,
+          branch: empBranchLabel,
           employmentType: tm.employmentType || "Full-Time",
           dateOfJoining: tm.dateOfJoining
             ? new Date(tm.dateOfJoining).toLocaleDateString("en-IN", {
-              day: "numeric",
-              month: "short",
-              year: "numeric",
-            })
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })
             : "—",
           shift: "General Shift (09:30 AM - 06:30 PM)",
           casualLeaveRemaining: leaves.casual,
@@ -1247,280 +1303,341 @@ export async function getSuperAdminBentoData(params?: {
           tm.avatarUrl
         ),
         recentDeals: s.deals,
-        crmSalesTelemetry: computeScopeCrmTelemetry(new Set([tm.id])),
+        crmSalesTelemetry: computeScopeCrmTelemetry(tmScope),
+        departmentTelemetry: buildEmployeeDepartmentTelemetry({
+          employeeIds: tmScope,
+          department: tmOrg.department,
+          designation: tm.designation,
+          salesTarget: target,
+          salesAchieved: s.bookedRevenue,
+          salesDealsCount: s.totalDealsCount,
+          topService: getTopServiceForIds(tmScope),
+          operations: internalOpsInPeriod,
+          deals: dealsInPeriodRaw,
+          payments: periodPaymentsTelemetry,
+          leaves: leaveRequestsInPeriod,
+          totalActiveStaff: allEmployees.length,
+          totalPresentToday: totalPresentAcrossOrg,
+        }),
       };
+    };
 
-      tmMap.set(tm.id, tmNode);
-    }
+    const hodNodeList: BentoHODData[] = [];
 
-    // Assign each TM to AT MOST ONE TL (zero double-counting across multiple TLs in a branch)
-    const claimedTmIds = new Set<string>();
-    const tlAssignedTmMap = new Map<string, BentoTMData[]>();
-    for (const tl of tlEmps) {
-      const explicit = Array.from(tmMap.values()).filter((tm) => {
-        if (claimedTmIds.has(tm.id)) return false;
-        const empObj = tmEmps.find((e) => e.id === tm.id);
-        return tm.tlId === tl.id || empObj?.reportingManagerId === tl.id;
-      });
-      for (const tm of explicit) {
-        claimedTmIds.add(tm.id);
-      }
-      tlAssignedTmMap.set(tl.id, explicit);
-    }
+    for (const hodOrg of orgHods) {
+      const hodEmp = hodOrg.employee;
+      const hodBranchLabel = hodEmp?.branch || hodOrg.branch || branchFallbackLabel;
+      const hodDept = hodOrg.department;
 
-    if (tlEmps.length > 0) {
-      const firstTlId = tlEmps[0].id;
-      const firstList = tlAssignedTmMap.get(firstTlId) || [];
-      for (const tm of tmMap.values()) {
-        if (!claimedTmIds.has(tm.id)) {
-          claimedTmIds.add(tm.id);
-          firstList.push(tm);
+      // Build nested TL nodes for this HOD
+      const tlNodeList: BentoTLData[] = hodOrg.teamLeaders.map((tlOrg) => {
+        const tl = tlOrg.employee;
+        const tlBranchLabel = tl.branch || hodBranchLabel;
+        const s = empSalesMap.get(tl.id) || {
+          bookedRevenue: 0,
+          bookedRevenueExclGst: 0,
+          receivedRevenue: 0,
+          receivedRevenueExclGst: 0,
+          pendingReceivables: 0,
+          pendingReceivablesExclGst: 0,
+          dealsClosedCount: 0,
+          totalDealsCount: 0,
+          deals: [],
+        };
+        const att = attendanceTodayMap.get(tl.id) || {
+          status: tl.isOnline ? "ACTIVE" : "CLOCKED_OUT",
+          hours: tl.isOnline ? 7.0 : 0,
+        };
+        const attRate = attendanceRateMap.get(tl.id) || 0;
+        const target = computeEmployeePeriodTarget(
+          tl.id,
+          tl.monthlyTarget,
+          monthsInRange,
+          salesTargetMap
+        );
+        const leaves = leaveMap.get(tl.id) || { casual: 0, sick: 0 };
+
+        const assignedTMs: BentoTMData[] = tlOrg.teamMembers.map((tmOrg) =>
+          buildTmNode(tmOrg, tl.id)
+        );
+
+        let teamBooked = s.bookedRevenue;
+        let teamBookedExcl = s.bookedRevenueExclGst;
+        let teamReceived = s.receivedRevenue;
+        let teamReceivedExcl = s.receivedRevenueExclGst;
+        let teamPending = s.pendingReceivables;
+        let teamPendingExcl = s.pendingReceivablesExclGst;
+        let teamTarget = target;
+        let teamClosedCount = s.dealsClosedCount;
+        let teamTotalCount = s.totalDealsCount;
+
+        const roster: BentoRosterMember[] = [
+          {
+            id: tl.id,
+            employeeId: tl.employeeId,
+            name: `${tl.firstName} ${tl.lastName}`.trim(),
+            designation: tl.designation || "Team Leader",
+            branch: tlBranchLabel,
+            tier: "TL",
+            attendanceStatus: att.status,
+            isOnline: isEmpOnline(tl),
+            bookedRevenue: s.bookedRevenue,
+            targetAmount: target,
+            attainmentRate: target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 0,
+            avatarUrl: tl.avatarUrl,
+          },
+        ];
+
+        for (const tm of assignedTMs) {
+          teamBooked += tm.bookedRevenue;
+          teamBookedExcl += tm.bookedRevenueExclGst || Math.round(tm.bookedRevenue / 1.18);
+          teamReceived += tm.receivedRevenue;
+          teamReceivedExcl += tm.receivedRevenueExclGst || Math.round(tm.receivedRevenue / 1.18);
+          teamPending += tm.pendingReceivables;
+          teamPendingExcl += tm.pendingReceivablesExclGst || Math.round(tm.pendingReceivables / 1.18);
+          teamTarget += tm.targetAmount;
+          teamClosedCount += tm.dealsClosedCount;
+          teamTotalCount += tm.totalDealsCount;
+
+          roster.push({
+            id: tm.id,
+            employeeId: tm.employeeId,
+            name: tm.name,
+            designation: tm.designation,
+            branch: tm.branch,
+            tier: "TM",
+            attendanceStatus: tm.attendanceStatus,
+            isOnline: tm.isOnline,
+            bookedRevenue: tm.bookedRevenue,
+            targetAmount: tm.targetAmount,
+            attainmentRate: tm.attainmentRate,
+            avatarUrl: tm.avatarUrl,
+          });
         }
-      }
-      tlAssignedTmMap.set(firstTlId, firstList);
-    }
 
-    // Build TL Nodes
-    const tlNodeList: BentoTLData[] = [];
-    for (const tl of tlEmps) {
-      const s = empSalesMap.get(tl.id) || {
-        bookedRevenue: 0,
-        bookedRevenueExclGst: 0,
-        receivedRevenue: 0,
-        receivedRevenueExclGst: 0,
-        pendingReceivables: 0,
-        pendingReceivablesExclGst: 0,
-        dealsClosedCount: 0,
-        totalDealsCount: 0,
-        deals: [],
-      };
-      const att = attendanceTodayMap.get(tl.id) || {
-        status: tl.isOnline ? "ACTIVE" : "CLOCKED_OUT",
-        hours: tl.isOnline ? 7.0 : 0,
-      };
-      const attRate = attendanceRateMap.get(tl.id) || 0;
-      const target = computeEmployeePeriodTarget(
-        tl.id,
-        tl.monthlyTarget,
-        monthsInRange,
-        salesTargetMap
-      );
-      const leaves = leaveMap.get(tl.id) || { casual: 0, sick: 0 };
+        const teamAttainment =
+          teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 0;
 
-      const assignedTMs = tlAssignedTmMap.get(tl.id) || [];
+        const tlCallStats = callStatsMap.get(tl.id);
+        const tlDailyCalls =
+          (tlCallStats?.dailyCalls || 0) +
+          assignedTMs.reduce((sum, tm) => sum + (tm.dailyCalls || 0), 0);
+        const tlDailyTt = Number(
+          (
+            (tlCallStats?.dailyTalkTimeMinutes || 0) +
+            assignedTMs.reduce((sum, tm) => sum + (tm.dailyTalkTimeMinutes || 0), 0)
+          ).toFixed(2)
+        );
+        const tlMonthlyCalls =
+          (tlCallStats?.monthlyCalls || 0) +
+          assignedTMs.reduce((sum, tm) => sum + (tm.monthlyCalls || 0), 0);
+        const tlMonthlyTt = Number(
+          (
+            (tlCallStats?.monthlyTalkTimeMinutes || 0) +
+            assignedTMs.reduce((sum, tm) => sum + (tm.monthlyTalkTimeMinutes || 0), 0)
+          ).toFixed(2)
+        );
 
-      // Roll up team metrics
-      let teamBooked = s.bookedRevenue;
-      let teamBookedExcl = s.bookedRevenueExclGst;
-      let teamReceived = s.receivedRevenue;
-      let teamReceivedExcl = s.receivedRevenueExclGst;
-      let teamPending = s.pendingReceivables;
-      let teamPendingExcl = s.pendingReceivablesExclGst;
-      let teamTarget = target;
-      let teamClosedCount = s.dealsClosedCount;
-      let teamTotalCount = s.totalDealsCount;
-      let teamActiveStaff = att.status === "ACTIVE" ? 1 : 0;
-      let teamTotalStaff = 1;
+        const tlScope = new Set(tlOrg.subtreeIds);
+        const tlCrm = computeScopeCrmTelemetry(tlScope);
 
-      const roster: BentoRosterMember[] = [
-        {
+        return {
           id: tl.id,
           employeeId: tl.employeeId,
           name: `${tl.firstName} ${tl.lastName}`.trim(),
-          designation: tl.designation || "Sales Team Leader",
-          branch: branchDef.name,
-          tier: "TL",
-          attendanceStatus: att.status,
-          isOnline: tl.isOnline,
-          bookedRevenue: s.bookedRevenue,
-          targetAmount: target,
-          attainmentRate: target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 0,
+          email: tl.workEmail,
           avatarUrl: tl.avatarUrl,
-        },
-      ];
+          designation: tl.designation || "Team Leader",
+          department: tlOrg.department,
+          branch: tlBranchLabel,
+          systemRole: tl.systemRole,
+          hodId: hodOrg.id,
+          personalBookedRevenue: s.bookedRevenue,
+          personalBookedRevenueExclGst: s.bookedRevenueExclGst,
+          personalDealsWon: s.dealsClosedCount,
+          teamBookedRevenue: Math.round(teamBooked),
+          teamBookedRevenueExclGst: Math.round(teamBookedExcl),
+          teamReceivedRevenue: Math.round(teamReceived),
+          teamReceivedRevenueExclGst: Math.round(teamReceivedExcl),
+          teamPendingReceivables: Math.round(teamPending),
+          teamPendingReceivablesExclGst: Math.round(teamPendingExcl),
+          teamTargetAmount: Math.round(teamTarget),
+          teamAttainmentRate: teamAttainment,
+          teamActiveStaffCount: tlOrg.onlineCount,
+          teamTotalStaffCount: tlOrg.totalStaffCount,
+          teamDealsClosedCount: Math.round(teamClosedCount * 10) / 10,
+          teamTotalDealsCount: Math.round(teamTotalCount * 10) / 10,
+          attendanceStatus: att.status,
+          isOnline: isEmpOnline(tl),
+          activeHoursToday: att.hours,
+          formattedActiveHours: formatHoursToHHMM(att.hours),
+          monthlyAttendanceRate: attRate,
+          dailyCalls: tlDailyCalls,
+          dailyTalkTimeMinutes: tlDailyTt,
+          monthlyCalls: tlMonthlyCalls,
+          monthlyTalkTimeMinutes: tlMonthlyTt,
+          details: {
+            employeeId: tl.employeeId,
+            branch: tlBranchLabel,
+            employmentType: tl.employmentType || "Full-Time",
+            dateOfJoining: tl.dateOfJoining
+              ? new Date(tl.dateOfJoining).toLocaleDateString("en-IN", {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                })
+              : "—",
+            shift: "General Shift (09:30 AM - 06:30 PM)",
+            casualLeaveRemaining: leaves.casual,
+            sickLeaveRemaining: leaves.sick,
+            monthlyTarget: target,
+            commissionSplit: "Standard 50/50 Partner Commission Split Active",
+          },
+          teamMembers: assignedTMs,
+          subordinateRoster: roster,
+          activityTimeline: generateActivityBars(teamBooked, teamTotalCount),
+          recentMilestones: generateRecentMilestones(
+            s.deals,
+            `${tl.firstName} ${tl.lastName}`,
+            tl.avatarUrl
+          ),
+          recentDeals: s.deals,
+          crmSalesTelemetry: tlCrm,
+          departmentTelemetry: buildEmployeeDepartmentTelemetry({
+            employeeIds: tlScope,
+            department: tlOrg.department,
+            designation: tl.designation,
+            salesTarget: teamTarget,
+            salesAchieved: teamBooked,
+            salesDealsCount: teamTotalCount,
+            topService: getTopServiceForIds(tlScope),
+            operations: internalOpsInPeriod,
+            deals: dealsInPeriodRaw,
+            payments: periodPaymentsTelemetry,
+            leaves: leaveRequestsInPeriod,
+            totalActiveStaff: allEmployees.length,
+            totalPresentToday: totalPresentAcrossOrg,
+          }),
+        };
+      });
 
-      for (const tm of assignedTMs) {
-        teamBooked += tm.bookedRevenue;
-        teamBookedExcl += (tm.bookedRevenueExclGst || Math.round(tm.bookedRevenue / 1.18));
-        teamReceived += tm.receivedRevenue;
-        teamReceivedExcl += (tm.receivedRevenueExclGst || Math.round(tm.receivedRevenue / 1.18));
-        teamPending += tm.pendingReceivables;
-        teamPendingExcl += (tm.pendingReceivablesExclGst || Math.round(tm.pendingReceivables / 1.18));
-        teamTarget += tm.targetAmount;
-        teamClosedCount += tm.dealsClosedCount;
-        teamTotalCount += tm.totalDealsCount;
-        teamTotalStaff += 1;
-        if (tm.attendanceStatus === "ACTIVE") teamActiveStaff += 1;
+      const directMembers = hodOrg.directMembers.map((m) => buildTmNode(m, hodOrg.id));
+      const unassignedMembers = hodOrg.unassignedMembers.map((m) =>
+        buildTmNode(m, hodOrg.id)
+      );
 
-        roster.push({
-          id: tm.id,
-          employeeId: tm.employeeId,
-          name: tm.name,
-          designation: tm.designation,
-          branch: branchDef.name,
-          tier: "TM",
-          attendanceStatus: tm.attendanceStatus,
-          isOnline: tm.isOnline,
-          bookedRevenue: tm.bookedRevenue,
-          targetAmount: tm.targetAmount,
-          attainmentRate: tm.attainmentRate,
-          avatarUrl: tm.avatarUrl,
+      // Personal stats (if real HOD employee exists; 0 if synthetic dept head)
+      const hodSales = hodEmp
+        ? empSalesMap.get(hodEmp.id) || {
+            bookedRevenue: 0,
+            bookedRevenueExclGst: 0,
+            receivedRevenue: 0,
+            receivedRevenueExclGst: 0,
+            pendingReceivables: 0,
+            pendingReceivablesExclGst: 0,
+            dealsClosedCount: 0,
+            totalDealsCount: 0,
+            deals: [],
+          }
+        : {
+            bookedRevenue: 0,
+            bookedRevenueExclGst: 0,
+            receivedRevenue: 0,
+            receivedRevenueExclGst: 0,
+            pendingReceivables: 0,
+            pendingReceivablesExclGst: 0,
+            dealsClosedCount: 0,
+            totalDealsCount: 0,
+            deals: [],
+          };
+
+      const hodAtt = hodEmp
+        ? attendanceTodayMap.get(hodEmp.id) || {
+            status: hodEmp.isOnline ? "ACTIVE" : "CLOCKED_OUT",
+            hours: hodEmp.isOnline ? 7.5 : 0,
+          }
+        : { status: "ACTIVE" as const, hours: 0 };
+      const hodAttRate = hodEmp ? attendanceRateMap.get(hodEmp.id) || 0 : 100;
+      const hodPersonalTarget = hodEmp
+        ? computeEmployeePeriodTarget(
+            hodEmp.id,
+            hodEmp.monthlyTarget,
+            monthsInRange,
+            salesTargetMap
+          )
+        : 0;
+      const hodLeaves = hodEmp
+        ? leaveMap.get(hodEmp.id) || { casual: 0, sick: 0 }
+        : { casual: 0, sick: 0 };
+
+      // Bottom-up roll-up across unique employee IDs in hodOrg.subtreeIds (zero double-counting)
+      const subtreeIdSet = new Set(hodOrg.subtreeIds);
+      let teamBooked = 0;
+      let teamBookedExcl = 0;
+      let teamReceived = 0;
+      let teamReceivedExcl = 0;
+      let teamPending = 0;
+      let teamPendingExcl = 0;
+      let teamTarget = 0;
+      let teamClosedCount = 0;
+      let teamTotalCount = 0;
+      let hodDailyCalls = 0;
+      let hodDailyTt = 0;
+      let hodMonthlyCalls = 0;
+      let hodMonthlyTt = 0;
+
+      for (const empId of subtreeIdSet) {
+        const empObj = allEmployees.find((e) => e.id === empId);
+        const es = empSalesMap.get(empId);
+        if (es) {
+          teamBooked += es.bookedRevenue;
+          teamBookedExcl += es.bookedRevenueExclGst;
+          teamReceived += es.receivedRevenue;
+          teamReceivedExcl += es.receivedRevenueExclGst;
+          teamPending += es.pendingReceivables;
+          teamPendingExcl += es.pendingReceivablesExclGst;
+          teamClosedCount += es.dealsClosedCount;
+          teamTotalCount += es.totalDealsCount;
+        }
+        if (empObj) {
+          teamTarget += computeEmployeePeriodTarget(
+            empObj.id,
+            empObj.monthlyTarget,
+            monthsInRange,
+            salesTargetMap
+          );
+        }
+        const cs = callStatsMap.get(empId);
+        if (cs) {
+          hodDailyCalls += cs.dailyCalls || 0;
+          hodDailyTt += cs.dailyTalkTimeMinutes || 0;
+          hodMonthlyCalls += cs.monthlyCalls || 0;
+          hodMonthlyTt += cs.monthlyTalkTimeMinutes || 0;
+        }
+      }
+
+      const fullRoster: BentoRosterMember[] = [];
+      if (hodEmp) {
+        fullRoster.push({
+          id: hodEmp.id,
+          employeeId: hodEmp.employeeId,
+          name: hodOrg.name,
+          designation: hodOrg.designation,
+          branch: hodBranchLabel,
+          tier: "HOD",
+          attendanceStatus: hodAtt.status,
+          isOnline: isEmpOnline(hodEmp),
+          bookedRevenue: Math.round(hodSales.bookedRevenue),
+          targetAmount: Math.round(hodPersonalTarget),
+          attainmentRate:
+            hodPersonalTarget > 0
+              ? Math.round((hodSales.bookedRevenue / hodPersonalTarget) * 100)
+              : 0,
+          avatarUrl: hodEmp.avatarUrl,
         });
       }
 
-      const teamAttainment =
-        teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 0;
-
-      const tlAtt = att;
-      const tlCallStats = callStatsMap.get(tl.id);
-      const tlDailyCalls = (tlCallStats?.dailyCalls || 0) + assignedTMs.reduce((sum, tm) => sum + (tm.dailyCalls || 0), 0);
-      const tlDailyTt = Number(((tlCallStats?.dailyTalkTimeMinutes || 0) + assignedTMs.reduce((sum, tm) => sum + (tm.dailyTalkTimeMinutes || 0), 0)).toFixed(2));
-      const tlMonthlyCalls = (tlCallStats?.monthlyCalls || 0) + assignedTMs.reduce((sum, tm) => sum + (tm.monthlyCalls || 0), 0);
-      const tlMonthlyTt = Number(((tlCallStats?.monthlyTalkTimeMinutes || 0) + assignedTMs.reduce((sum, tm) => sum + (tm.monthlyTalkTimeMinutes || 0), 0)).toFixed(2));
-      void tlAtt;
-
-      const tlNode: BentoTLData = {
-        id: tl.id,
-        employeeId: tl.employeeId,
-        name: `${tl.firstName} ${tl.lastName}`.trim(),
-        email: tl.workEmail,
-        avatarUrl: tl.avatarUrl,
-        designation: tl.designation || "Sales Team Leader",
-        department: tl.department || "Sales",
-        branch: branchDef.name,
-        systemRole: tl.systemRole,
-        hodId: tl.reportingManagerId || "hod-default",
-        personalBookedRevenue: s.bookedRevenue,
-        personalBookedRevenueExclGst: s.bookedRevenueExclGst,
-        personalDealsWon: s.dealsClosedCount,
-        teamBookedRevenue: teamBooked,
-        teamBookedRevenueExclGst: teamBookedExcl,
-        teamReceivedRevenue: teamReceived,
-        teamReceivedRevenueExclGst: teamReceivedExcl,
-        teamPendingReceivables: teamPending,
-        teamPendingReceivablesExclGst: teamPendingExcl,
-        teamTargetAmount: teamTarget,
-        teamAttainmentRate: teamAttainment,
-        teamActiveStaffCount: teamActiveStaff,
-        teamTotalStaffCount: teamTotalStaff,
-        teamDealsClosedCount: teamClosedCount,
-        teamTotalDealsCount: teamTotalCount,
-        attendanceStatus: att.status,
-        isOnline: tl.isOnline,
-        activeHoursToday: att.hours,
-        formattedActiveHours: formatHoursToHHMM(att.hours),
-        monthlyAttendanceRate: attRate,
-        dailyCalls: tlDailyCalls,
-        dailyTalkTimeMinutes: tlDailyTt,
-        monthlyCalls: tlMonthlyCalls,
-        monthlyTalkTimeMinutes: tlMonthlyTt,
-        details: {
-          employeeId: tl.employeeId,
-          branch: branchDef.name,
-          employmentType: tl.employmentType || "Full-Time",
-          dateOfJoining: tl.dateOfJoining
-            ? new Date(tl.dateOfJoining).toLocaleDateString("en-IN", {
-              day: "numeric",
-              month: "short",
-              year: "numeric",
-            })
-            : "—",
-          shift: "General Shift (09:30 AM - 06:30 PM)",
-          casualLeaveRemaining: leaves.casual,
-          sickLeaveRemaining: leaves.sick,
-          monthlyTarget: target,
-          commissionSplit: "Standard 50/50 Partner Commission Split Active",
-        },
-        teamMembers: assignedTMs,
-        subordinateRoster: roster,
-        activityTimeline: generateActivityBars(teamBooked, teamTotalCount),
-        recentMilestones: generateRecentMilestones(
-          s.deals,
-          `${tl.firstName} ${tl.lastName}`,
-          tl.avatarUrl
-        ),
-        recentDeals: s.deals,
-        crmSalesTelemetry: computeScopeCrmTelemetry(
-          new Set([tl.id, ...assignedTMs.map((m) => m.id)])
-        ),
-      };
-
-      tlNodeList.push(tlNode);
-    }
-
-    // Build HOD Nodes (attach branch TL tree ONLY to primary HOD so multi-HOD never duplicates teams)
-    const hodNodeList: BentoHODData[] = [];
-    for (let hodIdx = 0; hodIdx < hodEmps.length; hodIdx++) {
-      const hod = hodEmps[hodIdx];
-      const isPrimaryHod = hodIdx === 0;
-      const s = empSalesMap.get(hod.id) || {
-        bookedRevenue: 0,
-        bookedRevenueExclGst: 0,
-        receivedRevenue: 0,
-        receivedRevenueExclGst: 0,
-        pendingReceivables: 0,
-        pendingReceivablesExclGst: 0,
-        dealsClosedCount: 0,
-        totalDealsCount: 0,
-        deals: [],
-      };
-      const att = attendanceTodayMap.get(hod.id) || {
-        status: hod.isOnline ? "ACTIVE" : "CLOCKED_OUT",
-        hours: hod.isOnline ? 7.5 : 0,
-      };
-      const attRate = attendanceRateMap.get(hod.id) || 0;
-      const target = computeEmployeePeriodTarget(
-        hod.id,
-        hod.monthlyTarget,
-        monthsInRange,
-        salesTargetMap
-      );
-      const leaves = leaveMap.get(hod.id) || { casual: 0, sick: 0 };
-
-      // Roll up everything under this HOD cleanly
-      let teamBooked = s.bookedRevenue;
-      let teamBookedExcl = s.bookedRevenueExclGst;
-      let teamReceived = s.receivedRevenue;
-      let teamReceivedExcl = s.receivedRevenueExclGst;
-      let teamPending = s.pendingReceivables;
-      let teamPendingExcl = s.pendingReceivablesExclGst;
-      let teamTarget = target;
-      let teamClosedCount = s.dealsClosedCount;
-      let teamTotalCount = s.totalDealsCount;
-      let teamActiveStaff = att.status === "ACTIVE" ? 1 : 0;
-      let teamTotalStaff = 1;
-
-      const fullRoster: BentoRosterMember[] = [
-        {
-          id: hod.id,
-          employeeId: hod.employeeId,
-          name: `${hod.firstName} ${hod.lastName}`.trim(),
-          designation: hod.designation || "Head of Department",
-          branch: branchDef.name,
-          tier: "TL",
-          attendanceStatus: att.status,
-          isOnline: hod.isOnline,
-          bookedRevenue: Math.round(s.bookedRevenue),
-          targetAmount: Math.round(target),
-          attainmentRate: target > 0 ? Math.round((s.bookedRevenue / target) * 100) : 0,
-          avatarUrl: hod.avatarUrl,
-        },
-      ];
-
-      const hodTls = isPrimaryHod ? tlNodeList : [];
-      for (const tl of hodTls) {
-        teamBooked += tl.teamBookedRevenue;
-        teamBookedExcl += tl.teamBookedRevenueExclGst || Math.round(tl.teamBookedRevenue / 1.18);
-        teamReceived += tl.teamReceivedRevenue;
-        teamReceivedExcl += tl.teamReceivedRevenueExclGst || Math.round(tl.teamReceivedRevenue / 1.18);
-        teamPending += tl.teamPendingReceivables;
-        teamPendingExcl += tl.teamPendingReceivablesExclGst || Math.round(tl.teamPendingReceivables / 1.18);
-        teamTarget += tl.teamTargetAmount;
-        teamClosedCount += tl.teamDealsClosedCount;
-        teamTotalCount += tl.teamTotalDealsCount;
-        teamTotalStaff += tl.teamTotalStaffCount;
-        teamActiveStaff += tl.teamActiveStaffCount;
-
+      for (const tl of tlNodeList) {
         for (const member of tl.subordinateRoster) {
           if (!fullRoster.some((r) => r.id === member.id)) {
             fullRoster.push(member);
@@ -1528,116 +1645,141 @@ export async function getSuperAdminBentoData(params?: {
         }
       }
 
-      if (isPrimaryHod) {
-        // Add any direct TMs not under TL
-        for (const tm of tmMap.values()) {
-          if (!fullRoster.some((r) => r.id === tm.id)) {
-            teamBooked += tm.bookedRevenue;
-            teamBookedExcl += tm.bookedRevenueExclGst || Math.round(tm.bookedRevenue / 1.18);
-            teamReceived += tm.receivedRevenue;
-            teamReceivedExcl += tm.receivedRevenueExclGst || Math.round(tm.receivedRevenue / 1.18);
-            teamPending += tm.pendingReceivables;
-            teamPendingExcl += tm.pendingReceivablesExclGst || Math.round(tm.pendingReceivables / 1.18);
-            teamTarget += tm.targetAmount;
-            teamClosedCount += tm.dealsClosedCount;
-            teamTotalCount += tm.totalDealsCount;
-            teamTotalStaff += 1;
-            if (tm.attendanceStatus === "ACTIVE") teamActiveStaff += 1;
-
-            fullRoster.push({
-              id: tm.id,
-              employeeId: tm.employeeId,
-              name: tm.name,
-              designation: tm.designation,
-              branch: branchDef.name,
-              tier: "TM",
-              attendanceStatus: tm.attendanceStatus,
-              isOnline: tm.isOnline,
-              bookedRevenue: tm.bookedRevenue,
-              targetAmount: tm.targetAmount,
-              attainmentRate: tm.attainmentRate,
-              avatarUrl: tm.avatarUrl,
-            });
-          }
+      for (const m of [...directMembers, ...unassignedMembers]) {
+        if (!fullRoster.some((r) => r.id === m.id)) {
+          fullRoster.push({
+            id: m.id,
+            employeeId: m.employeeId,
+            name: m.name,
+            designation: m.designation,
+            branch: m.branch,
+            tier: "TM",
+            attendanceStatus: m.attendanceStatus,
+            isOnline: m.isOnline,
+            bookedRevenue: m.bookedRevenue,
+            targetAmount: m.targetAmount,
+            attainmentRate: m.attainmentRate,
+            avatarUrl: m.avatarUrl,
+          });
         }
       }
 
       const teamAttainment =
         teamTarget > 0 ? Math.round((teamBooked / teamTarget) * 100) : 0;
 
-      const hodCallStats = callStatsMap.get(hod.id);
-      const hodDailyCalls = (hodCallStats?.dailyCalls || 0) + fullRoster.filter((r) => r.id !== hod.id).reduce((sum, r) => sum + (callStatsMap.get(r.id)?.dailyCalls || 0), 0);
-      const hodDailyTt = Number(((hodCallStats?.dailyTalkTimeMinutes || 0) + fullRoster.filter((r) => r.id !== hod.id).reduce((sum, r) => sum + (callStatsMap.get(r.id)?.dailyTalkTimeMinutes || 0), 0)).toFixed(2));
-      const hodMonthlyCalls = (hodCallStats?.monthlyCalls || 0) + fullRoster.filter((r) => r.id !== hod.id).reduce((sum, r) => sum + (callStatsMap.get(r.id)?.monthlyCalls || 0), 0);
-      const hodMonthlyTt = Number(((hodCallStats?.monthlyTalkTimeMinutes || 0) + fullRoster.filter((r) => r.id !== hod.id).reduce((sum, r) => sum + (callStatsMap.get(r.id)?.monthlyTalkTimeMinutes || 0), 0)).toFixed(2));
+      const hodRecentDeals =
+        hodSales.deals.length > 0
+          ? hodSales.deals
+          : tlNodeList
+              .flatMap((tl) => tl.recentDeals)
+              .slice(0, 8);
 
       const hodNode: BentoHODData = {
-        id: hod.id,
-        employeeId: hod.employeeId,
-        name: `${hod.firstName} ${hod.lastName}`.trim(),
-        email: hod.workEmail,
-        avatarUrl: hod.avatarUrl,
-        designation: hod.designation || "Head of Department",
-        department: hod.department || "Sales",
-        branch: branchDef.name,
-        systemRole: hod.systemRole,
-        personalBookedRevenue: s.bookedRevenue,
-        personalBookedRevenueExclGst: s.bookedRevenueExclGst,
-        personalDealsWon: s.dealsClosedCount,
-        teamBookedRevenue: teamBooked,
-        teamBookedRevenueExclGst: teamBookedExcl,
-        teamReceivedRevenue: teamReceived,
-        teamReceivedRevenueExclGst: teamReceivedExcl,
-        teamPendingReceivables: teamPending,
-        teamPendingReceivablesExclGst: teamPendingExcl,
-        teamTargetAmount: teamTarget,
+        id: hodOrg.id,
+        employeeId: hodEmp?.employeeId || `DEPT-${hodDept.toUpperCase()}`,
+        name: hodOrg.name,
+        email: hodEmp?.workEmail || "",
+        avatarUrl: hodEmp?.avatarUrl || null,
+        designation: hodOrg.designation,
+        department: hodDept,
+        branch: hodBranchLabel,
+        systemRole: hodOrg.systemRole,
+        isSyntheticDeptNode: hodOrg.isSyntheticDeptNode,
+        subordinateCount: hodOrg.subordinateCount,
+        personalBookedRevenue: Math.round(hodSales.bookedRevenue),
+        personalBookedRevenueExclGst: Math.round(hodSales.bookedRevenueExclGst),
+        personalDealsWon: hodSales.dealsClosedCount,
+        teamBookedRevenue: Math.round(teamBooked),
+        teamBookedRevenueExclGst: Math.round(teamBookedExcl),
+        teamReceivedRevenue: Math.round(teamReceived),
+        teamReceivedRevenueExclGst: Math.round(teamReceivedExcl),
+        teamPendingReceivables: Math.round(teamPending),
+        teamPendingReceivablesExclGst: Math.round(teamPendingExcl),
+        teamTargetAmount: Math.round(teamTarget),
         teamAttainmentRate: teamAttainment,
-        teamActiveStaffCount: teamActiveStaff,
-        teamTotalStaffCount: teamTotalStaff,
-        teamDealsClosedCount: teamClosedCount,
-        teamTotalDealsCount: teamTotalCount,
-        attendanceStatus: att.status,
-        isOnline: hod.isOnline,
-        activeHoursToday: att.hours,
-        formattedActiveHours: formatHoursToHHMM(att.hours),
-        monthlyAttendanceRate: attRate,
+        teamActiveStaffCount: hodOrg.onlineCount,
+        teamTotalStaffCount: hodOrg.totalStaffCount,
+        teamDealsClosedCount: Math.round(teamClosedCount * 10) / 10,
+        teamTotalDealsCount: Math.round(teamTotalCount * 10) / 10,
+        attendanceStatus: hodAtt.status,
+        isOnline: hodEmp ? isEmpOnline(hodEmp) : hodOrg.onlineCount > 0,
+        activeHoursToday: hodAtt.hours,
+        formattedActiveHours: formatHoursToHHMM(hodAtt.hours),
+        monthlyAttendanceRate: hodAttRate,
         dailyCalls: hodDailyCalls,
-        dailyTalkTimeMinutes: hodDailyTt,
+        dailyTalkTimeMinutes: Number(hodDailyTt.toFixed(2)),
         monthlyCalls: hodMonthlyCalls,
-        monthlyTalkTimeMinutes: hodMonthlyTt,
+        monthlyTalkTimeMinutes: Number(hodMonthlyTt.toFixed(2)),
         details: {
-          employeeId: hod.employeeId,
-          branch: branchDef.name,
-          employmentType: hod.employmentType || "Full-Time",
-          dateOfJoining: hod.dateOfJoining
-            ? new Date(hod.dateOfJoining).toLocaleDateString("en-IN", {
-              day: "numeric",
-              month: "short",
-              year: "numeric",
-            })
+          employeeId: hodEmp?.employeeId || `DEPT-${hodDept.toUpperCase()}`,
+          branch: hodBranchLabel,
+          employmentType: hodEmp?.employmentType || "Full-Time",
+          dateOfJoining: hodEmp?.dateOfJoining
+            ? new Date(hodEmp.dateOfJoining).toLocaleDateString("en-IN", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })
             : "—",
           shift: "Executive Shift (09:00 AM - 07:00 PM)",
-          casualLeaveRemaining: leaves.casual,
-          sickLeaveRemaining: leaves.sick,
-          monthlyTarget: target,
+          casualLeaveRemaining: hodLeaves.casual,
+          sickLeaveRemaining: hodLeaves.sick,
+          monthlyTarget: Math.round(hodPersonalTarget),
           commissionSplit: "Standard 50/50 Partner Commission Split Active",
         },
-        teamLeaders: hodTls,
+        teamLeaders: tlNodeList,
+        directMembers,
+        unassignedMembers,
         subordinateRoster: fullRoster,
         activityTimeline: generateActivityBars(teamBooked, teamTotalCount),
         recentMilestones: generateRecentMilestones(
-          s.deals,
-          `${hod.firstName} ${hod.lastName}`,
-          hod.avatarUrl
+          hodRecentDeals,
+          hodOrg.name,
+          hodEmp?.avatarUrl
         ),
-        recentDeals: s.deals,
-        crmSalesTelemetry: computeScopeCrmTelemetry(
-          new Set([hod.id, ...fullRoster.map((r) => r.id)])
-        ),
+        recentDeals: hodRecentDeals,
+        crmSalesTelemetry: computeScopeCrmTelemetry(subtreeIdSet),
+        departmentTelemetry: buildEmployeeDepartmentTelemetry({
+          employeeIds: subtreeIdSet,
+          department: hodDept,
+          designation: hodOrg.designation,
+          salesTarget: hodOrg.isSyntheticDeptNode ? teamTarget : hodPersonalTarget || teamTarget,
+          salesAchieved: hodOrg.isSyntheticDeptNode ? teamBooked : hodSales.bookedRevenue || teamBooked,
+          salesDealsCount: hodOrg.isSyntheticDeptNode ? teamTotalCount : hodSales.totalDealsCount || teamTotalCount,
+          topService: getTopServiceForIds(subtreeIdSet),
+          operations: internalOpsInPeriod,
+          deals: dealsInPeriodRaw,
+          payments: periodPaymentsTelemetry,
+          leaves: leaveRequestsInPeriod,
+          totalActiveStaff: allEmployees.length,
+          totalPresentToday: totalPresentAcrossOrg,
+        }),
       };
 
       hodNodeList.push(hodNode);
     }
+
+    return hodNodeList;
+  }
+
+  const branchDataList: BentoBranchData[] = [];
+  const allEmployeesLookup: SuperAdminBentoData["allEmployeesLookup"] = [];
+
+  for (const branchDef of CORE_BRANCHES) {
+    const branchEmps = allEmployees.filter(
+      (e) => normalizeBranchKey(e.branch) === branchDef.id
+    );
+
+    const branchOrgTree = buildOrgHierarchyTree({
+      employees: allEmployees,
+      branchFilter: branchDef.id,
+      isEmployeeOnline: isEmpOnline,
+    });
+
+    const hodNodeList = convertOrgTreeToBentoHods(
+      branchOrgTree.hods,
+      branchDef.name
+    );
 
     // Reconciled Branch Aggregation directly from deduplicated period Deals (zero double-counting across branches)
     const branchKey = branchDef.id as CanonicalBranchKey;
@@ -1650,6 +1792,7 @@ export async function getSuperAdminBentoData(params?: {
     const branchPendingExcl = Math.round(branchPending / 1.18);
 
     let branchTarget = 0;
+    let branchClosed = 0;
     for (const emp of branchEmps) {
       branchTarget += computeEmployeePeriodTarget(
         emp.id,
@@ -1657,16 +1800,13 @@ export async function getSuperAdminBentoData(params?: {
         monthsInRange,
         salesTargetMap
       );
+      branchClosed += empSalesMap.get(emp.id)?.dealsClosedCount || 0;
     }
     branchTarget = Math.round(branchTarget);
+    branchClosed = Math.round(branchClosed * 10) / 10;
 
-    const branchClosed = hodNodeList.reduce((sum, h) => sum + h.teamDealsClosedCount, 0);
     const branchTotalDeals = Math.round(canonBranch.dealCount * 10) / 10;
-    const branchActiveStaff = branchEmps.filter(
-      (e) =>
-        (attendanceTodayMap.get(e.id)?.status ||
-          (e.isOnline ? "ACTIVE" : "CLOCKED_OUT")) === "ACTIVE"
-    ).length;
+    const branchActiveStaff = branchEmps.filter(isEmpOnline).length;
 
     const branchRecentDeals: BentoDealItem[] = [];
     for (const h of hodNodeList) {
@@ -1736,20 +1876,23 @@ export async function getSuperAdminBentoData(params?: {
 
     branchDataList.push(branchData);
 
-    // Populate search lookup
+    // Populate unified search lookup across all departments, HODs, TLs, Direct & Unassigned members
     for (const h of hodNodeList) {
-      allEmployeesLookup.push({
-        id: h.id,
-        employeeId: h.employeeId,
-        name: h.name,
-        designation: h.designation,
-        branch: branchDef.name,
-        systemRole: h.systemRole,
-        branchId: branchDef.id,
-        hodId: h.id,
-        tier: "HOD",
-        avatarUrl: h.avatarUrl,
-      });
+      if (!h.isSyntheticDeptNode && !allEmployeesLookup.some((x) => x.id === h.id)) {
+        allEmployeesLookup.push({
+          id: h.id,
+          employeeId: h.employeeId,
+          name: h.name,
+          designation: h.designation,
+          department: normalizeDepartmentLabel(h.department),
+          branch: branchDef.name,
+          systemRole: h.systemRole,
+          branchId: branchDef.id,
+          hodId: h.id,
+          tier: "HOD",
+          avatarUrl: h.avatarUrl,
+        });
+      }
 
       for (const tl of h.teamLeaders) {
         if (!allEmployeesLookup.some((x) => x.id === tl.id)) {
@@ -1758,6 +1901,7 @@ export async function getSuperAdminBentoData(params?: {
             employeeId: tl.employeeId,
             name: tl.name,
             designation: tl.designation,
+            department: normalizeDepartmentLabel(tl.department),
             branch: branchDef.name,
             systemRole: tl.systemRole,
             branchId: branchDef.id,
@@ -1775,6 +1919,7 @@ export async function getSuperAdminBentoData(params?: {
               employeeId: tm.employeeId,
               name: tm.name,
               designation: tm.designation,
+              department: normalizeDepartmentLabel(tm.department),
               branch: branchDef.name,
               systemRole: tm.systemRole,
               branchId: branchDef.id,
@@ -1786,8 +1931,34 @@ export async function getSuperAdminBentoData(params?: {
           }
         }
       }
+
+      for (const m of [...(h.directMembers || []), ...(h.unassignedMembers || [])]) {
+        if (!allEmployeesLookup.some((x) => x.id === m.id)) {
+          allEmployeesLookup.push({
+            id: m.id,
+            employeeId: m.employeeId,
+            name: m.name,
+            designation: m.designation,
+            department: normalizeDepartmentLabel(m.department),
+            branch: branchDef.name,
+            systemRole: m.systemRole,
+            branchId: branchDef.id,
+            hodId: h.id,
+            tier: "TM",
+            avatarUrl: m.avatarUrl,
+          });
+        }
+      }
     }
   }
+
+  // Build All-Branches consolidated org tree (preserves cross-branch same-dept HOD -> TL links)
+  const companyOrgTree = buildOrgHierarchyTree({
+    employees: allEmployees,
+    branchFilter: "all",
+    isEmployeeOnline: isEmpOnline,
+  });
+  const companyHods = convertOrgTreeToBentoHods(companyOrgTree.hods, "All Branches");
 
   // Company-wide roll up across all branches
   let totalBooked = 0;
@@ -1863,6 +2034,7 @@ export async function getSuperAdminBentoData(params?: {
     recentMilestones: generateRecentMilestones(companyRecentDeals, "BharatEdge Enterprise"),
     recentDeals: companyRecentDeals,
     crmSalesTelemetry: computeScopeCrmTelemetry(null),
+    hods: companyHods,
   };
 
   const funnel3D: BentoFunnelStage[] = [

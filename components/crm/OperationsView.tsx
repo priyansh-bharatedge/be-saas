@@ -35,6 +35,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   SerializedOperation,
@@ -95,6 +97,13 @@ export default function OperationsView({
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canEditOperation = can("CRM", "operations", "canEdit");
+  const canDeleteOperation = can("CRM", "operations", "canDelete");
+  const canImportOperation = can("CRM", "operations", "canImport");
+  const canExportOperation = can("CRM", "operations", "canExport");
+  const canApproveOperation = can("CRM", "operations", "canApprove");
+  const canBulkDeleteOperation = isSuperAdmin && canDeleteOperation;
   // Bulk Upload Modal
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
@@ -330,6 +339,7 @@ export default function OperationsView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="operations">
     <div className="space-y-6">
       {/* 1. METRICS CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -436,7 +446,7 @@ export default function OperationsView({
 
         {/* Export & Import Action Buttons */}
         <div className="flex items-center gap-2">
-          {isSuperAdmin && selectedOperationIds.length > 0 && (
+          {canBulkDeleteOperation && selectedOperationIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedOperationIds.length} selected</span>
               <button
@@ -449,14 +459,16 @@ export default function OperationsView({
             </div>
           )}
 
-          <BulkExportMenu
-            moduleKey="operations"
-            selectedIds={selectedOperationIds}
-            totalCount={filteredOperations.length}
-            searchQuery={search}
-          />
+          {canExportOperation && (
+            <BulkExportMenu
+              moduleKey="operations"
+              selectedIds={selectedOperationIds}
+              totalCount={filteredOperations.length}
+              searchQuery={search}
+            />
+          )}
 
-          {(isOperationHod || canManageAll) && (
+          {canImportOperation && (isOperationHod || canManageAll) && (
             <Button
               size="sm"
               variant="outline"
@@ -612,7 +624,7 @@ export default function OperationsView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 font-semibold uppercase tracking-wider text-[11px]">
-                {isSuperAdmin && (
+                {canBulkDeleteOperation && (
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       ref={(el) => {
@@ -642,7 +654,7 @@ export default function OperationsView({
             <tbody className="divide-y divide-slate-100">
               {filteredOperations.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 11 : 10} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeleteOperation ? 11 : 10} className="py-12 text-center text-slate-400">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <GitBranch className="h-8 w-8 text-slate-300" />
                       <p className="font-semibold text-slate-600">No operations found</p>
@@ -663,7 +675,7 @@ export default function OperationsView({
                       key={op.id}
                       className="hover:bg-slate-50/60 transition-colors group"
                     >
-                      {isSuperAdmin && (
+                      {canBulkDeleteOperation && (
                         <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
@@ -827,7 +839,7 @@ export default function OperationsView({
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {/* TM / TL Action: Send to Quality */}
-                          {op.stage === OperationStage.OPERATION && (
+                          {canEditOperation && op.stage === OperationStage.OPERATION && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -846,7 +858,7 @@ export default function OperationsView({
                           )}
 
                           {/* Quality Department Action: Quality Audit / Grade */}
-                          {(isQualityUser || canManageAll) && (
+                          {(isQualityUser || canManageAll) && (canApproveOperation || canEditOperation) && (
                             <Button
                               size="sm"
                               onClick={() => {
@@ -873,18 +885,20 @@ export default function OperationsView({
                           </Button>
 
                           {/* Edit / Manage Workflow Modal */}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => {
-                              setSelectedOperation(op);
-                              setIsFormOpen(true);
-                            }}
-                            className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                            title="Edit Assignment & Stage"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                          </Button>
+                          {canEditOperation && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => {
+                                setSelectedOperation(op);
+                                setIsFormOpen(true);
+                              }}
+                              className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                              title="Edit Assignment & Stage"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -902,12 +916,12 @@ export default function OperationsView({
         onOpenChange={(open) => !open && setViewOperation(null)}
         operation={viewOperation}
         onEdit={() => {
-          if (viewOperation) {
+          if (viewOperation && canEditOperation) {
             setSelectedOperation(viewOperation);
             setIsFormOpen(true);
           }
         }}
-        canEdit={true}
+        canEdit={canEditOperation}
       />
 
       <OperationFormModal
@@ -928,15 +942,17 @@ export default function OperationsView({
         isSubmitting={isSubmittingAudit}
       />
 
-      <BulkImportWizard
-        open={isBulkOpen}
-        onOpenChange={setIsBulkOpen}
-        moduleKey="operations"
-        onSuccess={() => window.location.reload()}
-      />
+      {canImportOperation && (
+        <BulkImportWizard
+          open={isBulkOpen}
+          onOpenChange={setIsBulkOpen}
+          moduleKey="operations"
+          onSuccess={() => window.location.reload()}
+        />
+      )}
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteOperation}
         selectedCount={selectedOperationIds.length}
         moduleName="Internal Operations"
         onClear={clearOperationSelection}
@@ -952,5 +968,6 @@ export default function OperationsView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

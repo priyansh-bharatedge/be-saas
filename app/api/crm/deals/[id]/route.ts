@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
+import { requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import { updateDealAction } from "@/lib/actions/deals";
 
@@ -23,6 +24,14 @@ export async function PATCH(
       return NextResponse.json(
         { success: false, error: "Unauthorized. Please log in." },
         { status: 401 }
+      );
+    }
+
+    const perm = await requirePermission(user, "CRM", "deals", "canEdit");
+    if (!perm.allowed) {
+      return NextResponse.json(
+        { success: false, error: perm.error },
+        { status: perm.status }
       );
     }
 
@@ -64,6 +73,14 @@ export async function GET(
       return NextResponse.json(
         { success: false, error: "Unauthorized. Please log in." },
         { status: 401 }
+      );
+    }
+
+    const perm = await requirePermission(user, "CRM", "deals", "canView");
+    if (!perm.allowed) {
+      return NextResponse.json(
+        { success: false, error: perm.error },
+        { status: perm.status }
       );
     }
 

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, requirePermission } from "@/lib/auth/rbac";
 import {
   ticketCreateSchema,
   ticketStatusUpdateSchema,
@@ -36,6 +36,9 @@ export async function getTicketsAction(params: GetTicketsParams = {}) {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
+
+    const perm = await requirePermission(user, "SUPPORT", "tickets", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getScopeFilter(user, "support");
 
@@ -152,6 +155,9 @@ export async function createTicketAction(formData: TicketCreateData): Promise<Ac
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
 
+    const perm = await requirePermission(user, "SUPPORT", "tickets", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const parseResult = ticketCreateSchema.safeParse(formData);
     if (!parseResult.success) {
       const issue = parseResult.error.issues[0];
@@ -246,6 +252,9 @@ export async function updateTicketStatusAction(data: TicketStatusUpdateData): Pr
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
 
+    const perm = await requirePermission(user, "SUPPORT", "tickets", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const parseResult = ticketStatusUpdateSchema.safeParse(data);
     if (!parseResult.success) {
       return { success: false, error: "Invalid status update payload." };
@@ -293,6 +302,9 @@ export async function assignTicketAction(ticketId: string, employeeId: string): 
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
 
+    const perm = await requirePermission(user, "SUPPORT", "tickets", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const scope = await getScopeFilter(user, "support");
     if (!scope.canManageAll && !scope.isHod && !scope.isTl) {
       return { success: false, error: "Access Denied: Only Managers, Quality Auditors, or Admins can reassign tickets." };
@@ -323,6 +335,9 @@ export async function createQualityAuditAction(formData: QualityAuditData): Prom
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
+
+    const perm = await requirePermission(user, "SUPPORT", "tickets", "canApprove");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getScopeFilter(user, "support");
     const isQuality = scope.department.toLowerCase().includes("quality") || scope.isSuperAdmin;

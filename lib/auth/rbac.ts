@@ -4,7 +4,12 @@ import { AuthUser } from "@/lib/auth/session";
 
 export { DEPARTMENTS, type Department, isValidDepartment } from "@/lib/constants/departments";
 
-export { resolveUserPermissions, checkPermission } from "@/lib/auth/permissions";
+export {
+  resolveUserPermissions,
+  getEffectivePermissions,
+  checkPermission,
+  requirePermission,
+} from "@/lib/auth/permissions";
 
 export type ModuleCode = "crm" | "hrms" | "support" | "chat";
 

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
+import { requirePermission } from "@/lib/auth/rbac";
 import {
   operationFormSchema,
   qualityAuditSchema,
@@ -64,7 +65,9 @@ export async function getOperationsAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const scope = await getCrmUserScope(user, "operations");
+    const perm = await requirePermission(user, "CRM", "operations", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
     const userDept = (user.department || "").toLowerCase().trim();
     const isSuperAdmin =
       user.role === "Admin" ||
@@ -430,6 +433,9 @@ export async function updateOperationWorkflowAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "operations", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const parsed = operationFormSchema.parse(raw);
 
     const operation = await db.internalOperation.findUnique({
@@ -607,6 +613,9 @@ export async function qualityAuditOperationAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "operations", "canApprove");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const parsed = qualityAuditSchema.parse(raw);
 

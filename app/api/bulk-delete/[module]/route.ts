@@ -3,6 +3,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { SystemRole, TrackerStatus, Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
+import { checkPermission } from "@/lib/auth/permissions";
 import { db } from "@/lib/db";
 import { deleteFromR2 } from "@/lib/storage/r2";
 
@@ -39,6 +40,40 @@ export async function POST(
     }
 
     const { module: moduleKey } = await context.params;
+    const BULK_DELETE_PERM_MAP: Record<string, { product: "CRM" | "HRMS"; moduleKey: string }> = {
+      deals: { product: "CRM", moduleKey: "deals" },
+      leads: { product: "CRM", moduleKey: "leads" },
+      prospects: { product: "CRM", moduleKey: "prospects" },
+      quotations: { product: "CRM", moduleKey: "quotations" },
+      payments: { product: "CRM", moduleKey: "payment_records" },
+      operations: { product: "CRM", moduleKey: "operations" },
+      clients: { product: "CRM", moduleKey: "clients" },
+      companies: { product: "CRM", moduleKey: "companies" },
+      services: { product: "CRM", moduleKey: "services" },
+      "sales-funnel": { product: "CRM", moduleKey: "sales_funnel" },
+      "sales-reports": { product: "CRM", moduleKey: "sales_reports" },
+      attendance: { product: "HRMS", moduleKey: "attendance" },
+      leaves: { product: "HRMS", moduleKey: "leaves" },
+      reimbursements: { product: "HRMS", moduleKey: "reimbursements" },
+      payroll: { product: "HRMS", moduleKey: "payroll" },
+      resignations: { product: "HRMS", moduleKey: "resignations" },
+      helpdesk: { product: "HRMS", moduleKey: "helpdesk" },
+    };
+
+    const permTarget = BULK_DELETE_PERM_MAP[moduleKey];
+    if (permTarget) {
+      const perm = await checkPermission(user, permTarget.product, permTarget.moduleKey, "canDelete");
+      if (!perm.allowed) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Forbidden: Delete permission is disabled for ${moduleKey}.`,
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const rawBody = await req.json().catch(() => ({}));
     const parsed = bulkDeleteSchema.safeParse(rawBody);
 

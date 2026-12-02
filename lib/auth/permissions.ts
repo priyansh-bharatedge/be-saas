@@ -99,20 +99,35 @@ function matchDepartmentOverride(
 }
 
 /**
- * Resolves the effective permissions matrix for a logged-in employee.
- * Deterministic Precedence:
+ * Resolves the effective permissions matrix for a logged-in employee using live PostgreSQL state.
+ * Deterministic Tri-State Precedence (strict `??` so explicit `false` overrides `true`):
  * 1. SUPER_ADMIN -> full unrestricted
  * 2. Hard Security Floor -> Permission Manager / AI Agent / Org Chat Audit / Passwords strictly SUPER_ADMIN
- * 3. UserPermissionOverride
- * 4. RolePermissionOverride (exact/base department -> "*" role-wide)
- * 5. Canonical Default Matrix (SystemRole + Department)
+ * 3. UserPermissionOverride (`userOverride?.[action]`)
+ * 4. RolePermissionOverride (`roleOverride?.[action]`, exact/base department -> "*" role-wide)
+ * 5. Canonical Default Matrix (SystemRole + Department) -> fallback `false` / `OWN`
  */
 export async function resolveUserPermissions(
   user: Pick<AuthUser, "id" | "role" | "systemRole" | "department">
 ): Promise<ResolvedUserPermissions> {
-  const systemRole = user.systemRole || SystemRole.TEAM_MEMBER;
-  const department = user.department || "";
-  const isSuperAdmin = user.role === Role.Admin || systemRole === SystemRole.SUPER_ADMIN;
+  // Fetch live employee record to eliminate stale JWT role/department claims
+  const freshEmployee = user.id
+    ? await db.employee.findUnique({
+        where: { id: user.id },
+        select: {
+          id: true,
+          role: true,
+          systemRole: true,
+          department: true,
+        },
+      })
+    : null;
+
+  const effectiveRole = freshEmployee?.role || user.role;
+  const systemRole = freshEmployee?.systemRole || user.systemRole || SystemRole.TEAM_MEMBER;
+  const department = freshEmployee?.department ?? user.department ?? "";
+  const isSuperAdmin =
+    effectiveRole === Role.Admin || systemRole === SystemRole.SUPER_ADMIN;
 
   const [roleOverrides, userOverrides] = isSuperAdmin
     ? [[], []]
@@ -138,7 +153,7 @@ export async function resolveUserPermissions(
       department,
       mod.product,
       mod.moduleKey,
-      user.role
+      effectiveRole
     );
 
     let effective: ModulePermissionState = { ...defaultState };
@@ -153,14 +168,14 @@ export async function resolveUserPermissions(
       );
       if (rOverride) {
         effective = {
-          canView: rOverride.canView,
-          canCreate: rOverride.canCreate,
-          canEdit: rOverride.canEdit,
-          canDelete: rOverride.canDelete,
-          canApprove: rOverride.canApprove,
-          canImport: rOverride.canImport,
-          canExport: rOverride.canExport,
-          dataScope: rOverride.dataScope,
+          canView: rOverride.canView ?? defaultState.canView ?? false,
+          canCreate: rOverride.canCreate ?? defaultState.canCreate ?? false,
+          canEdit: rOverride.canEdit ?? defaultState.canEdit ?? false,
+          canDelete: rOverride.canDelete ?? defaultState.canDelete ?? false,
+          canApprove: rOverride.canApprove ?? defaultState.canApprove ?? false,
+          canImport: rOverride.canImport ?? defaultState.canImport ?? false,
+          canExport: rOverride.canExport ?? defaultState.canExport ?? false,
+          dataScope: rOverride.dataScope ?? defaultState.dataScope ?? PermissionDataScope.OWN,
         };
         source = "ROLE_OVERRIDE";
       }
@@ -168,14 +183,14 @@ export async function resolveUserPermissions(
       const uOverride = userOverrideMap.get(permissionCompositeKey(mod.product, mod.moduleKey));
       if (uOverride) {
         effective = {
-          canView: uOverride.canView ?? effective.canView,
-          canCreate: uOverride.canCreate ?? effective.canCreate,
-          canEdit: uOverride.canEdit ?? effective.canEdit,
-          canDelete: uOverride.canDelete ?? effective.canDelete,
-          canApprove: uOverride.canApprove ?? effective.canApprove,
-          canImport: uOverride.canImport ?? effective.canImport,
-          canExport: uOverride.canExport ?? effective.canExport,
-          dataScope: uOverride.dataScope ?? effective.dataScope,
+          canView: uOverride.canView ?? effective.canView ?? false,
+          canCreate: uOverride.canCreate ?? effective.canCreate ?? false,
+          canEdit: uOverride.canEdit ?? effective.canEdit ?? false,
+          canDelete: uOverride.canDelete ?? effective.canDelete ?? false,
+          canApprove: uOverride.canApprove ?? effective.canApprove ?? false,
+          canImport: uOverride.canImport ?? effective.canImport ?? false,
+          canExport: uOverride.canExport ?? effective.canExport ?? false,
+          dataScope: uOverride.dataScope ?? effective.dataScope ?? PermissionDataScope.OWN,
         };
         source = "USER_OVERRIDE";
       }
@@ -214,8 +229,28 @@ export async function resolveUserPermissions(
 }
 
 /**
+ * Fetches live resolved permissions directly from PostgreSQL for a given employee ID.
+ */
+export async function getEffectivePermissions(
+  employeeId: string
+): Promise<ResolvedUserPermissions | null> {
+  if (!employeeId) return null;
+  const employee = await db.employee.findUnique({
+    where: { id: employeeId },
+    select: {
+      id: true,
+      role: true,
+      systemRole: true,
+      department: true,
+    },
+  });
+  if (!employee) return null;
+  return resolveUserPermissions(employee);
+}
+
+/**
  * Checks a single permission action for a user against a product & module.
- * Always enforces the SUPER_ADMIN hard security floor.
+ * Always queries live DB overrides and enforces the SUPER_ADMIN hard security floor.
  */
 export async function checkPermission(
   user: Pick<AuthUser, "id" | "role" | "systemRole" | "department"> | null,
@@ -231,8 +266,8 @@ export async function checkPermission(
     return { allowed: false, dataScope: PermissionDataScope.OWN, permission: null };
   }
 
-  const isSuperAdmin =
-    user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
+  const resolved = await resolveUserPermissions(user);
+  const isSuperAdmin = resolved.isSuperAdmin;
 
   // Hard security floor check
   if (isSuperAdminOnlyCapability(product, moduleKey)) {
@@ -251,17 +286,55 @@ export async function checkPermission(
     };
   }
 
-  const resolved = await resolveUserPermissions(user);
   const perm = resolved.modules[permissionCompositeKey(product, moduleKey)] || null;
   if (!perm) {
     return { allowed: false, dataScope: PermissionDataScope.OWN, permission: null };
   }
 
   // If canView is explicitly false, write/delete actions cannot override view denial
-  const allowed = action === "canView" ? perm.canView : perm.canView && perm[action];
+  const allowed = action === "canView" ? Boolean(perm.canView) : Boolean(perm.canView && perm[action]);
   return {
     allowed,
     dataScope: perm.dataScope,
     permission: perm,
+  };
+}
+
+/**
+ * Standardized Server Action / API Route guard that checks live PostgreSQL
+ * module permissions and returns a consistent Forbidden message when denied.
+ */
+export async function requirePermission(
+  user: Pick<AuthUser, "id" | "role" | "systemRole" | "department"> | null,
+  product: PermissionProduct | string,
+  moduleKey: string,
+  action: PermissionAction
+): Promise<
+  | { allowed: true; dataScope: PermissionDataScope; permission: ResolvedModulePermission | null }
+  | { allowed: false; error: string; status: 401 | 403; dataScope: PermissionDataScope }
+> {
+  if (!user || !user.id) {
+    return {
+      allowed: false,
+      error: "Unauthorized. Please log in.",
+      status: 401,
+      dataScope: PermissionDataScope.OWN,
+    };
+  }
+
+  const check = await checkPermission(user, product, moduleKey, action);
+  if (!check.allowed) {
+    return {
+      allowed: false,
+      error: `Forbidden: You do not have '${action}' permission for ${product}:${moduleKey}.`,
+      status: 403,
+      dataScope: check.dataScope,
+    };
+  }
+
+  return {
+    allowed: true,
+    dataScope: check.dataScope,
+    permission: check.permission,
   };
 }

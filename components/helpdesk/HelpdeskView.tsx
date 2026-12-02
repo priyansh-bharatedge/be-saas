@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -67,6 +69,10 @@ export default function HelpdeskView({
 }: HelpdeskViewProps) {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateTicket = can("HRMS", "helpdesk", "canCreate");
+  const canEditTicket = can("HRMS", "helpdesk", "canEdit");
+  const canBulkDeleteTicket = isSuperAdmin && can("HRMS", "helpdesk", "canDelete");
   const {
     selectedIds,
     isDeleting: isBulkDeleting,
@@ -164,6 +170,7 @@ export default function HelpdeskView({
   const records = activeTab === "my" ? myTickets : allTickets;
 
   return (
+    <PermissionGuard product="HRMS" moduleKey="helpdesk">
     <div className="space-y-6">
       {/* Top Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-3xl bg-white/80 backdrop-blur-md border border-slate-200/80 shadow-xs">
@@ -179,13 +186,15 @@ export default function HelpdeskView({
           </p>
         </div>
 
-        <Button
-          onClick={() => setIsCreateOpen(true)}
-          className="rounded-full bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-white font-semibold text-xs px-5 py-2.5 shadow-xs cursor-pointer flex items-center gap-2 self-start sm:self-center"
-        >
-          <Plus className="h-4 w-4" />
-          Raise Ticket
-        </Button>
+        {canCreateTicket && (
+          <Button
+            onClick={() => setIsCreateOpen(true)}
+            className="rounded-full bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-white font-semibold text-xs px-5 py-2.5 shadow-xs cursor-pointer flex items-center gap-2 self-start sm:self-center"
+          >
+            <Plus className="h-4 w-4" />
+            Raise Ticket
+          </Button>
+        )}
       </div>
 
       {/* Tabs */}
@@ -227,7 +236,7 @@ export default function HelpdeskView({
         </div>
       ) : (
         <div className="space-y-3">
-          {isSuperAdmin && (
+          {canBulkDeleteTicket && (
             <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-white/75 border border-slate-200/80 text-xs text-slate-600 shadow-2xs">
               <label className="flex items-center gap-2 font-semibold cursor-pointer">
                 <input
@@ -253,7 +262,7 @@ export default function HelpdeskView({
               className="p-5 rounded-2xl bg-white/85 backdrop-blur-md border border-slate-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:border-[#ACCAD5] cursor-pointer"
             >
               <div className="flex items-start gap-3 flex-1">
-                {isSuperAdmin && (
+                {canBulkDeleteTicket && (
                   <div className="pt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
@@ -301,7 +310,7 @@ export default function HelpdeskView({
 
               {/* Action Buttons */}
               <div className="flex items-center gap-2 shrink-0 self-end md:self-center" onClick={(e) => e.stopPropagation()}>
-                {activeTab === "desk" && (
+                {activeTab === "desk" && canEditTicket && (
                   <select
                     value={item.status}
                     onChange={(e) => handleUpdateStatus(item.id, e.target.value as HelpdeskStatus)}
@@ -421,7 +430,7 @@ export default function HelpdeskView({
       )}
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteTicket}
         selectedCount={selectedIds.length}
         moduleName="Helpdesk Ticket"
         onClear={clearSelection}
@@ -438,5 +447,6 @@ export default function HelpdeskView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

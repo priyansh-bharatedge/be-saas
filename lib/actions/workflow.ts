@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, requirePermission } from "@/lib/auth/rbac";
 import {
   HrmsWorkflowModule,
   WorkflowTriggerAction,
@@ -37,9 +37,14 @@ export interface CreateWorkflowInput {
 /**
  * Asserts caller is HR Admin or Super Admin
  */
-async function assertHRAdmin() {
+async function assertHRAdmin(action: "canView" | "canCreate" | "canEdit" | "canDelete" = "canView") {
   const user = await getCurrentUser();
   if (!user) throw new Error("Unauthorized.");
+
+  const perm = await requirePermission(user, "HRMS", "workflows", action);
+  if (!perm.allowed) {
+    throw new Error(perm.error || "Forbidden.");
+  }
 
   const scope = await getScopeFilter(user, "hrms");
   if (!scope.isHrAdmin && !scope.isSuperAdmin) {
@@ -53,7 +58,7 @@ async function assertHRAdmin() {
  */
 export async function getHrmsWorkflowsAction(): Promise<ActionResult<any[]>> {
   try {
-    await assertHRAdmin();
+    await assertHRAdmin("canView");
 
     const workflows = await db.hrmsWorkflow.findMany({
       orderBy: { createdAt: "desc" },
@@ -119,7 +124,7 @@ export async function createHrmsWorkflowAction(
   input: CreateWorkflowInput
 ): Promise<ActionResult<{ workflowId: string }>> {
   try {
-    const user = await assertHRAdmin();
+    const user = await assertHRAdmin("canCreate");
 
     if (!input.name?.trim()) {
       return { success: false, error: "Workflow name is required." };
@@ -175,7 +180,7 @@ export async function toggleHrmsWorkflowStatusAction(
   isActive: boolean
 ): Promise<ActionResult<{ success: boolean }>> {
   try {
-    await assertHRAdmin();
+    await assertHRAdmin("canEdit");
 
     await db.hrmsWorkflow.update({
       where: { id: workflowId },
@@ -200,7 +205,7 @@ export async function deleteHrmsWorkflowAction(
   workflowId: string
 ): Promise<ActionResult<{ success: boolean }>> {
   try {
-    await assertHRAdmin();
+    await assertHRAdmin("canDelete");
 
     await db.$transaction(async (tx) => {
       await tx.hrmsWorkflowStep.deleteMany({ where: { workflowId } });

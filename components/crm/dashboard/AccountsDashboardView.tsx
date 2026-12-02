@@ -260,7 +260,7 @@ export default function AccountsDashboardView({
             <CreditCard className="h-4 w-4 text-[#F0944D]" />
             Recent Incoming Payment Receipts
           </h4>
-          <Link href="/crm/payments">
+          <Link href="/crm/payment-records">
             <Button variant="ghost" size="sm" className="h-7 text-xs text-slate-600 hover:text-slate-900 gap-1">
               Go to Payment Desk
               <ArrowRight className="h-3 w-3" />
@@ -340,6 +340,69 @@ export default function AccountsDashboardView({
           </div>
         </div>
       </div>
+
+      {/* 5. PENDING BALANCE DEALS QUEUE */}
+      {metrics.pendingBalanceDeals && metrics.pendingBalanceDeals.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 text-amber-600" />
+              Deals with Pending Balance ({metrics.pendingBalanceDealsCount})
+            </h4>
+            <Link href="/crm/deals">
+              <Button variant="ghost" size="sm" className="h-7 text-xs text-slate-600 hover:text-slate-900 gap-1">
+                View All Deals
+                <ArrowRight className="h-3 w-3" />
+              </Button>
+            </Link>
+          </div>
+          <div className="bg-white/80 backdrop-blur-md border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 font-semibold uppercase tracking-wider text-[11px]">
+                    <th className="py-3 px-4">Deal #</th>
+                    <th className="py-3 px-4">Client &amp; Company</th>
+                    <th className="py-3 px-4 text-right">Total Value</th>
+                    <th className="py-3 px-4 text-right">Received</th>
+                    <th className="py-3 px-4 text-right">Pending Balance</th>
+                    <th className="py-3 px-4">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {metrics.pendingBalanceDeals.map((d) => (
+                    <tr key={d.id} className="hover:bg-slate-50/60">
+                      <td className="py-3 px-4 font-mono font-bold text-slate-900">
+                        <Link href={`/crm/deals?openDealId=${d.id}`} className="hover:underline">
+                          {d.dealNumber}
+                        </Link>
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="font-semibold text-slate-800 block">{d.companyName}</span>
+                        <span className="text-[10px] text-slate-400">{d.contactName}</span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono">
+                        ₹{d.totalValue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-emerald-700 font-semibold">
+                        ₹{d.amountReceived.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-amber-700 font-bold">
+                        ₹{d.amountPending.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                      </td>
+                      <td className="py-3 px-4">
+                        <Badge variant="outline" className="text-[10px]">
+                          {d.accountsStatus}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

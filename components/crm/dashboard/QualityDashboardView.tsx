@@ -59,7 +59,7 @@ export default function QualityDashboardView({
                 {metrics.averageScore > 0 ? `${metrics.averageScore}/100` : "N/A"}
               </h3>
               <p className="text-[11px] text-emerald-600 font-medium mt-0.5">
-                {metrics.highQualityCount} files scoring $\ge$ 80
+                {metrics.highQualityCount} files scoring &ge; 80
               </p>
             </div>
             <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
@@ -107,7 +107,47 @@ export default function QualityDashboardView({
         </Card>
       </div>
 
-      {/* 2. RECENT DEALS REACHING QUALITY REVIEW */}
+      {/* 2. QUALITY BREAKDOWN BY OPERATION TEAM TYPE */}
+      {metrics.breakdownByTeamType && Object.keys(metrics.breakdownByTeamType).length > 0 && (
+        <div className="space-y-3">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+            <ShieldCheck className="h-4 w-4 text-purple-600" />
+            Quality Audit Breakdown by Vertical
+          </h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {Object.entries(metrics.breakdownByTeamType).map(([team, stat]) => (
+              <Card key={team} className="bg-white/75 backdrop-blur-md border-slate-200/80 shadow-xs">
+                <CardContent className="p-3.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Badge variant="outline" className="text-[10px] font-bold">
+                      {team}
+                    </Badge>
+                    <span className="text-[11px] font-mono font-bold text-slate-700">
+                      {stat.avgScore > 0 ? `${stat.avgScore}/100` : "—"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[11px] pt-1 border-t border-slate-100">
+                    <div>
+                      <span className="text-[9px] text-slate-400 block">Pending</span>
+                      <span className="font-bold text-purple-700">{stat.pending}</span>
+                    </div>
+                    <div>
+                      <span className="text-[9px] text-slate-400 block">Passed</span>
+                      <span className="font-bold text-emerald-600">{stat.passed}</span>
+                    </div>
+                    <div>
+                      <span className="text-[9px] text-slate-400 block">Rework</span>
+                      <span className="font-bold text-rose-600">{stat.rework}</span>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3. RECENT DEALS REACHING QUALITY REVIEW */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">

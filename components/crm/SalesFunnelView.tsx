@@ -37,6 +37,8 @@ import { toast } from "sonner";
 import FunnelImportWizardModal from "@/components/crm/FunnelImportWizardModal";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   FUNNEL_ENTRY_STATUSES,
@@ -128,6 +130,14 @@ export default function SalesFunnelView({
 
   // Selection for Bulk Export & Super Admin Mass Delete
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateFunnel = can("CRM", "sales_funnel", "canCreate");
+  const canEditFunnel = can("CRM", "sales_funnel", "canEdit");
+  const canDeleteFunnel = can("CRM", "sales_funnel", "canDelete");
+  const canImportFunnel = can("CRM", "sales_funnel", "canImport");
+  const canExportFunnel = can("CRM", "sales_funnel", "canExport");
+  const canBulkDeleteFunnel = isSuperAdmin && canDeleteFunnel;
+  const effectiveCanEditSheet = canEditActiveSheet && canEditFunnel;
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const { isDeleting: isBulkDeleting, runBulkDelete: runFunnelBulkDelete } =
     useSuperAdminBulkSelect();
@@ -604,6 +614,7 @@ export default function SalesFunnelView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="sales_funnel">
     <div className="space-y-4">
       {/* Top Action & Stats Bar */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 p-4 rounded-2xl bg-white/80 dark:bg-[#0E131F]/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
@@ -671,15 +682,17 @@ export default function SalesFunnelView({
                 Branch Manager Link
               </Button>
 
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setIsImportOpen(true)}
-                className="h-8 text-xs font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1.5 shadow-xs"
-              >
-                <UploadCloud className="w-3.5 h-3.5" />
-                Import Funnel Sheet
-              </Button>
+              {canImportFunnel && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setIsImportOpen(true)}
+                  className="h-8 text-xs font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1.5 shadow-xs"
+                >
+                  <UploadCloud className="w-3.5 h-3.5" />
+                  Import Funnel Sheet
+                </Button>
+              )}
             </>
           )}
 
@@ -832,7 +845,7 @@ export default function SalesFunnelView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {activeSheet && activeSheet.sheetType === "BDM_SHEET" && canEditActiveSheet && (
+            {activeSheet && activeSheet.sheetType === "BDM_SHEET" && effectiveCanEditSheet && canCreateFunnel && (
               <Button
                 type="button"
                 size="sm"
@@ -844,7 +857,7 @@ export default function SalesFunnelView({
               </Button>
             )}
 
-            {isSuperAdmin && selectedIds.size > 0 && (
+            {canExportFunnel && canBulkDeleteFunnel && selectedIds.size > 0 && (
               <Button
                 type="button"
                 size="sm"
@@ -857,18 +870,21 @@ export default function SalesFunnelView({
               </Button>
             )}
 
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => handleExport(false)}
-              className="h-8 text-xs gap-1"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Export Filtered ({filteredEntries.length})
-            </Button>
+            {canExportFunnel && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => handleExport(false)}
+                className="h-8 text-xs gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export Filtered ({filteredEntries.length})
+              </Button>
+            )}
 
-            {canManageWorkspace &&
+            {canDeleteFunnel &&
+              canManageWorkspace &&
               activeSheet &&
               activeSheet.sheetType === "BDM_SHEET" &&
               activeSheet.entriesCount === 0 && (
@@ -898,7 +914,7 @@ export default function SalesFunnelView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                {isSuperAdmin && (
+                {canBulkDeleteFunnel && (
                   <th className="py-2.5 px-3 w-9">
                     <input
                       ref={(el) => {
@@ -943,7 +959,7 @@ export default function SalesFunnelView({
               {filteredEntries.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={isSuperAdmin ? 12 : 11}
+                    colSpan={canBulkDeleteFunnel ? 12 : 11}
                     className="py-12 px-4 text-center text-slate-400 dark:text-slate-500"
                   >
                     <div className="flex flex-col items-center gap-2">
@@ -983,7 +999,7 @@ export default function SalesFunnelView({
                           : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                       }`}
                     >
-                      {isSuperAdmin && (
+                      {canBulkDeleteFunnel && (
                         <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
@@ -1198,7 +1214,7 @@ export default function SalesFunnelView({
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </Button>
-                        {canManageWorkspace && (
+                        {canManageWorkspace && canDeleteFunnel && (
                           <Button
                             type="button"
                             size="sm"
@@ -1708,14 +1724,16 @@ export default function SalesFunnelView({
       </Dialog>
 
       {/* Auto-Routed Daily CSV/XLSX Import Wizard */}
-      <FunnelImportWizardModal
-        open={isImportOpen}
-        onOpenChange={setIsImportOpen}
-        onImportSuccess={() => reloadWorkspace(activeSheet?.id)}
-      />
+      {canImportFunnel && (
+        <FunnelImportWizardModal
+          open={isImportOpen}
+          onOpenChange={setIsImportOpen}
+          onImportSuccess={() => reloadWorkspace(activeSheet?.id)}
+        />
+      )}
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteFunnel}
         selectedCount={selectedIds.size}
         moduleName="Sales Funnel"
         onClear={() => setSelectedIds(new Set())}
@@ -1733,5 +1751,6 @@ export default function SalesFunnelView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

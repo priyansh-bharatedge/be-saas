@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, requirePermission } from "@/lib/auth/rbac";
 import {
   HelpdeskCategory,
   HelpdeskStatus,
@@ -39,6 +39,9 @@ export async function createHelpdeskTicketAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "HRMS", "helpdesk", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const employee = await db.employee.findUnique({
       where: { id: user.id },
@@ -230,6 +233,9 @@ export async function addHelpdeskCommentAction(input: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "HRMS", "helpdesk", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const ticket = await db.hrmsHelpdesk.findUnique({
       where: { id: input.ticketId },
       include: { employee: true },
@@ -278,6 +284,9 @@ export async function updateHelpdeskStatusAction(input: {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "HRMS", "helpdesk", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const ticket = await db.hrmsHelpdesk.update({
       where: { id: input.ticketId },

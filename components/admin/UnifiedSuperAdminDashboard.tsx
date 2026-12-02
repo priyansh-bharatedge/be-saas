@@ -67,6 +67,7 @@ export function UnifiedSuperAdminDashboard({
   const [isLoading, setIsLoading] = useState(false);
   const [selectedHierarchyNode, setSelectedHierarchyNode] = useState<SelectedNodeType | null>(null);
   const [rightWidgetTab, setRightWidgetTab] = useState<"services" | "watchlist">("watchlist");
+  const [hierarchySearchQuery, setHierarchySearchQuery] = useState("");
 
   const currentRange = searchParams.get("range") || data.filter.range || "monthly";
   const currentFrom = searchParams.get("from") || undefined;
@@ -87,10 +88,14 @@ export function UnifiedSuperAdminDashboard({
 
     router.replace(`/admin?${query.toString()}`, { scroll: false });
 
+    const branchParam = bentoSelection.tier === "all" ? "all" : bentoSelection.branchId;
+    const hierarchyQuery = new URLSearchParams(query.toString());
+    hierarchyQuery.set("branch", branchParam);
+
     try {
       const [resDashboard, resHierarchy, resBento] = await Promise.all([
         fetch(`/api/admin/dashboard?${query.toString()}`),
-        fetch(`/api/dashboard/super-admin/hierarchy?${query.toString()}`),
+        fetch(`/api/dashboard/super-admin/hierarchy?${hierarchyQuery.toString()}`),
         fetch(`/api/dashboard/super-admin/bento?${query.toString()}`),
       ]);
 
@@ -236,6 +241,8 @@ export function UnifiedSuperAdminDashboard({
                     data={bentoData}
                     selection={bentoSelection}
                     onSelect={(newSel) => setBentoSelection(newSel)}
+                    searchQuery={hierarchySearchQuery}
+                    onSearchChange={setHierarchySearchQuery}
                   />
 
                   {/* 2. CREXTIO-INSPIRED BENTO GRID DASHBOARD */}
@@ -245,6 +252,7 @@ export function UnifiedSuperAdminDashboard({
                     onSelectSubordinate={handleSelectSubordinate}
                     onFilterChange={handleFilterChange}
                     onRefresh={handleRefresh}
+                    searchQuery={hierarchySearchQuery}
                   />
                 </>
               ) : (

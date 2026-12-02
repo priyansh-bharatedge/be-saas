@@ -13,6 +13,7 @@ import { PhotoLightboxModal } from "./PhotoLightboxModal";
 import { StagedAttachment } from "./MessageComposer";
 import { playSendSound, playReceiveSound } from "@/lib/chat/audio";
 import { toast } from "sonner";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 
 interface ChatClientProps {
   initialConversations: ConversationSummary[];
@@ -1001,6 +1002,7 @@ export function ChatClient({
   }, [currentUserId]);
 
   return (
+    <PermissionGuard product="CHAT" moduleKey="messaging">
     <div className="relative h-full w-full rounded-[24px] sm:rounded-[28px] lg:rounded-[32px] bg-white/75 backdrop-blur-2xl border border-white/80 shadow-[0_12px_40px_rgba(0,0,0,0.03)] overflow-hidden flex flex-row min-h-0">
       {/* Ambient background blur */}
       <div className="pointer-events-none absolute -left-20 -top-20 w-80 h-80 rounded-full bg-[#ACCAD5]/25 blur-3xl" />
@@ -1124,5 +1126,6 @@ export function ChatClient({
         onRemovePhoto={lightboxState.onRemove}
       />
     </div>
+    </PermissionGuard>
   );
 }

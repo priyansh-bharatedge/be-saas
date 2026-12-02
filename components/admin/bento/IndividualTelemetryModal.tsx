@@ -17,6 +17,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { formatINR, formatCompactINR } from "./bento-utils";
+import type { EmployeeDepartmentTelemetry } from "@/lib/dashboard/department-telemetry";
 
 export interface IndividualTelemetryData {
   id: string;
@@ -61,6 +62,7 @@ export interface IndividualTelemetryData {
     stage: string;
     isClosed: boolean;
   }>;
+  departmentTelemetry?: EmployeeDepartmentTelemetry;
 }
 
 interface IndividualTelemetryModalProps {
@@ -188,62 +190,237 @@ export function IndividualTelemetryModal({
               </div>
             </div>
 
-            {/* Stat 3: Booked Revenue */}
-            <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
-              <div className="flex items-center justify-between text-slate-400">
-                <span className="text-[10px] font-bold uppercase tracking-wider">
-                  Booked Revenue
-                </span>
-                <IndianRupee className="w-3.5 h-3.5 text-[#E86C2C]" />
-              </div>
-              <div className="text-xl font-black text-slate-900">
-                {formatCompactINR(person.bookedRevenue)}
-              </div>
-              <div className="text-[10px] text-slate-500 font-medium">
-                {formatINR(person.bookedRevenue)}
-              </div>
-            </div>
+            {/* Stat 3 & 4: Department-Specific KPI Cards */}
+            {person.departmentTelemetry?.category === "OPERATION" && person.departmentTelemetry.operation ? (
+              <>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Op Files Handled
+                    </span>
+                    <Briefcase className="w-3.5 h-3.5 text-[#E86C2C]" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.operation.totalFiles}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    Doc: {person.departmentTelemetry.operation.docCollection} • DPR: {person.departmentTelemetry.operation.dprPending}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Stage Progress
+                    </span>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.operation.sentToQuality}{" "}
+                    <span className="text-xs text-slate-400 font-semibold">QA Sent</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    Fin: {person.departmentTelemetry.operation.financeReview} • App: {person.departmentTelemetry.operation.appSubmission}
+                  </div>
+                </div>
+              </>
+            ) : person.departmentTelemetry?.category === "LEGAL" && person.departmentTelemetry.legal ? (
+              <>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Legal Approved
+                    </span>
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.legal.approved}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    Out of {person.departmentTelemetry.legal.totalReviewed} period deals
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Legal Pending
+                    </span>
+                    <Briefcase className="w-3.5 h-3.5 text-amber-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.legal.pending}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    Awaiting legal execution
+                  </div>
+                </div>
+              </>
+            ) : person.departmentTelemetry?.category === "ACCOUNT" && person.departmentTelemetry.account ? (
+              <>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Verified Collections
+                    </span>
+                    <IndianRupee className="w-3.5 h-3.5 text-emerald-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {formatCompactINR(person.departmentTelemetry.account.verifiedAmount)}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    {person.departmentTelemetry.account.verifiedCount} records verified
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Unverified Queue
+                    </span>
+                    <Briefcase className="w-3.5 h-3.5 text-amber-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.account.unverifiedCount}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    Pending: {formatCompactINR(person.departmentTelemetry.account.pendingAmount)}
+                  </div>
+                </div>
+              </>
+            ) : person.departmentTelemetry?.category === "QUALITY" && person.departmentTelemetry.quality ? (
+              <>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      QA Passed
+                    </span>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.quality.passed}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    Total audits: {person.departmentTelemetry.quality.totalAudits}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Avg QA Score
+                    </span>
+                    <Sparkles className="w-3.5 h-3.5 text-purple-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.quality.avgScore !== null
+                      ? `${person.departmentTelemetry.quality.avgScore}%`
+                      : "—"}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    Rejected: {person.departmentTelemetry.quality.rejected}
+                  </div>
+                </div>
+              </>
+            ) : person.departmentTelemetry?.category === "HR" && person.departmentTelemetry.hr ? (
+              <>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Workforce Presence
+                    </span>
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#E86C2C]" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.hr.presentTodayCount} / {person.departmentTelemetry.hr.activeStaffCount}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    Active staff present today
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Leave Governance
+                    </span>
+                    <Calendar className="w-3.5 h-3.5 text-purple-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.departmentTelemetry.hr.pendingLeaves}{" "}
+                    <span className="text-xs text-slate-400 font-semibold">Pending</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    {person.departmentTelemetry.hr.approvedLeaves} approved this period
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Stat 3: Booked Revenue (Sales / Default) */}
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Booked Revenue
+                    </span>
+                    <IndianRupee className="w-3.5 h-3.5 text-[#E86C2C]" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {formatCompactINR(person.bookedRevenue)}
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    {formatINR(person.bookedRevenue)}
+                  </div>
+                </div>
 
-            {/* Stat 4: Deals Closed & Attainment */}
-            <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
-              <div className="flex items-center justify-between text-slate-400">
-                <span className="text-[10px] font-bold uppercase tracking-wider">
-                  Deals Closed
-                </span>
-                <Briefcase className="w-3.5 h-3.5 text-purple-500" />
-              </div>
-              <div className="text-xl font-black text-slate-900">
-                {person.dealsClosedCount} <span className="text-xs text-slate-400 font-semibold">Won</span>
-              </div>
-              <div className="text-[10px] text-slate-500 font-medium">
-                {person.attainmentRate}% of monthly target
-              </div>
-            </div>
+                {/* Stat 4: Deals Closed & Attainment */}
+                <div className="p-3.5 rounded-2xl bg-white/70 border border-slate-200/80 shadow-2xs space-y-1">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider">
+                      Deals Closed
+                    </span>
+                    <Briefcase className="w-3.5 h-3.5 text-purple-500" />
+                  </div>
+                  <div className="text-xl font-black text-slate-900">
+                    {person.dealsClosedCount}{" "}
+                    <span className="text-xs text-slate-400 font-semibold">Won</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 font-medium">
+                    {person.attainmentRate}% of monthly target
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
-          {/* Call & Talk-Time Telemetry Strip */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="p-3 rounded-2xl bg-[#EBF3F6]/70 border border-[#ACCAD5]/50 text-xs">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#3D6472]">
-                Today&apos;s Calls / TT
+          {/* Sales Shortfall & Top Service Strip (for Sales staff) */}
+          {(!person.departmentTelemetry || person.departmentTelemetry.category === "SALES") && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-2xl bg-[#EBF3F6]/70 border border-[#ACCAD5]/50 text-xs">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#3D6472]">
+                  Today&apos;s Calls / TT
+                </div>
+                <div className="text-sm font-black text-slate-900 mt-0.5">
+                  {person.dailyCalls || 0} calls •{" "}
+                  {Math.floor((person.dailyTalkTimeMinutes || 0) / 60)}h{" "}
+                  {Math.round((person.dailyTalkTimeMinutes || 0) % 60)}m
+                </div>
+                <div className="text-[10px] text-slate-500 mt-1 truncate">
+                  Shortfall: {formatCompactINR(person.departmentTelemetry?.sales?.shortfallAmount ?? Math.max(0, person.targetAmount - person.bookedRevenue))}
+                </div>
               </div>
-              <div className="text-sm font-black text-slate-900 mt-0.5">
-                {person.dailyCalls || 0} calls •{" "}
-                {Math.floor((person.dailyTalkTimeMinutes || 0) / 60)}h{" "}
-                {Math.round((person.dailyTalkTimeMinutes || 0) % 60)}m
+              <div className="p-3 rounded-2xl bg-orange-50/80 border border-[#F0944D]/35 text-xs">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#C66318]">
+                  Monthly Calls / TT
+                </div>
+                <div className="text-sm font-black text-slate-900 mt-0.5">
+                  {person.monthlyCalls || 0} calls •{" "}
+                  {Math.floor((person.monthlyTalkTimeMinutes || 0) / 60)}h{" "}
+                  {Math.round((person.monthlyTalkTimeMinutes || 0) % 60)}m
+                </div>
+                {person.departmentTelemetry?.sales?.topService && (
+                  <div className="text-[10px] text-[#C66318] font-semibold mt-1 truncate">
+                    Top: {person.departmentTelemetry.sales.topService}
+                  </div>
+                )}
               </div>
             </div>
-            <div className="p-3 rounded-2xl bg-orange-50/80 border border-[#F0944D]/35 text-xs">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#C66318]">
-                Monthly Calls / TT
-              </div>
-              <div className="text-sm font-black text-slate-900 mt-0.5">
-                {person.monthlyCalls || 0} calls •{" "}
-                {Math.floor((person.monthlyTalkTimeMinutes || 0) / 60)}h{" "}
-                {Math.round((person.monthlyTalkTimeMinutes || 0) % 60)}m
-              </div>
-            </div>
-          </div>
+          )}
 
           {/* Operational Details Strip */}
           {person.details && (

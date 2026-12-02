@@ -1,5 +1,6 @@
 import { AuthUser } from "@/lib/auth/session";
-import { getScopeFilter, canModifyRecord, UserScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, checkPermission } from "@/lib/auth/rbac";
+import { PermissionDataScope } from "@prisma/client";
 
 export interface CrmScopeResult {
   canViewAll: boolean;
@@ -11,18 +12,57 @@ export interface CrmScopeResult {
 }
 
 /**
- * Calculates the exact RBAC visibility and management scope for a user across CRM modules.
- * Delegated to the centralized Policy Utility in lib/auth/rbac.ts
+ * Calculates the exact RBAC visibility and management scope for a user across CRM modules,
+ * respecting both organizational hierarchy and live Permission Manager dataScope overrides.
  */
-export async function getCrmUserScope(user: AuthUser | null): Promise<CrmScopeResult> {
+export async function getCrmUserScope(
+  user: AuthUser | null,
+  moduleKey?: string
+): Promise<CrmScopeResult> {
   const scope = await getScopeFilter(user, "crm");
+
+  let canViewAll = scope.canViewAll;
+  let allowedUserIds = scope.allowedEmployeeIds;
+
+  if (moduleKey && user && !scope.isAdmin) {
+    const perm = await checkPermission(user, "CRM", moduleKey, "canView");
+    if (!perm.allowed) {
+      return {
+        canViewAll: false,
+        canManageAll: false,
+        isHod: scope.isHod,
+        isTeamLeader: scope.isTl,
+        currentUserId: scope.currentUserId,
+        allowedUserIds: [],
+      };
+    }
+
+    if (perm.dataScope === PermissionDataScope.ALL) {
+      canViewAll = true;
+      allowedUserIds = null;
+    } else if (perm.dataScope === PermissionDataScope.DEPARTMENT) {
+      canViewAll = false;
+      allowedUserIds = Array.from(
+        new Set([scope.currentUserId, ...scope.departmentEmployeeIds])
+      );
+    } else if (perm.dataScope === PermissionDataScope.TEAM) {
+      canViewAll = false;
+      allowedUserIds = Array.from(
+        new Set([scope.currentUserId, ...scope.subordinateIds])
+      );
+    } else if (perm.dataScope === PermissionDataScope.OWN) {
+      canViewAll = false;
+      allowedUserIds = [scope.currentUserId];
+    }
+  }
+
   return {
-    canViewAll: scope.canViewAll,
+    canViewAll,
     canManageAll: scope.canManageAll,
     isHod: scope.isHod,
     isTeamLeader: scope.isTl,
     currentUserId: scope.currentUserId,
-    allowedUserIds: scope.allowedEmployeeIds,
+    allowedUserIds,
   };
 }
 

@@ -93,13 +93,15 @@ export default function LegalDashboardView({
           <CardContent className="p-4 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                Forwarded to Operations
+                Forwarded / Avg Turnaround
               </p>
               <h3 className="text-2xl font-bold text-[#F0944D] mt-1">
                 {metrics.dealsForwardedToOperationsCount}
               </h3>
               <p className="text-[11px] text-[#F0944D] font-medium mt-0.5">
-                Spawned operational workflows
+                {metrics.avgTurnaroundDays > 0
+                  ? `Avg turnaround: ${metrics.avgTurnaroundDays}d`
+                  : `${metrics.onHoldOrRejectedCount} on hold / rejected`}
               </p>
             </div>
             <div className="h-10 w-10 rounded-xl bg-[#F0944D]/20 flex items-center justify-center text-[#F0944D]">

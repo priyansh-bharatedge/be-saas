@@ -27,8 +27,9 @@ export async function GET(req: NextRequest) {
     const range = searchParams.get("range") || "monthly";
     const from = searchParams.get("from") || undefined;
     const to = searchParams.get("to") || undefined;
+    const branch = searchParams.get("branch") || undefined;
 
-    const data = await getSuperAdminHierarchyData({ range, from, to });
+    const data = await getSuperAdminHierarchyData({ range, from, to, branch });
     return NextResponse.json({ success: true, data });
   } catch (error: unknown) {
     const errMessage =

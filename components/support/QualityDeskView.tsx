@@ -30,6 +30,8 @@ import {
   Plus,
 } from "lucide-react";
 import { toast } from "sonner";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 
 interface AuditLogItem {
   id: string;
@@ -70,6 +72,8 @@ interface Props {
 }
 
 export default function QualityDeskView({ initialData }: Props) {
+  const { can } = usePermissions();
+  const canCreateAudit = can("SUPPORT", "tickets", "canCreate") || can("SUPPORT", "tickets", "canApprove");
   const [data, setData] = useState<DashboardData>(initialData);
   const [isLoading, setIsLoading] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -132,6 +136,7 @@ export default function QualityDeskView({ initialData }: Props) {
   };
 
   return (
+    <PermissionGuard product="SUPPORT" moduleKey="tickets">
     <div className="space-y-6">
       {/* Top Action Bar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-xl bg-white/70 dark:bg-slate-900/70 backdrop-blur-md border border-white/40 dark:border-slate-800 shadow-sm">
@@ -157,13 +162,14 @@ export default function QualityDeskView({ initialData }: Props) {
             Refresh
           </Button>
 
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <DialogTrigger asChild>
-              <Button size="sm" className="bg-[#F0944D] hover:bg-[#F0944D]/90 text-white">
-                <Plus className="w-3.5 h-3.5 mr-1" />
-                Log Quality Audit
-              </Button>
-            </DialogTrigger>
+          {canCreateAudit && (
+            <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+              <DialogTrigger asChild>
+                <Button size="sm" className="bg-[#F0944D] hover:bg-[#F0944D]/90 text-white">
+                  <Plus className="w-3.5 h-3.5 mr-1" />
+                  Log Quality Audit
+                </Button>
+              </DialogTrigger>
             <DialogContent className="max-w-md bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800">
               <DialogHeader>
                 <DialogTitle className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -259,6 +265,7 @@ export default function QualityDeskView({ initialData }: Props) {
               </form>
             </DialogContent>
           </Dialog>
+          )}
         </div>
       </div>
 
@@ -386,5 +393,6 @@ export default function QualityDeskView({ initialData }: Props) {
         </CardContent>
       </Card>
     </div>
+    </PermissionGuard>
   );
 }

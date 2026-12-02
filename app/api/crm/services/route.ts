@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
+import { requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import { serviceSchema } from "@/lib/validations/crm";
 import { Prisma } from "@prisma/client";
@@ -11,6 +12,11 @@ export async function GET(req: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const perm = await requirePermission(user, "CRM", "services", "canView");
+    if (!perm.allowed) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
     }
 
     const { searchParams } = new URL(req.url);
@@ -72,6 +78,11 @@ export async function POST(req: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const perm = await requirePermission(user, "CRM", "services", "canCreate");
+    if (!perm.allowed) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
     }
 
     const body = await req.json().catch(() => ({}));
@@ -155,6 +166,11 @@ export async function PATCH(req: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const perm = await requirePermission(user, "CRM", "services", "canEdit");
+    if (!perm.allowed) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
     }
 
     const body = await req.json().catch(() => ({}));

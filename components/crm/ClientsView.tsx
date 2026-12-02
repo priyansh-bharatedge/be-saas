@@ -27,6 +27,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
@@ -63,6 +65,13 @@ export default function ClientsView({
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateClient = can("CRM", "clients", "canCreate");
+  const canEditClient = can("CRM", "clients", "canEdit");
+  const canDeleteClient = can("CRM", "clients", "canDelete");
+  const canImportClient = can("CRM", "clients", "canImport");
+  const canExportClient = can("CRM", "clients", "canExport");
+  const canBulkDeleteClient = isSuperAdmin && canDeleteClient;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedClientIds,
@@ -171,6 +180,7 @@ export default function ClientsView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="clients">
     <div className="space-y-6">
       {/* Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -243,7 +253,7 @@ export default function ClientsView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {isSuperAdmin && selectedClientIds.length > 0 && (
+          {canBulkDeleteClient && selectedClientIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedClientIds.length} selected</span>
               <button
@@ -256,33 +266,39 @@ export default function ClientsView({
             </div>
           )}
 
-          <BulkExportMenu
-            moduleKey="clients"
-            selectedIds={selectedClientIds}
-            totalCount={filteredClients.length}
-            searchQuery={search}
-          />
+          {canExportClient && (
+            <BulkExportMenu
+              moduleKey="clients"
+              selectedIds={selectedClientIds}
+              totalCount={filteredClients.length}
+              searchQuery={search}
+            />
+          )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setIsBulkOpen(true)}
-            className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-            Import Clients
-          </Button>
+          {canImportClient && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsBulkOpen(true)}
+              className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+              Import Clients
+            </Button>
+          )}
 
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleOpenCreate}
-            className="rounded-full text-xs font-semibold px-4 h-9 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Client
-          </Button>
+          {canCreateClient && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleOpenCreate}
+              className="rounded-full text-xs font-semibold px-4 h-9 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Client
+            </Button>
+          )}
         </div>
       </div>
 
@@ -292,7 +308,7 @@ export default function ClientsView({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                {isSuperAdmin && (
+                {canBulkDeleteClient && (
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       ref={(el) => {
@@ -319,7 +335,7 @@ export default function ClientsView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredClients.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 8 : 7} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeleteClient ? 8 : 7} className="py-12 text-center text-slate-400">
                     <Users className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No clients found</p>
                     <p className="text-[11px] mt-0.5">
@@ -332,7 +348,7 @@ export default function ClientsView({
               ) : (
                 filteredClients.map((client) => (
                   <tr key={client.id} className="hover:bg-slate-50/60 transition-colors group">
-                    {isSuperAdmin && (
+                    {canBulkDeleteClient && (
                       <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -422,22 +438,26 @@ export default function ClientsView({
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(client)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-                          title="Edit Client"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingClient(client)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Delete Client"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canEditClient && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(client)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                            title="Edit Client"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {canDeleteClient && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingClient(client)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Delete Client"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -454,11 +474,11 @@ export default function ClientsView({
         onOpenChange={(open) => !open && setViewClient(null)}
         client={viewClient}
         onEdit={() => {
-          if (viewClient) {
+          if (viewClient && canEditClient) {
             handleOpenEdit(viewClient);
           }
         }}
-        canEdit={true}
+        canEdit={canEditClient}
       />
 
       {/* Form Modal */}
@@ -492,7 +512,7 @@ export default function ClientsView({
       />
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteClient}
         selectedCount={selectedClientIds.length}
         moduleName="Clients"
         onClear={clearClientSelection}
@@ -508,5 +528,6 @@ export default function ClientsView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

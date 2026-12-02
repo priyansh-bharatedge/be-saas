@@ -22,6 +22,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   AttendanceRecordRow,
@@ -74,6 +76,10 @@ export default function AttendanceReportView({
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canImportAttendance = can("HRMS", "attendance", "canImport");
+  const canExportAttendance = can("HRMS", "attendance", "canExport");
+  const canBulkDeleteAttendance = isSuperAdmin && can("HRMS", "attendance", "canDelete");
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const {
@@ -222,6 +228,7 @@ export default function AttendanceReportView({
   const activeMeetingsCount = records.filter((r) => r.currentStatus === "MEETING_MODE").length;
 
   return (
+    <PermissionGuard product="HRMS" moduleKey="attendance">
     <div className="space-y-6">
       {/* 1. Light Glassmorphic Summary Statistic Cards */}
       {isSelfService ? (
@@ -380,7 +387,7 @@ export default function AttendanceReportView({
 
           {/* Export & Import Action Buttons */}
           <div className="flex items-center gap-2">
-            {isSuperAdmin && selectedRecordIds.length > 0 && (
+            {canBulkDeleteAttendance && selectedRecordIds.length > 0 && (
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
                 <span>{selectAllFiltered ? total : selectedRecordIds.length} selected</span>
                 <button
@@ -393,15 +400,17 @@ export default function AttendanceReportView({
               </div>
             )}
 
-            <BulkExportMenu
-              moduleKey="attendance"
-              selectedIds={selectedRecordIds}
-              totalCount={total}
-              searchQuery={search}
-              filters={{ startDate, endDate }}
-            />
+            {canExportAttendance && (
+              <BulkExportMenu
+                moduleKey="attendance"
+                selectedIds={canBulkDeleteAttendance ? selectedRecordIds : []}
+                totalCount={total}
+                searchQuery={search}
+                filters={{ startDate, endDate }}
+              />
+            )}
 
-            {!isSelfService && (
+            {canImportAttendance && !isSelfService && (
               <Button
                 type="button"
                 variant="outline"
@@ -499,7 +508,7 @@ export default function AttendanceReportView({
             {/* Table Header: shaded row matching reference aesthetic */}
             <thead>
               <tr className="bg-[#E7EAEF]/60 rounded-xl text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                {isSuperAdmin && (
+                {canBulkDeleteAttendance && (
                   <th className="py-3.5 px-3 w-10 text-center rounded-l-xl">
                     <input
                       ref={(el) => {
@@ -516,7 +525,7 @@ export default function AttendanceReportView({
                 )}
                 {isSelfService ? (
                   <>
-                    <th className={`py-3.5 px-3 ${isSuperAdmin ? "" : "rounded-l-xl"}`}>Date</th>
+                    <th className={`py-3.5 px-3 ${canBulkDeleteAttendance ? "" : "rounded-l-xl"}`}>Date</th>
                     <th className="py-3.5 px-3">Clock-In Time</th>
                     <th className="py-3.5 px-3">Clock-Out Time</th>
                     <th className="py-3.5 px-3">Total Working Hours</th>
@@ -526,7 +535,7 @@ export default function AttendanceReportView({
                   </>
                 ) : (
                   <>
-                    <th className={`py-3.5 px-3 ${isSuperAdmin ? "" : "rounded-l-xl"}`}>Employee ID</th>
+                    <th className={`py-3.5 px-3 ${canBulkDeleteAttendance ? "" : "rounded-l-xl"}`}>Employee ID</th>
                     <th className="py-3.5 px-3">Staff Name</th>
                     <th className="py-3.5 px-3">Department & Role</th>
                     <th className="py-3.5 px-3">Clock-In Time</th>
@@ -544,7 +553,7 @@ export default function AttendanceReportView({
             <tbody className="divide-y divide-[#EAEFF4]/70">
               {records.length === 0 ? (
                 <tr>
-                  <td colSpan={isSelfService ? (isSuperAdmin ? 8 : 7) : isSuperAdmin ? 10 : 9} className="py-12 text-center text-sm text-slate-400">
+                  <td colSpan={isSelfService ? (canBulkDeleteAttendance ? 8 : 7) : canBulkDeleteAttendance ? 10 : 9} className="py-12 text-center text-sm text-slate-400">
                     {isPending ? "Filtering records..." : "No attendance logs found for this filter criteria."}
                   </td>
                 </tr>
@@ -557,7 +566,7 @@ export default function AttendanceReportView({
                       key={r.id}
                       className="hover:bg-white/50 transition-colors text-xs text-slate-800"
                     >
-                      {isSuperAdmin && (
+                      {canBulkDeleteAttendance && (
                         <td className="py-4 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
@@ -784,15 +793,17 @@ export default function AttendanceReportView({
       />
 
       {/* Bulk Import Attendance Logs */}
-      <BulkImportWizard
-        open={isImportOpen}
-        onOpenChange={setIsImportOpen}
-        moduleKey="attendance"
-        onSuccess={() => window.location.reload()}
-      />
+      {canImportAttendance && (
+        <BulkImportWizard
+          open={isImportOpen}
+          onOpenChange={setIsImportOpen}
+          moduleKey="attendance"
+          onSuccess={() => window.location.reload()}
+        />
+      )}
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteAttendance}
         selectedCount={selectAllFiltered ? total : selectedRecordIds.length}
         pageCount={records.length}
         totalFilteredCount={total}
@@ -820,5 +831,6 @@ export default function AttendanceReportView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

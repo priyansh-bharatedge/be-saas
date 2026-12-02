@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
+import { requirePermission } from "@/lib/auth/rbac";
 import { auditPaymentScreenshots } from "@/lib/ai/vision-auditor";
 import {
   paymentRecordSchema,
@@ -47,7 +48,10 @@ export async function getPaymentRecordsAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "payment_records", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "payment_records");
     const isAccountsUser =
       user.department?.toLowerCase() === "account" ||
       user.department?.toLowerCase() === "accounts" ||
@@ -191,6 +195,9 @@ export async function createPaymentRecordAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "payment_records", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const parsed = paymentRecordSchema.parse(raw);
 
@@ -626,6 +633,9 @@ export async function deletePaymentRecordAction(id: string): Promise<ActionResul
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "payment_records", "canDelete");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const payment = await db.paymentRecord.findUnique({ where: { id } });
     if (!payment) return { success: false, error: "Payment record not found." };
 
@@ -646,6 +656,9 @@ export async function bulkUploadPaymentsAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "payment_records", "canImport");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     let count = await db.paymentRecord.count();
     let inserted = 0;

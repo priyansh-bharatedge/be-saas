@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
+import { requirePermission } from "@/lib/auth/rbac";
 import { getCompaniesAction, createCompanyAction } from "@/lib/actions/crm";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +10,11 @@ export async function GET(req: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
+    }
+
+    const perm = await requirePermission(user, "CRM", "companies", "canView");
+    if (!perm.allowed) {
+      return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
     }
 
     const { searchParams } = new URL(req.url);
@@ -32,6 +38,11 @@ export async function POST(req: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
+    }
+
+    const perm = await requirePermission(user, "CRM", "companies", "canCreate");
+    if (!perm.allowed) {
+      return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
     }
 
     const body = await req.json();

@@ -30,6 +30,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   SalesKpiMetrics,
+  SalesPipelineSummary,
+  SalesTopServiceItem,
   TlTeamPerformance,
   BdmPerformanceSummary,
 } from "@/lib/validations/dashboard";
@@ -41,6 +43,11 @@ interface SalesDashboardViewProps {
   isSuperAdmin: boolean;
   selectedMonth: number;
   selectedYear: number;
+  dateRangeLabel?: string;
+  scopeMode?: "OWN" | "TEAM" | "DEPARTMENT" | "ORG";
+  scopedSummary?: SalesKpiMetrics;
+  topServices?: SalesTopServiceItem[];
+  pipeline?: SalesPipelineSummary;
   personalMetrics?: SalesKpiMetrics;
   teamPerformance?: TlTeamPerformance;
   orgPerformance?: {
@@ -54,18 +61,23 @@ interface SalesDashboardViewProps {
 export default function SalesDashboardView({
   isSalesHod,
   isSalesTl,
-  isSalesTm,
   isSuperAdmin,
   selectedMonth,
   selectedYear,
+  dateRangeLabel,
+  scopeMode,
+  scopedSummary,
+  topServices = [],
+  pipeline,
   personalMetrics,
   teamPerformance,
   orgPerformance,
   onOpenTargetModal,
 }: SalesDashboardViewProps) {
-  // Determine active primary metrics based on hierarchy role
+  // Use dynamically scoped summary when provided, falling back to hierarchy defaults
   const metrics: SalesKpiMetrics =
-    (isSalesHod || isSuperAdmin) && orgPerformance
+    scopedSummary ||
+    ((isSalesHod || isSuperAdmin) && orgPerformance
       ? orgPerformance.summary
       : isSalesTl && teamPerformance
       ? teamPerformance.teamTotals
@@ -88,7 +100,7 @@ export default function SalesDashboardView({
           achievedDealsCount: 0,
           shortfallAmount: 0,
           achievementRate: 0,
-        };
+        });
 
   const monthNames = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -107,14 +119,20 @@ export default function SalesDashboardView({
                 variant="outline"
                 className="bg-[#F0944D]/15 text-[#c66518] border-[#F0944D]/30 text-[10px] font-extrabold uppercase tracking-wider"
               >
-                {isSalesHod || isSuperAdmin
+                {scopeMode === "OWN"
+                  ? "Individual Sales Attainment"
+                  : scopeMode === "TEAM"
+                  ? "Team Attainment"
+                  : scopeMode === "DEPARTMENT"
+                  ? "Department Sales Attainment"
+                  : isSalesHod || isSuperAdmin
                   ? "Organization Sales Attainment"
                   : isSalesTl
                   ? "Team Attainment"
                   : "Personal Target Attainment"}
               </Badge>
               <span className="text-xs font-semibold text-slate-500">
-                Period: {monthName} {selectedYear}
+                Period: {dateRangeLabel || `${monthName} ${selectedYear}`}
               </span>
             </div>
 
@@ -316,7 +334,7 @@ export default function SalesDashboardView({
                 {(metrics.monthlyCalls || 0).toLocaleString("en-IN")}
               </h4>
               <p className="text-[10px] text-emerald-600 font-medium mt-0.5">
-                {monthName} {selectedYear} cumulative
+                {dateRangeLabel || `${monthName} ${selectedYear}`} cumulative
               </p>
             </div>
             <div className="h-9 w-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -329,13 +347,13 @@ export default function SalesDashboardView({
           <CardContent className="p-3.5 flex items-center justify-between">
             <div>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                Monthly Talk Time
+                Period Talk Time
               </p>
               <h4 className="text-xl font-extrabold text-[#F0944D] mt-0.5">
                 {formatTt(metrics.monthlyTalkTimeMinutes)}
               </h4>
               <p className="text-[10px] text-slate-500 font-medium mt-0.5">
-                {(metrics.monthlyTalkTimeMinutes || 0).toFixed(0)} mins in {monthName}
+                {metrics.talkTimeHours ?? Math.round(((metrics.monthlyTalkTimeMinutes || 0) / 60) * 10) / 10} hrs • Avg {metrics.avgDailyTalkTimeMinutes ?? 0}m/day
               </p>
             </div>
             <div className="h-9 w-9 rounded-xl bg-orange-50 text-[#F0944D] flex items-center justify-center">
@@ -426,7 +444,131 @@ export default function SalesDashboardView({
         </Card>
       </div>
 
-      {/* 4. TEAM LEADER OR HOD BDM BREAKDOWN TABLE */}
+      {/* 4. SALES PIPELINE & FUNNEL ACTIVITY + TOP SERVICES */}
+      {(pipeline || topServices.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {pipeline && (
+            <Card className="lg:col-span-5 bg-white/75 backdrop-blur-md border-slate-200/80 shadow-xs">
+              <CardContent className="p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                    <Layers className="h-4 w-4 text-[#588594]" />
+                    Pipeline &amp; Funnel Activity
+                  </h4>
+                  <Badge variant="outline" className="text-[10px] font-semibold">
+                    {pipeline.dealsTotalCount} Deals
+                  </Badge>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/60">
+                    <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                      Leads Captured
+                    </span>
+                    <span className="text-lg font-extrabold text-slate-900">
+                      {pipeline.leadsCount}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/60">
+                    <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                      Prospect Rows
+                    </span>
+                    <span className="text-lg font-extrabold text-slate-900">
+                      {pipeline.prospectRowsCount}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200/70">
+                    <span className="text-[10px] text-amber-700 uppercase font-bold block">
+                      Funnel Due Today
+                    </span>
+                    <span className="text-lg font-extrabold text-amber-800">
+                      {pipeline.funnelDueTodayCount}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-rose-50/80 border border-rose-200/70">
+                    <span className="text-[10px] text-rose-700 uppercase font-bold block">
+                      Missed Follow-Ups
+                    </span>
+                    <span className="text-lg font-extrabold text-rose-700">
+                      {pipeline.funnelMissedCount}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
+                  {Object.entries(pipeline.dealsByStage).map(([stage, count]) => (
+                    <Badge
+                      key={stage}
+                      variant="outline"
+                      className="text-[10px] font-semibold bg-white text-slate-700"
+                    >
+                      {stage.replace(/_/g, " ")}: {count}
+                    </Badge>
+                  ))}
+                  {Object.keys(pipeline.dealsByStage).length === 0 && (
+                    <span className="text-[11px] text-slate-400">
+                      No booked deals in selected period.
+                    </span>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card className={`${pipeline ? "lg:col-span-7" : "lg:col-span-12"} bg-white/75 backdrop-blur-md border-slate-200/80 shadow-xs`}>
+            <CardContent className="p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-[#F0944D]" />
+                  Top-Selling Services (Attributed Revenue)
+                </h4>
+                <span className="text-[11px] text-slate-400">
+                  Ranked by booked service line-items
+                </span>
+              </div>
+
+              {topServices.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-400">
+                  No service line-item revenue recorded in selected period.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {topServices.map((svc, idx) => (
+                    <div
+                      key={svc.serviceName}
+                      className="flex items-center justify-between gap-3 p-2 rounded-xl bg-slate-50/80 border border-slate-200/60 text-xs"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="h-6 w-6 rounded-lg bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 truncate">
+                            {svc.serviceName}
+                          </p>
+                          <span className="text-[10px] text-slate-500">
+                            {svc.teamType} • {svc.dealCount} {svc.dealCount === 1 ? "deal" : "deals"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono font-bold text-slate-900">
+                          ₹{svc.revenue.toLocaleString("en-IN", { maximumFractionDigits: 0 })}
+                        </p>
+                        <p className="text-[10px] font-semibold text-[#F0944D]">
+                          {svc.sharePct}% share
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* 5. TEAM LEADER OR HOD BDM BREAKDOWN TABLE */}
       {(isSalesTl || isSalesHod || isSuperAdmin) && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">

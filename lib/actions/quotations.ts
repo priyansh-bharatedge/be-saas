@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
+import { requirePermission } from "@/lib/auth/rbac";
 import { generateQuotationPdf } from "@/lib/pdf/quotation";
 import { uploadToR2 } from "@/lib/storage/r2";
 import { sendQuotationEmail } from "@/lib/mail";
@@ -49,7 +50,10 @@ export async function getQuotationsAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "quotations", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "quotations");
     const { search = "", status = "ALL" } = params;
 
     const where: Prisma.QuotationWhereInput = {};
@@ -155,6 +159,9 @@ export async function createQuotationAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "quotations", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const parsed = quotationFormSchema.parse(raw);
 
@@ -330,10 +337,13 @@ export async function updateQuotationAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "quotations", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const existing = await db.quotation.findUnique({ where: { id } });
     if (!existing) return { success: false, error: "Quotation not found." };
 
-    const scope = await getCrmUserScope(user);
+    const scope = await getCrmUserScope(user, "quotations");
     if (!canUserModifyRecord(scope, existing.preparedById)) {
       return { success: false, error: "You do not have permission to edit this quotation." };
     }
@@ -501,10 +511,13 @@ export async function deleteQuotationAction(id: string): Promise<ActionResult> {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "quotations", "canDelete");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const existing = await db.quotation.findUnique({ where: { id } });
     if (!existing) return { success: false, error: "Quotation not found." };
 
-    const scope = await getCrmUserScope(user);
+    const scope = await getCrmUserScope(user, "quotations");
     if (!canUserModifyRecord(scope, existing.preparedById)) {
       return { success: false, error: "You do not have permission to delete this quotation." };
     }

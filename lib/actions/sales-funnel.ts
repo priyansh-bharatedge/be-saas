@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
+import { requirePermission } from "@/lib/auth/rbac";
 import { Role, SalesFunnelSheetType, SystemRole } from "@prisma/client";
 import { getBranchKey } from "@/lib/constants/branches";
 import { getIstComponents } from "@/lib/hrms/attendance-rules";
@@ -106,7 +107,10 @@ export async function getSalesFunnelWorkspaceAction(params?: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "sales_funnel", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "sales_funnel");
 
     const [currentEmp, allEmployees, missedCount] = await Promise.all([
       db.employee.findUnique({

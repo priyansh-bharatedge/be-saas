@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Textarea } from "@/components/ui/textarea";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 
 interface QueueItem {
@@ -49,6 +50,9 @@ export default function LeaveApprovalQueue({
 }: LeaveApprovalQueueProps) {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canApproveLeave = can("HRMS", "leaves", "canApprove");
+  const canBulkDeleteLeave = isSuperAdmin && can("HRMS", "leaves", "canDelete");
   const [tlItems, setTlItems] = useState<QueueItem[]>(tlQueue);
   const [hrItems, setHrItems] = useState<QueueItem[]>(hrQueue);
   useEffect(() => {
@@ -168,7 +172,7 @@ export default function LeaveApprovalQueue({
         </div>
       ) : (
         <div className="space-y-3">
-          {isSuperAdmin && (
+          {canBulkDeleteLeave && (
             <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-slate-50/80 border border-slate-200/70 text-xs text-slate-600">
               <label className="flex items-center gap-2 font-semibold cursor-pointer">
                 <input
@@ -193,7 +197,7 @@ export default function LeaveApprovalQueue({
               className="p-5 rounded-2xl bg-white/80 border border-slate-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:border-[#ACCAD5]"
             >
               <div className="flex items-start gap-3">
-                {isSuperAdmin && (
+                {canBulkDeleteLeave && (
                   <div className="pt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
@@ -248,27 +252,29 @@ export default function LeaveApprovalQueue({
               </div>
 
               {/* Action Buttons */}
-              <div className="flex items-center gap-2 self-end md:self-center shrink-0">
-                <Button
-                  size="sm"
-                  onClick={() => handleOpenReview(item.id, "APPROVED", activeTab)}
-                  disabled={isPending}
-                  className="bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold px-4 rounded-xl shadow-2xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Approve
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleOpenReview(item.id, "REJECTED", activeTab)}
-                  disabled={isPending}
-                  className="border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold px-4 rounded-xl flex items-center gap-1.5 cursor-pointer"
-                >
-                  <XCircle className="h-3.5 w-3.5" />
-                  Reject
-                </Button>
-              </div>
+              {canApproveLeave && (
+                <div className="flex items-center gap-2 self-end md:self-center shrink-0">
+                  <Button
+                    size="sm"
+                    onClick={() => handleOpenReview(item.id, "APPROVED", activeTab)}
+                    disabled={isPending}
+                    className="bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold px-4 rounded-xl shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Approve
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleOpenReview(item.id, "REJECTED", activeTab)}
+                    disabled={isPending}
+                    className="border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold px-4 rounded-xl flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    Reject
+                  </Button>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -320,7 +326,7 @@ export default function LeaveApprovalQueue({
       </Dialog>
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteLeave}
         selectedCount={selectedIds.length}
         moduleName="Leave Request"
         onClear={clearSelection}

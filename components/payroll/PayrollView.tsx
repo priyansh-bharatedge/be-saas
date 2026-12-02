@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -113,6 +115,11 @@ export default function PayrollView({
 }: PayrollViewProps) {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreatePayroll = can("HRMS", "payroll", "canCreate");
+  const canApprovePayroll = can("HRMS", "payroll", "canApprove");
+  const canExportPayroll = can("HRMS", "payroll", "canExport");
+  const canBulkDeletePayroll = isSuperAdmin && can("HRMS", "payroll", "canDelete");
   const {
     selectedIds,
     isDeleting: isBulkDeleting,
@@ -359,6 +366,7 @@ export default function PayrollView({
   const pendingCount = records.filter((r) => r.paymentStatus === "PENDING").length;
 
   return (
+    <PermissionGuard product="HRMS" moduleKey="payroll">
     <div className="space-y-6">
       {/* Top Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-3xl bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 shadow-xs">
@@ -376,7 +384,7 @@ export default function PayrollView({
           </p>
         </div>
 
-        {isHrAdmin && (
+        {isHrAdmin && canCreatePayroll && (
           <Button
             onClick={() => setIsGenerateOpen(true)}
             className="rounded-full bg-gradient-to-r from-[#588594] to-[#F0944D] text-white font-semibold text-xs px-5 py-2.5 shadow-xs cursor-pointer flex items-center gap-2 self-start sm:self-center"
@@ -725,7 +733,7 @@ export default function PayrollView({
         </div>
       ) : (
         <div className="space-y-3">
-          {isSuperAdmin && (
+          {canBulkDeletePayroll && (
             <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-white/75 dark:bg-slate-900/75 border border-slate-200/80 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 shadow-2xs">
               <label className="flex items-center gap-2 font-semibold cursor-pointer">
                 <input
@@ -750,7 +758,7 @@ export default function PayrollView({
               className="p-5 rounded-2xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:border-[#ACCAD5]"
             >
               <div className="flex items-start gap-3 flex-1">
-                {isSuperAdmin && (
+                {canBulkDeletePayroll && (
                   <div className="pt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
@@ -828,7 +836,7 @@ export default function PayrollView({
 
               {/* Action Buttons */}
               <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                {activeTab === "admin" && item.paymentStatus === "PENDING" && (
+                {activeTab === "admin" && canApprovePayroll && item.paymentStatus === "PENDING" && (
                   <Button
                     size="sm"
                     onClick={() => handleOpenPay(item.id)}
@@ -850,15 +858,17 @@ export default function PayrollView({
                   Breakdown
                 </Button>
 
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleDownloadPayslipCsv(item)}
-                  className="rounded-xl border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5 text-[#F0944D]" />
-                  Payslip
-                </Button>
+                {canExportPayroll && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleDownloadPayslipCsv(item)}
+                    className="rounded-xl border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[#F0944D]" />
+                    Payslip
+                  </Button>
+                )}
               </div>
             </div>
           ))}
@@ -1119,7 +1129,7 @@ export default function PayrollView({
       </Dialog>
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeletePayroll}
         selectedCount={selectedIds.length}
         moduleName="Payroll"
         onClear={clearSelection}
@@ -1136,5 +1146,6 @@ export default function PayrollView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
+import { requirePermission } from "@/lib/auth/rbac";
 import {
   serviceSchema,
   companySchema,
@@ -52,6 +53,9 @@ export async function getServicesAction(params: {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "services", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const { search = "", isActive } = params;
     const where: Prisma.ServiceWhereInput = {};
@@ -109,6 +113,9 @@ export async function createServiceAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "services", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const parsed = serviceSchema.parse(raw);
     const govtFee = Number(parsed.govtFee || 0);
@@ -177,6 +184,9 @@ export async function updateServiceAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "services", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const parsed = serviceSchema.parse(raw);
     const govtFee = Number(parsed.govtFee || 0);
     const profFee = Number(parsed.profFee || 0);
@@ -236,6 +246,9 @@ export async function deleteServiceAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "services", "canDelete");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     // Check if referenced in deals or quotations
     const linkedDeals = await db.dealService.count({ where: { serviceId: id } });
@@ -365,7 +378,10 @@ export async function getCompaniesAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "companies", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "companies");
     const { search = "", companyType = "ALL" } = params;
 
     const andConditions: Prisma.CompanyWhereInput[] = [];
@@ -454,6 +470,9 @@ export async function createCompanyAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "companies", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const parsed = companySchema.parse(raw);
 
     const company = await db.company.create({
@@ -506,6 +525,9 @@ export async function updateCompanyAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "companies", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const existing = await db.company.findUnique({ where: { id } });
     if (!existing) return { success: false, error: "Company not found." };
@@ -565,6 +587,9 @@ export async function deleteCompanyAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "companies", "canDelete");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const existing = await db.company.findUnique({
       where: { id },
@@ -675,7 +700,10 @@ export async function getClientsAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "clients", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "clients");
     const { search = "", companyId = "ALL" } = params;
 
     const where: Prisma.ClientWhereInput = {};
@@ -764,6 +792,9 @@ export async function createClientAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "clients", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const parsed = clientSchema.parse(raw);
 
@@ -858,6 +889,9 @@ export async function updateClientAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "clients", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const existing = await db.client.findUnique({ where: { id } });
     if (!existing) return { success: false, error: "Client not found." };
 
@@ -945,6 +979,9 @@ export async function deleteClientAction(id: string): Promise<ActionResult> {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "clients", "canDelete");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const existing = await db.client.findUnique({
       where: { id },
       include: {
@@ -953,7 +990,7 @@ export async function deleteClientAction(id: string): Promise<ActionResult> {
     });
     if (!existing) return { success: false, error: "Client not found." };
 
-    const scope = await getCrmUserScope(user);
+    const scope = await getCrmUserScope(user, "clients");
     if (!canUserModifyRecord(scope, existing.createdById, existing.assignedEmployeeId)) {
       return { success: false, error: "You do not have permission to delete this client record." };
     }
@@ -984,6 +1021,9 @@ export async function bulkUploadClientsAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "clients", "canImport");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     let insertedCount = 0;
     const errors: string[] = [];
@@ -1072,7 +1112,10 @@ export async function getLeadsAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "leads", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "leads");
     const { search = "", status = "ALL", source = "ALL" } = params;
 
     const where: Prisma.LeadWhereInput = {};
@@ -1154,6 +1197,9 @@ export async function createLeadAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "leads", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const parsed = leadSchema.parse(raw);
 
     const count = await db.lead.count();
@@ -1206,6 +1252,9 @@ export async function updateLeadAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "leads", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const existing = await db.lead.findUnique({ where: { id } });
     if (!existing) return { success: false, error: "Lead not found." };
@@ -1261,10 +1310,13 @@ export async function deleteLeadAction(id: string): Promise<ActionResult> {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "leads", "canDelete");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const existing = await db.lead.findUnique({ where: { id } });
     if (!existing) return { success: false, error: "Lead not found." };
 
-    const scope = await getCrmUserScope(user);
+    const scope = await getCrmUserScope(user, "leads");
     if (!canUserModifyRecord(scope, existing.createdById, existing.assignedEmployeeId)) {
       return { success: false, error: "You do not have permission to delete this lead." };
     }
@@ -1284,6 +1336,9 @@ export async function bulkUploadLeadsAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "leads", "canImport");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     let insertedCount = 0;
     const errors: string[] = [];

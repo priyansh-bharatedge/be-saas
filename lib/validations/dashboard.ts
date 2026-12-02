@@ -33,10 +33,37 @@ export interface SalesKpiMetrics {
   shortfallAmount: number;
   achievementRate: number;
 
+  receivedAmount?: number;
+  pendingAmount?: number;
   dailyCalls?: number;
   dailyTalkTimeMinutes?: number;
   monthlyCalls?: number;
   monthlyTalkTimeMinutes?: number;
+  talkTimeHours?: number;
+  avgDailyTalkTimeMinutes?: number;
+  activeCallDays?: number;
+}
+
+export interface SalesTopServiceItem {
+  serviceName: string;
+  teamType: string;
+  dealCount: number;
+  revenue: number;
+  sharePct: number;
+}
+
+export interface SalesPipelineSummary {
+  leadsCount: number;
+  leadsByStatus: Record<string, number>;
+  prospectRowsCount: number;
+  funnelEntriesCount: number;
+  funnelDueTodayCount: number;
+  funnelMissedCount: number;
+  funnelConvertedCount: number;
+  quotationsCount: number;
+  quotationsValue: number;
+  dealsTotalCount: number;
+  dealsByStage: Record<string, number>;
 }
 
 export interface BdmPerformanceSummary {
@@ -88,15 +115,32 @@ export interface AccountsDashboardMetrics {
     paymentType: string;
     status: string;
     clientName: string;
+    recordedByName?: string;
     date: string;
+  }>;
+  collectionRatePct: number;
+  pendingBalanceDealsCount: number;
+  pendingBalanceDeals: Array<{
+    id: string;
+    dealNumber: string;
+    companyName: string;
+    contactName: string;
+    totalValue: number;
+    amountReceived: number;
+    amountPending: number;
+    accountsStatus: string;
+    bookingDate: string;
   }>;
 }
 
 export interface LegalDashboardMetrics {
+  totalAssignedCount: number;
   dealsPendingReviewCount: number;
   legalDocsSentCount: number;
   legalDocsReceivedCount: number;
   dealsForwardedToOperationsCount: number;
+  onHoldOrRejectedCount: number;
+  avgTurnaroundDays: number;
   recentLegalDeals: Array<{
     id: string;
     dealNumber: string;
@@ -107,10 +151,49 @@ export interface LegalDashboardMetrics {
     internalLegalStatus: string;
     accountsStatus: string;
     bookingDate: string;
+    legalRemarks?: string | null;
   }>;
 }
 
+export interface OperationDrillItem {
+  id: string;
+  operationNumber: string;
+  dealId: string;
+  dealNumber: string;
+  companyName: string;
+  serviceName: string;
+  teamType: string;
+  stage: string;
+  internalStage: string;
+  status: string;
+  assignedTlName: string | null;
+  assignedTmName: string | null;
+  qualityScore: number | null;
+  updatedAt: string;
+}
+
+export interface OperationStepActivityItem {
+  stepKey: string;
+  stepLabel: string;
+  count: number;
+  files: OperationDrillItem[];
+}
+
+export interface OperationMemberBreakdownItem {
+  employeeId: string;
+  employeeName: string;
+  role: string;
+  filesHandled: number;
+  activeCount: number;
+  qualityCount: number;
+  completedCount: number;
+  stepsCompleted: number;
+}
+
 export interface OperationsDashboardMetrics {
+  totalFilesHandled: number;
+  sentToQualityCount: number;
+  revisionNeededCount: number;
   workloadByTeam: Record<
     string,
     { total: number; active: number; quality: number; completed: number }
@@ -118,18 +201,13 @@ export interface OperationsDashboardMetrics {
   activeFilesCount: number;
   completedFilesCount: number;
   unassignedQueueCount: number;
-  recentOperations: Array<{
-    id: string;
-    operationNumber: string;
-    dealNumber: string;
-    serviceName: string;
-    teamType: string;
-    stage: string;
-    internalStage: string;
-    status: string;
-    assignedTlName: string | null;
-    assignedTmName: string | null;
-  }>;
+  recentOperations: OperationDrillItem[];
+  allHandledFiles: OperationDrillItem[];
+  activeFilesList: OperationDrillItem[];
+  sentToQualityFilesList: OperationDrillItem[];
+  completedFilesList: OperationDrillItem[];
+  stepActivity: OperationStepActivityItem[];
+  memberBreakdown: OperationMemberBreakdownItem[];
 }
 
 export interface QualityDashboardMetrics {
@@ -140,6 +218,11 @@ export interface QualityDashboardMetrics {
   averageScore: number;
   highQualityCount: number;
   returnedForRevisionCount: number;
+  breakdownByTeamType: Record<
+    string,
+    { total: number; pending: number; passed: number; rework: number; avgScore: number }
+  >;
+  recentQualityOperations: OperationDrillItem[];
   recentQualityDeals: Array<{
     id: string;
     dealNumber: string;
@@ -151,16 +234,46 @@ export interface QualityDashboardMetrics {
   }>;
 }
 
+export interface DashboardScopeInfo {
+  mode: "OWN" | "TEAM" | "DEPARTMENT" | "ORG";
+  canSwitchScope: boolean;
+  canSwitchDepartment: boolean;
+  canSelectTl: boolean;
+  canSelectEmployee: boolean;
+  activeScopeLabel: string;
+  selectedDepartment: string;
+  selectedTlId: string;
+  selectedEmployeeId: string;
+  availableDepartments: string[];
+  availableTls: Array<{ id: string; name: string; department: string }>;
+  availableEmployees: Array<{
+    id: string;
+    name: string;
+    department: string;
+    systemRole: string;
+    tlId: string | null;
+  }>;
+}
+
 export interface DashboardData {
   userDepartment: string;
   userSystemRole: string;
   userName: string;
+  userId: string;
   isSuperAdmin: boolean;
   isSalesHod: boolean;
   isSalesTl: boolean;
   isSalesTm: boolean;
   selectedMonth: number;
   selectedYear: number;
+  dateRange: {
+    range: string;
+    startDate: string;
+    endDate: string;
+    label: string;
+    monthsInRange: number;
+  };
+  scopeInfo: DashboardScopeInfo;
   salesData: {
     personalMetrics?: SalesKpiMetrics;
     teamPerformance?: TlTeamPerformance;
@@ -169,6 +282,9 @@ export interface DashboardData {
       teams: TlTeamPerformance[];
       allBdms: BdmPerformanceSummary[];
     };
+    scopedSummary: SalesKpiMetrics;
+    topServices: SalesTopServiceItem[];
+    pipeline: SalesPipelineSummary;
     activeBdmsList: Array<{ id: string; name: string; department: string }>;
   };
   accountsData: AccountsDashboardMetrics;

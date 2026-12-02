@@ -206,10 +206,18 @@ export function Sidebar({ user }: SidebarProps) {
       const crmItems: NavItem[] = [];
       if (isSuperAdmin) {
         crmItems.push({
-          title: "Dashboard",
+          title: "Executive Command",
           href: "/admin",
           icon: LayoutDashboard,
           shortcut: "⌘D",
+        });
+      }
+      if (canViewModule("CRM", "dashboard")) {
+        crmItems.push({
+          title: isSuperAdmin ? "Dept Dashboard" : "Dashboard",
+          href: "/crm/dashboard",
+          icon: LayoutDashboard,
+          shortcut: isSuperAdmin ? undefined : "⌘D",
         });
       }
       if (canViewModule("CRM", "leads")) crmItems.push({ title: "Leads", href: "/crm/leads", icon: UserPlus });
@@ -314,11 +322,13 @@ export function Sidebar({ user }: SidebarProps) {
           icon: LayoutDashboard,
         });
       }
-      supportItems.push(
-        { title: "Overview", href: "/support", icon: Compass },
-        { title: "Tickets", href: "/support/tickets", icon: MessageSquare, badge: 2 },
-        { title: "Quality Audits", href: "/support/quality", icon: ShieldCheck }
-      );
+      if (canViewModule("SUPPORT", "tickets")) {
+        supportItems.push(
+          { title: "Overview", href: "/support", icon: Compass },
+          { title: "Tickets", href: "/support/tickets", icon: MessageSquare, badge: 2 },
+          { title: "Quality Audits", href: "/support/quality", icon: ShieldCheck }
+        );
+      }
 
       return [
         {
@@ -342,19 +352,25 @@ export function Sidebar({ user }: SidebarProps) {
         });
       }
       if (!isSuperAdmin) {
-        enterpriseModules.push({ title: "CRM Suite", href: "/crm/leads", icon: Briefcase });
+        enterpriseModules.push({
+          title: "CRM Suite",
+          href: canViewModule("CRM", "dashboard") ? "/crm/dashboard" : "/crm/leads",
+          icon: Briefcase,
+        });
       }
       enterpriseModules.push(
         { title: "HRMS Portal", href: "/hrms", icon: Users },
-        { title: "Support Desk", href: "/support", icon: MessageSquare }
+        ...(canViewModule("SUPPORT", "tickets")
+          ? [{ title: "Support Desk", href: "/support", icon: MessageSquare }]
+          : [])
       );
 
       return [
         {
           section: "Team Messaging",
-          items: [
-            { title: "Conversations", href: "/chat", icon: MessageSquare },
-          ],
+          items: canViewModule("CHAT", "messaging")
+            ? [{ title: "Conversations", href: "/chat", icon: MessageSquare }]
+            : [],
         },
         {
           section: "Enterprise Modules",

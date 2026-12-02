@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
+import { requirePermission } from "@/lib/auth/permissions";
 import {
   salesTargetSchema,
   SalesTargetFormData,
@@ -12,8 +13,9 @@ import {
   TlTeamPerformance,
   AccountsDashboardMetrics,
   LegalDashboardMetrics,
-  OperationsDashboardMetrics,
   QualityDashboardMetrics,
+  SalesPipelineSummary,
+  OperationDrillItem,
   DashboardData,
 } from "@/lib/validations/dashboard";
 import {
@@ -26,14 +28,24 @@ import {
 } from "@prisma/client";
 import { getAggregatedSalesCallStats } from "@/lib/hrms/sales-reports";
 import {
+  computeEmployeePeriodTarget,
+  ExecutiveDateRange,
   extractDealNumbers,
+  formatIstDateStr,
   getDealOwnerShares,
   getEffectiveDealWhere,
-  getEffectiveOperationWhere,
   getEffectivePaymentWhere,
+  getIstBoundsForRange,
   getIstMonthBounds,
+  ResolvedIstDateRange,
   toIstParts,
 } from "@/lib/dashboard/revenue";
+import {
+  buildOperationsMetrics,
+  buildSalesTopServices,
+  resolveScopedEmployees,
+} from "@/lib/dashboard/crm-department-metrics";
+import { normalizeTeamType, TEAM_TYPES } from "@/lib/validations/operation";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -50,6 +62,9 @@ export async function upsertSalesTargetAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "dashboard", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getCrmUserScope(user);
     const userDept = (user.department || "").toLowerCase();
@@ -104,6 +119,7 @@ export async function upsertSalesTargetAction(
     }
 
     revalidatePath("/crm");
+    revalidatePath("/crm/dashboard");
     revalidatePath("/admin");
     return { success: true };
   } catch (error: any) {
@@ -113,63 +129,101 @@ export async function upsertSalesTargetAction(
 }
 
 /**
- * Retrieves dynamic department and role-tailored dashboard metrics
+ * Retrieves dynamic role- & hierarchy-scoped department CRM dashboard metrics
  */
 export async function getDashboardDataAction(params?: {
+  range?: ExecutiveDateRange;
+  from?: string;
+  to?: string;
   month?: number;
   year?: number;
+  scopeMode?: "auto" | "own" | "team" | "dept" | "all";
+  targetDepartment?: string;
+  targetTlId?: string;
+  targetEmployeeId?: string;
 }): Promise<ActionResult<DashboardData>> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "dashboard", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const userDept = (user.department || "").toLowerCase();
     const systemRole = user.systemRole || "TEAM_MEMBER";
 
-    const isSuperAdmin =
-      user.role === Role.Admin ||
-      systemRole === "SUPER_ADMIN" ||
-      systemRole === "ADMIN" ||
-      scope.canManageAll;
+    const nowParts = toIstParts(new Date());
+    let bounds: ResolvedIstDateRange;
+    if (params?.month && params?.year && !params?.range) {
+      const mBounds = getIstMonthBounds(params.month, params.year);
+      bounds = {
+        ...mBounds,
+        effectiveRange: "monthly",
+        monthsInRange: [{ year: params.year, month: params.month }],
+      };
+    } else {
+      bounds = getIstBoundsForRange(params?.range || "monthly", params?.from, params?.to);
+    }
+
+    const endParts = toIstParts(bounds.endDate);
+    const selectedMonth = params?.month || endParts.month || nowParts.month;
+    const selectedYear = params?.year || endParts.year || nowParts.year;
+
+    const allEmployees = await db.employee.findMany({
+      where: { status: "ACTIVE" },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        workEmail: true,
+        department: true,
+        systemRole: true,
+        reportingManagerId: true,
+        teamLeaderId: true,
+        monthlyTarget: true,
+      },
+      orderBy: { firstName: "asc" },
+    });
+
+    const { scopeInfo, allowedEmployeeIds, isAdminOrSuperAdmin } = resolveScopedEmployees({
+      userId: user.id,
+      userRole: user.role,
+      userSystemRole: systemRole,
+      userDepartment: user.department || "Sales",
+      allEmployees,
+      requestedScopeMode: params?.scopeMode,
+      requestedDepartment: params?.targetDepartment,
+      requestedTlId: params?.targetTlId,
+      requestedEmployeeId: params?.targetEmployeeId,
+    });
+
     const isSalesDept = userDept.includes("sales");
-    const isSalesHod = isSuperAdmin || (isSalesDept && systemRole === "HOD");
+    const isSalesHod = isAdminOrSuperAdmin || (isSalesDept && systemRole === "HOD");
     const isSalesTl = isSalesDept && systemRole === "TEAM_LEADER";
     const isSalesTm = isSalesDept && !isSalesHod && !isSalesTl;
 
-    // Timeframe in strict IST
-    const nowParts = toIstParts(new Date());
-    const selectedMonth = params?.month || nowParts.month;
-    const selectedYear = params?.year || nowParts.year;
+    const scopedSet = allowedEmployeeIds ? new Set(allowedEmployeeIds) : null;
+    const monthPairs = bounds.monthsInRange;
+    const callDaysInPeriod = Math.max(
+      1,
+      Math.round((bounds.endDate.getTime() - bounds.startDate.getTime()) / (24 * 60 * 60 * 1000)) + 1
+    );
 
-    // IST month bounds for business-date filtering
-    const bounds = getIstMonthBounds(selectedMonth, selectedYear);
+    const salesStaff = allEmployees.filter((e) =>
+      e.department.toLowerCase().includes("sales")
+    );
 
-    // Concurrent DB Data Ingestion strictly scoped to selected IST month
     const [
-      salesStaff,
       allDeals,
       allPayments,
       allQuotations,
       salesTargets,
       allOperations,
       callStatsMap,
+      scopedLeads,
+      prospectRowsCount,
+      scopedFunnelEntries,
     ] = await Promise.all([
-      db.employee.findMany({
-        where: { department: { contains: "Sales", mode: "insensitive" }, status: "ACTIVE" },
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          workEmail: true,
-          department: true,
-          systemRole: true,
-          reportingManagerId: true,
-          teamLeaderId: true,
-          monthlyTarget: true,
-        },
-        orderBy: { firstName: "asc" },
-      }),
       db.deal.findMany({
         where: getEffectiveDealWhere(bounds),
         include: {
@@ -183,6 +237,7 @@ export async function getDashboardDataAction(params?: {
         where: getEffectivePaymentWhere(bounds),
         include: {
           client: { select: { name: true } },
+          recordedBy: { select: { id: true, firstName: true, lastName: true } },
         },
         orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
       }),
@@ -198,16 +253,37 @@ export async function getDashboardDataAction(params?: {
         },
       }),
       db.salesTarget.findMany({
-        where: { month: selectedMonth, year: selectedYear },
+        where: {
+          OR: monthPairs.map((p) => ({ month: p.month, year: p.year })),
+        },
       }),
       db.internalOperation.findMany({
-        where: getEffectiveOperationWhere(bounds),
+        where: {
+          OR: [
+            { projectAssignDate: { gte: bounds.dateColStart, lte: bounds.dateColEnd } },
+            {
+              projectAssignDate: null,
+              createdAt: { gte: bounds.startDate, lte: bounds.endDate },
+            },
+            { deal: getEffectiveDealWhere(bounds) },
+            { updatedAt: { gte: bounds.startDate, lte: bounds.endDate } },
+            { completionDate: { gte: bounds.startDate, lte: bounds.endDate } },
+          ],
+        },
         include: {
-          deal: { select: { dealNumber: true, companyName: true } },
+          deal: {
+            select: {
+              id: true,
+              dealNumber: true,
+              companyName: true,
+              bookingDate: true,
+              createdAt: true,
+            },
+          },
           assignedTl: { select: { firstName: true, lastName: true } },
           assignedTm: { select: { firstName: true, lastName: true } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: { updatedAt: "desc" },
       }),
       getAggregatedSalesCallStats({
         month: selectedMonth,
@@ -215,26 +291,63 @@ export async function getDashboardDataAction(params?: {
         startDate: bounds.startDate,
         endDate: bounds.endDate,
       }),
+      db.lead.findMany({
+        where: {
+          createdAt: { gte: bounds.startDate, lte: bounds.endDate },
+          ...(allowedEmployeeIds
+            ? {
+                OR: [
+                  { assignedEmployeeId: { in: allowedEmployeeIds } },
+                  { createdById: { in: allowedEmployeeIds } },
+                ],
+              }
+            : {}),
+        },
+        select: { id: true, status: true },
+      }),
+      db.prospectRow.count({
+        where: {
+          createdAt: { gte: bounds.startDate, lte: bounds.endDate },
+          ...(allowedEmployeeIds ? { assignedBdmId: { in: allowedEmployeeIds } } : {}),
+        },
+      }),
+      db.salesFunnelEntry.findMany({
+        where: {
+          ...(allowedEmployeeIds ? { bdmId: { in: allowedEmployeeIds } } : {}),
+          OR: [
+            { importedAt: { gte: bounds.startDate, lte: bounds.endDate } },
+            { followUpDate: { gte: bounds.startDate, lte: bounds.endDate } },
+            { isMissedFollowUp: true },
+          ],
+        },
+        select: {
+          id: true,
+          status: true,
+          followUpDate: true,
+          isMissedFollowUp: true,
+          importedAt: true,
+        },
+      }),
     ]);
 
-    // Active BDMs list for Target Setting modal
-    const activeBdmsList = salesStaff.map((s) => ({
-      id: s.id,
-      name: `${s.firstName} ${s.lastName}`.trim(),
-      department: s.department,
-    }));
+    const salesTargetMap = new Map<string, number>();
+    for (const t of salesTargets) {
+      salesTargetMap.set(`${t.bdmId}_${t.year}_${t.month}`, Number(t.targetAmount || 0));
+    }
 
-    // =========================================================================
-    // 1. SALES METRICS COMPUTATION (Strict 50%-50% Partner BDM Split Engine)
-    // =========================================================================
+    const activeBdmsList = salesStaff
+      .filter((s) => !scopedSet || scopedSet.has(s.id))
+      .map((s) => ({
+        id: s.id,
+        name: `${s.firstName} ${s.lastName}`.trim(),
+        department: s.department,
+      }));
 
-    // Helper: Computes exact KPIs for a single BDM strictly accounting for 50%-50% split
+    // 1. SALES METRICS
     const computeSingleBdmKpis = (bdmId: string): SalesKpiMetrics => {
-      // 1. Quotations
       const bdmQuotations = allQuotations.filter((q) => q.preparedById === bdmId);
       const totalQuotations = bdmQuotations.length;
 
-      // 2. Payment Records
       const bdmPayments = allPayments.filter((p) => p.recordedById === bdmId);
       const totalPaymentRecords = bdmPayments.length;
       const totalRevenue = bdmPayments.reduce(
@@ -248,17 +361,17 @@ export async function getDashboardDataAction(params?: {
         .filter((p) => p.status === PaymentVerificationStatus.UNVERIFIED)
         .reduce((acc, p) => acc + Number(p.amount || 0), 0);
 
-      // CRM Pending Count: First Payments not yet converted to Deal
       const crmPendingCount = bdmPayments.filter(
         (p) => p.paymentType === PaymentType.FIRST_PAYMENT && !p.dealId
       ).length;
 
-      // 3. Booked Deals with Strict 50%-50% Partner BDM Split
       let bookedDealAmount = 0;
       let totalGst = 0;
       let totalWithoutGst = 0;
       let receivedGst = 0;
       let receivedWithoutGst = 0;
+      let receivedAmount = 0;
+      let pendingAmount = 0;
       let totalOutsourceCost = 0;
       let achievedDealsCount = 0;
 
@@ -275,19 +388,24 @@ export async function getDashboardDataAction(params?: {
         totalWithoutGst += nums.subTotal * factor;
         receivedGst += nums.receivedGst * factor;
         receivedWithoutGst += nums.receivedWithoutGst * factor;
+        receivedAmount += nums.amountReceived * factor;
+        pendingAmount += nums.amountPending * factor;
         totalOutsourceCost += nums.outsourceCost * factor;
         achievedDealsCount += factor;
       }
 
-      // 4. Target vs Achieved
       const staffMember = salesStaff.find((s) => s.id === bdmId);
-      const targetRecord = salesTargets.find((t) => t.bdmId === bdmId);
-      const targetAmount = targetRecord
-        ? Number(targetRecord.targetAmount)
-        : Number(staffMember?.monthlyTarget || 0);
+      const targetAmount = computeEmployeePeriodTarget(
+        bdmId,
+        Number(staffMember?.monthlyTarget || 0),
+        bounds.monthsInRange,
+        salesTargetMap
+      );
+      const targetRecord = salesTargets.find(
+        (t) => t.bdmId === bdmId && t.month === selectedMonth && t.year === selectedYear
+      );
       const targetDealsCount = targetRecord?.targetDealsCount ?? 0;
 
-      // Achieved amount is attributed booked deal revenue
       const achievedAmount = bookedDealAmount;
       const shortfallAmount = Math.max(0, targetAmount - achievedAmount);
       const achievementRate =
@@ -303,6 +421,7 @@ export async function getDashboardDataAction(params?: {
         monthlyCalls: 0,
         monthlyTalkTimeMinutes: 0,
       };
+      const periodTt = callStats.monthlyTalkTimeMinutes || 0;
 
       return {
         totalQuotations,
@@ -317,6 +436,8 @@ export async function getDashboardDataAction(params?: {
         receivedGst,
         receivedWithoutGst,
         totalOutsourceCost,
+        receivedAmount,
+        pendingAmount,
         targetAmount,
         targetDealsCount,
         achievedAmount,
@@ -326,11 +447,12 @@ export async function getDashboardDataAction(params?: {
         dailyCalls: callStats.dailyCalls,
         dailyTalkTimeMinutes: callStats.dailyTalkTimeMinutes,
         monthlyCalls: callStats.monthlyCalls,
-        monthlyTalkTimeMinutes: callStats.monthlyTalkTimeMinutes,
+        monthlyTalkTimeMinutes: periodTt,
+        talkTimeHours: Math.round((periodTt / 60) * 10) / 10,
+        avgDailyTalkTimeMinutes: Math.round((periodTt / callDaysInPeriod) * 10) / 10,
       };
     };
 
-    // Helper: Aggregates multiple BDM metrics into combined totals
     const aggregateKpis = (kpisList: SalesKpiMetrics[]): SalesKpiMetrics => {
       const initial: SalesKpiMetrics = {
         totalQuotations: 0,
@@ -345,6 +467,8 @@ export async function getDashboardDataAction(params?: {
         receivedGst: 0,
         receivedWithoutGst: 0,
         totalOutsourceCost: 0,
+        receivedAmount: 0,
+        pendingAmount: 0,
         targetAmount: 0,
         targetDealsCount: 0,
         achievedAmount: 0,
@@ -355,6 +479,8 @@ export async function getDashboardDataAction(params?: {
         dailyTalkTimeMinutes: 0,
         monthlyCalls: 0,
         monthlyTalkTimeMinutes: 0,
+        talkTimeHours: 0,
+        avgDailyTalkTimeMinutes: 0,
       };
 
       const result = kpisList.reduce((acc, curr) => ({
@@ -370,6 +496,8 @@ export async function getDashboardDataAction(params?: {
         receivedGst: acc.receivedGst + curr.receivedGst,
         receivedWithoutGst: acc.receivedWithoutGst + curr.receivedWithoutGst,
         totalOutsourceCost: acc.totalOutsourceCost + curr.totalOutsourceCost,
+        receivedAmount: (acc.receivedAmount || 0) + (curr.receivedAmount || 0),
+        pendingAmount: (acc.pendingAmount || 0) + (curr.pendingAmount || 0),
         targetAmount: acc.targetAmount + curr.targetAmount,
         targetDealsCount: (acc.targetDealsCount || 0) + (curr.targetDealsCount || 0),
         achievedAmount: acc.achievedAmount + curr.achievedAmount,
@@ -384,6 +512,8 @@ export async function getDashboardDataAction(params?: {
         monthlyTalkTimeMinutes: Number(
           ((acc.monthlyTalkTimeMinutes || 0) + (curr.monthlyTalkTimeMinutes || 0)).toFixed(2)
         ),
+        talkTimeHours: 0,
+        avgDailyTalkTimeMinutes: 0,
       }), initial);
 
       result.achievementRate =
@@ -392,12 +522,15 @@ export async function getDashboardDataAction(params?: {
           : result.achievedAmount > 0
           ? 100
           : 0;
+      result.talkTimeHours = Math.round(((result.monthlyTalkTimeMinutes || 0) / 60) * 10) / 10;
+      result.avgDailyTalkTimeMinutes =
+        Math.round(((result.monthlyTalkTimeMinutes || 0) / callDaysInPeriod) * 10) / 10;
 
       return result;
     };
 
-    // Calculate metrics for all active sales staff
-    const allBdmPerformance: BdmPerformanceSummary[] = salesStaff.map((staff) => {
+    const scopedSalesStaff = salesStaff.filter((s) => !scopedSet || scopedSet.has(s.id));
+    const allBdmPerformance: BdmPerformanceSummary[] = scopedSalesStaff.map((staff) => {
       const manager = staff.reportingManagerId
         ? salesStaff.find((s) => s.id === staff.reportingManagerId)
         : null;
@@ -412,8 +545,7 @@ export async function getDashboardDataAction(params?: {
       };
     });
 
-    // Group into TL Teams
-    const tlStaff = salesStaff.filter(
+    const tlStaff = scopedSalesStaff.filter(
       (s) => s.systemRole === "TEAM_LEADER" || s.systemRole === "HOD"
     );
 
@@ -432,51 +564,109 @@ export async function getDashboardDataAction(params?: {
     });
 
     const orgSummary = aggregateKpis(allBdmPerformance.map((b) => b.metrics));
+    const personalMetrics = computeSingleBdmKpis(user.id);
 
-    // Determine current user's sales data based on role
-    let personalMetrics: SalesKpiMetrics | undefined;
     let teamPerformance: TlTeamPerformance | undefined;
-
-    if (isSalesTm) {
-      personalMetrics = computeSingleBdmKpis(user.id);
-    } else if (isSalesTl) {
-      teamPerformance =
-        teamsPerformance.find((t) => t.tlId === user.id) || {
-          tlId: user.id,
-          tlName: user.name || "My Team",
-          teamMembers: allBdmPerformance.filter((b) => b.tlId === user.id || b.bdmId === user.id),
-          teamTotals: aggregateKpis(
-            allBdmPerformance
-              .filter((b) => b.tlId === user.id || b.bdmId === user.id)
-              .map((m) => m.metrics)
-          ),
-        };
-      personalMetrics = computeSingleBdmKpis(user.id);
-    } else {
-      personalMetrics = computeSingleBdmKpis(user.id);
+    if (isSalesTl || scopeInfo.selectedTlId !== "ALL") {
+      const tlIdTarget = scopeInfo.selectedTlId !== "ALL" ? scopeInfo.selectedTlId : user.id;
+      teamPerformance = teamsPerformance.find((t) => t.tlId === tlIdTarget) || {
+        tlId: tlIdTarget,
+        tlName: user.name || "My Team",
+        teamMembers: allBdmPerformance,
+        teamTotals: orgSummary,
+      };
     }
 
-    // =========================================================================
-    // 2. ACCOUNTS DASHBOARD COMPUTATION
-    // =========================================================================
+    const scopedDeals = scopedSet
+      ? allDeals.filter((d) =>
+          getDealOwnerShares(d).some((s) => scopedSet.has(s.employeeId))
+        )
+      : allDeals;
 
-    const totalDealsRevenue = allDeals.reduce(
+    const topServices = buildSalesTopServices({
+      deals: allDeals,
+      allowedEmployeeIds,
+    });
+
+    const leadsByStatus: Record<string, number> = {};
+    for (const l of scopedLeads) {
+      leadsByStatus[l.status] = (leadsByStatus[l.status] || 0) + 1;
+    }
+    const todayIstStr = formatIstDateStr(new Date());
+    let funnelDueTodayCount = 0;
+    let funnelMissedCount = 0;
+    let funnelConvertedCount = 0;
+    let funnelEntriesCount = 0;
+
+    for (const fe of scopedFunnelEntries) {
+      const importedStr = formatIstDateStr(fe.importedAt);
+      const fuStr = fe.followUpDate ? formatIstDateStr(fe.followUpDate) : null;
+      const inRange =
+        (importedStr >= bounds.startDateStr && importedStr <= bounds.endDateStr) ||
+        (fuStr && fuStr >= bounds.startDateStr && fuStr <= bounds.endDateStr);
+      if (inRange) funnelEntriesCount += 1;
+
+      const isClosed = fe.status === "Converted" || fe.status === "Not Interested";
+      if (!isClosed && fuStr === todayIstStr) funnelDueTodayCount += 1;
+      if (!isClosed && fe.isMissedFollowUp) funnelMissedCount += 1;
+      if (fe.status === "Converted" && inRange) funnelConvertedCount += 1;
+    }
+
+    const scopedQuotations = scopedSet
+      ? allQuotations.filter((q) => q.preparedById && scopedSet.has(q.preparedById))
+      : allQuotations;
+
+    const dealsByStage: Record<string, number> = {};
+    for (const d of scopedDeals) {
+      dealsByStage[d.stage] = (dealsByStage[d.stage] || 0) + 1;
+    }
+
+    const salesPipeline: SalesPipelineSummary = {
+      leadsCount: scopedLeads.length,
+      leadsByStatus,
+      prospectRowsCount,
+      funnelEntriesCount,
+      funnelDueTodayCount,
+      funnelMissedCount,
+      funnelConvertedCount,
+      quotationsCount: scopedQuotations.length,
+      quotationsValue: scopedQuotations.reduce(
+        (acc, q) => acc + Number(q.grandTotal || 0),
+        0
+      ),
+      dealsTotalCount: scopedDeals.length,
+      dealsByStage,
+    };
+
+    // 2. ACCOUNTS DASHBOARD COMPUTATION
+    const scopedAccountsDeals =
+      scopeInfo.mode === "OWN" || scopeInfo.mode === "TEAM" ? scopedDeals : allDeals;
+    const scopedAccountsPayments =
+      scopedSet && (scopeInfo.mode === "OWN" || scopeInfo.mode === "TEAM")
+        ? allPayments.filter(
+            (p) =>
+              (p.recordedById && scopedSet.has(p.recordedById)) ||
+              (p.verifiedById && scopedSet.has(p.verifiedById))
+          )
+        : allPayments;
+
+    const totalDealsRevenue = scopedAccountsDeals.reduce(
       (acc, d) => acc + Number(d.totalValue || d.value || 0),
       0
     );
-    const totalDealsReceived = allDeals.reduce(
+    const totalDealsReceived = scopedAccountsDeals.reduce(
       (acc, d) => acc + Number(d.amountReceived || 0),
       0
     );
-    const totalDealsPending = allDeals.reduce(
+    const totalDealsPending = scopedAccountsDeals.reduce(
       (acc, d) => acc + Number(d.amountPending || 0),
       0
     );
-    const totalDealsGst = allDeals.reduce(
+    const totalDealsGst = scopedAccountsDeals.reduce(
       (acc, d) => acc + Number(d.gstAmount || 0),
       0
     );
-    const totalDealsWithoutGst = allDeals.reduce(
+    const totalDealsWithoutGst = scopedAccountsDeals.reduce(
       (acc, d) => acc + Number(d.subTotal || 0),
       0
     );
@@ -485,7 +675,7 @@ export async function getDashboardDataAction(params?: {
     let totalDealsReceivedWithoutGst = 0;
     let totalDealsOutsource = 0;
 
-    for (const d of allDeals) {
+    for (const d of scopedAccountsDeals) {
       for (const s of d.services) {
         totalDealsReceivedGst += Number(s.receivedGst || 0);
         totalDealsReceivedWithoutGst += Number(s.receivedWithoutGst || 0);
@@ -493,11 +683,10 @@ export async function getDashboardDataAction(params?: {
       }
     }
 
-    // Bank entity breakdown (BSPL vs BSAPL)
-    const bsplPayments = allPayments.filter(
+    const bsplPayments = scopedAccountsPayments.filter(
       (p) => p.bankType === SalaryEntity.BSPL
     );
-    const bsaplPayments = allPayments.filter(
+    const bsaplPayments = scopedAccountsPayments.filter(
       (p) => p.bankType === SalaryEntity.BSAPL
     );
 
@@ -521,17 +710,17 @@ export async function getDashboardDataAction(params?: {
       bsaplPayments.map((p) => p.dealId).filter(Boolean)
     ).size;
 
-    const unverifiedList = allPayments.filter(
+    const unverifiedList = scopedAccountsPayments.filter(
       (p) => p.status === PaymentVerificationStatus.UNVERIFIED
     );
-    const verifiedList = allPayments.filter(
+    const verifiedList = scopedAccountsPayments.filter(
       (p) => p.status === PaymentVerificationStatus.VERIFIED
     );
-    const rejectedList = allPayments.filter(
+    const rejectedList = scopedAccountsPayments.filter(
       (p) => p.status === PaymentVerificationStatus.REJECTED
     );
 
-    const recentPayments = allPayments.slice(0, 10).map((p) => ({
+    const recentPayments = scopedAccountsPayments.slice(0, 15).map((p) => ({
       id: p.id,
       receiptNumber: p.receiptNumber,
       amount: Number(p.amount),
@@ -539,8 +728,26 @@ export async function getDashboardDataAction(params?: {
       paymentType: p.paymentType,
       status: p.status,
       clientName: p.client?.name || "Client",
-      date: p.paymentDate.toISOString().split("T")[0],
+      recordedByName: p.recordedBy
+        ? `${p.recordedBy.firstName} ${p.recordedBy.lastName}`.trim()
+        : "Staff",
+      date: formatIstDateStr(p.paymentDate),
     }));
+
+    const pendingBalanceDeals = scopedAccountsDeals
+      .filter((d) => Number(d.amountPending || 0) > 0)
+      .slice(0, 15)
+      .map((d) => ({
+        id: d.id,
+        dealNumber: d.dealNumber || "DEAL",
+        companyName: d.companyName || "Company",
+        contactName: d.contactName || "Client",
+        totalValue: Number(d.totalValue || d.value || 0),
+        amountReceived: Number(d.amountReceived || 0),
+        amountPending: Number(d.amountPending || 0),
+        accountsStatus: d.accountsStatus,
+        bookingDate: formatIstDateStr(d.bookingDate || d.createdAt),
+      }));
 
     const accountsData: AccountsDashboardMetrics = {
       totalRevenue: totalDealsRevenue,
@@ -572,31 +779,87 @@ export async function getDashboardDataAction(params?: {
         (acc, p) => acc + Number(p.amount),
         0
       ),
+      collectionRatePct:
+        totalDealsRevenue > 0
+          ? Math.round((totalDealsReceived / totalDealsRevenue) * 1000) / 10
+          : 0,
+      pendingBalanceDealsCount: scopedAccountsDeals.filter(
+        (d) => Number(d.amountPending || 0) > 0
+      ).length,
+      pendingBalanceDeals,
       recentPayments,
     };
 
-    // =========================================================================
     // 3. LEGAL DASHBOARD COMPUTATION
-    // =========================================================================
+    const scopedNameSet = scopedSet
+      ? new Set(
+          allEmployees
+            .filter((e) => scopedSet.has(e.id))
+            .map((e) => `${e.firstName} ${e.lastName}`.trim().toLowerCase())
+        )
+      : null;
 
-    const dealsPendingReview = allDeals.filter(
+    const legalUniverse = allDeals.filter((d) => {
+      const inLegalStage =
+        d.accountsStatus === "SENT_TO_LEGAL" ||
+        d.accountsStatus === "SENT_TO_OPERATION" ||
+        d.accountsStatus === "QUALITY" ||
+        d.internalLegalStatus !== LegalStatus.PENDING ||
+        Boolean(d.legalDocSenderName || d.legalDocReceiverName);
+      if (!inLegalStage) return false;
+      if (scopedNameSet && (scopeInfo.mode === "OWN" || scopeInfo.mode === "TEAM")) {
+        const sender = (d.legalDocSenderName || "").trim().toLowerCase();
+        const receiver = (d.legalDocReceiverName || "").trim().toLowerCase();
+        return (
+          (sender && scopedNameSet.has(sender)) ||
+          (receiver && scopedNameSet.has(receiver)) ||
+          getDealOwnerShares(d).some((s) => scopedSet!.has(s.employeeId))
+        );
+      }
+      return true;
+    });
+
+    const dealsPendingReview = legalUniverse.filter(
       (d) =>
         d.accountsStatus === "SENT_TO_LEGAL" ||
-        d.internalLegalStatus === LegalStatus.UNDER_REVIEW
+        d.internalLegalStatus === LegalStatus.UNDER_REVIEW ||
+        d.internalLegalStatus === LegalStatus.PENDING
     );
-    const legalDocsSentCount = allDeals.filter(
+    const legalDocsSentCount = legalUniverse.filter(
       (d) => d.legalDocSenderName && d.legalDocSenderName.trim() !== ""
     ).length;
-    const legalDocsReceivedCount = allDeals.filter(
+    const legalDocsReceivedCount = legalUniverse.filter(
       (d) => d.legalDocReceiverName && d.legalDocReceiverName.trim() !== ""
     ).length;
-    const dealsForwardedToOperations = allDeals.filter(
+    const dealsForwardedToOperations = legalUniverse.filter(
       (d) =>
         d.accountsStatus === "SENT_TO_OPERATION" ||
         d.internalLegalStatus === LegalStatus.EXECUTED
     ).length;
+    const onHoldOrRejectedCount = legalUniverse.filter(
+      (d) =>
+        d.internalLegalStatus === LegalStatus.REJECTED ||
+        Boolean(d.legalRemarks && d.legalRemarks.toLowerCase().includes("hold"))
+    ).length;
 
-    const recentLegalDeals = allDeals.slice(0, 10).map((d) => ({
+    const turnaroundDurations: number[] = [];
+    for (const d of legalUniverse) {
+      if (d.legalDocSenderDate && d.legalDocReceiverDate) {
+        const diffDays =
+          (d.legalDocReceiverDate.getTime() - d.legalDocSenderDate.getTime()) /
+          (24 * 60 * 60 * 1000);
+        if (diffDays >= 0 && diffDays <= 365) turnaroundDurations.push(diffDays);
+      }
+    }
+    const avgTurnaroundDays =
+      turnaroundDurations.length > 0
+        ? Math.round(
+            (turnaroundDurations.reduce((a, b) => a + b, 0) / turnaroundDurations.length) *
+              10
+          ) / 10
+        : 0;
+
+    const recentLegalDeals = legalUniverse.slice(0, 15).map((d) => ({
       id: d.id,
       dealNumber: d.dealNumber || "DEAL",
       title: d.title,
@@ -605,112 +868,108 @@ export async function getDashboardDataAction(params?: {
       totalValue: Number(d.totalValue || d.value || 0),
       internalLegalStatus: d.internalLegalStatus,
       accountsStatus: d.accountsStatus,
-      bookingDate: new Date(d.bookingDate || d.createdAt || Date.now()).toISOString().split("T")[0],
+      bookingDate: formatIstDateStr(d.bookingDate || d.createdAt),
+      legalRemarks: d.legalRemarks,
     }));
 
     const legalData: LegalDashboardMetrics = {
+      totalAssignedCount: legalUniverse.length,
       dealsPendingReviewCount: dealsPendingReview.length,
       legalDocsSentCount,
       legalDocsReceivedCount,
       dealsForwardedToOperationsCount: dealsForwardedToOperations,
+      onHoldOrRejectedCount,
+      avgTurnaroundDays,
       recentLegalDeals,
     };
 
-    // =========================================================================
     // 4. OPERATIONS DASHBOARD COMPUTATION
-    // =========================================================================
+    const operationsData = buildOperationsMetrics({
+      operations: allOperations,
+      bounds,
+      allowedEmployeeIds,
+      employeeLookup: allEmployees,
+    });
 
-    const workloadByTeam: Record<
-      string,
-      { total: number; active: number; quality: number; completed: number }
-    > = {
-      "Team Incorporation": { total: 0, active: 0, quality: 0, completed: 0 },
-      "Team Funding": { total: 0, active: 0, quality: 0, completed: 0 },
-      "Team Compliance": { total: 0, active: 0, quality: 0, completed: 0 },
-      "Team Digital Marketing": { total: 0, active: 0, quality: 0, completed: 0 },
-    };
-
-    for (const op of allOperations) {
-      const t = op.teamType || "Team Incorporation";
-      if (!workloadByTeam[t]) {
-        workloadByTeam[t] = { total: 0, active: 0, quality: 0, completed: 0 };
-      }
-      workloadByTeam[t].total += 1;
-      if (op.stage === OperationStage.OPERATION) workloadByTeam[t].active += 1;
-      if (op.stage === OperationStage.QUALITY) workloadByTeam[t].quality += 1;
-      if (op.status === "COMPLETED") workloadByTeam[t].completed += 1;
-    }
-
-    const activeFilesCount = allOperations.filter(
-      (op) => op.stage === OperationStage.OPERATION
-    ).length;
-    const completedFilesCount = allOperations.filter(
-      (op) => op.status === "COMPLETED"
-    ).length;
-    const unassignedQueueCount = allOperations.filter(
-      (op) => !op.assignedTlId || !op.assignedTmId
-    ).length;
-
-    const recentOperations = allOperations.slice(0, 10).map((op) => ({
-      id: op.id,
-      operationNumber: op.operationNumber,
-      dealNumber: op.deal.dealNumber || "DEAL",
-      serviceName: op.serviceName,
-      teamType: op.teamType,
-      stage: op.stage,
-      internalStage: op.internalStage,
-      status: op.status,
-      assignedTlName: op.assignedTl
-        ? `${op.assignedTl.firstName} ${op.assignedTl.lastName}`.trim()
-        : null,
-      assignedTmName: op.assignedTm
-        ? `${op.assignedTm.firstName} ${op.assignedTm.lastName}`.trim()
-        : null,
-    }));
-
-    const operationsData: OperationsDashboardMetrics = {
-      workloadByTeam,
-      activeFilesCount,
-      completedFilesCount,
-      unassignedQueueCount,
-      recentOperations,
-    };
-
-    // =========================================================================
     // 5. QUALITY DASHBOARD COMPUTATION
-    // =========================================================================
+    const scopedOpsForQuality: OperationDrillItem[] =
+      scopeInfo.mode === "OWN" || scopeInfo.mode === "TEAM"
+        ? operationsData.allHandledFiles
+        : allOperations.map((op) => ({
+            id: op.id,
+            operationNumber: op.operationNumber,
+            dealId: op.dealId,
+            dealNumber: op.deal?.dealNumber || "DEAL",
+            companyName: op.deal?.companyName || "Client Company",
+            serviceName: op.serviceName,
+            teamType: normalizeTeamType(op.teamType),
+            stage: op.stage,
+            internalStage: op.internalStage,
+            status: op.status,
+            assignedTlName: op.assignedTl
+              ? `${op.assignedTl.firstName} ${op.assignedTl.lastName}`.trim()
+              : null,
+            assignedTmName: op.assignedTm
+              ? `${op.assignedTm.firstName} ${op.assignedTm.lastName}`.trim()
+              : null,
+            qualityScore: op.qualityScore,
+            updatedAt: op.updatedAt.toISOString(),
+          }));
 
-    const pendingQualityAudit = allOperations.filter(
+    const qualityFiles = scopedOpsForQuality.filter(
+      (op) =>
+        op.stage === OperationStage.QUALITY ||
+        op.status === "COMPLETED" ||
+        op.status === "REJECTED" ||
+        op.qualityScore !== null
+    );
+    const pendingQualityAudit = qualityFiles.filter(
       (op) => op.stage === OperationStage.QUALITY && op.status !== "COMPLETED"
     );
-    const completedQualityAudit = allOperations.filter(
+    const completedQualityAudit = qualityFiles.filter(
       (op) => op.status === "COMPLETED"
     );
-    const dealsInQuality = allDeals.filter(
-      (d) => d.accountsStatus === "QUALITY"
-    );
-
-    const scoredOperations = allOperations.filter(
-      (op) => op.qualityScore !== null
-    );
+    const dealsInQuality = allDeals.filter((d) => d.accountsStatus === "QUALITY");
+    const scoredOperations = qualityFiles.filter((op) => op.qualityScore !== null);
     const averageScore =
       scoredOperations.length > 0
         ? Math.round(
-            (scoredOperations.reduce(
-              (acc, op) => acc + (op.qualityScore || 0),
-              0
-            ) /
+            (scoredOperations.reduce((acc, op) => acc + (op.qualityScore || 0), 0) /
               scoredOperations.length) *
               10
           ) / 10
         : 0;
+    const highQualityCount = qualityFiles.filter((op) => (op.qualityScore || 0) >= 80).length;
+    const returnedForRevisionCount = qualityFiles.filter((op) => op.status === "REJECTED").length;
 
-    const highQualityCount = allOperations.filter(
-      (op) => (op.qualityScore || 0) >= 80
-    ).length;
-    const returnedForRevisionCount = allOperations.filter(
-      (op) => op.status === "REJECTED"
-    ).length;
+    const breakdownByTeamType: QualityDashboardMetrics["breakdownByTeamType"] = {};
+    for (const t of TEAM_TYPES) {
+      breakdownByTeamType[t] = { total: 0, pending: 0, passed: 0, rework: 0, avgScore: 0 };
+    }
+    const scoreAggByTeam = new Map<string, { sum: number; cnt: number }>();
+    for (const op of qualityFiles) {
+      const t = normalizeTeamType(op.teamType);
+      if (!breakdownByTeamType[t]) {
+        breakdownByTeamType[t] = { total: 0, pending: 0, passed: 0, rework: 0, avgScore: 0 };
+      }
+      breakdownByTeamType[t].total += 1;
+      if (op.stage === OperationStage.QUALITY && op.status !== "COMPLETED") {
+        breakdownByTeamType[t].pending += 1;
+      }
+      if (op.status === "COMPLETED") breakdownByTeamType[t].passed += 1;
+      if (op.status === "REJECTED") breakdownByTeamType[t].rework += 1;
+      if (op.qualityScore !== null) {
+        const s = scoreAggByTeam.get(t) || { sum: 0, cnt: 0 };
+        s.sum += op.qualityScore;
+        s.cnt += 1;
+        scoreAggByTeam.set(t, s);
+      }
+    }
+    for (const [t, s] of scoreAggByTeam.entries()) {
+      if (breakdownByTeamType[t] && s.cnt > 0) {
+        breakdownByTeamType[t].avgScore = Math.round((s.sum / s.cnt) * 10) / 10;
+      }
+    }
 
     const recentQualityDeals = allDeals
       .filter((d) => d.accountsStatus === "QUALITY" || d.isQualityPassed)
@@ -722,17 +981,19 @@ export async function getDashboardDataAction(params?: {
         totalValue: Number(d.totalValue || d.value || 0),
         isQualityPassed: d.isQualityPassed,
         qualityRemarks: d.qualityRemarks,
-        updatedAt: d.updatedAt.toISOString().split("T")[0],
+        updatedAt: formatIstDateStr(d.updatedAt),
       }));
 
     const qualityData: QualityDashboardMetrics = {
-      allFilesCount: allOperations.length,
+      allFilesCount: qualityFiles.length,
       pendingAuditCount: pendingQualityAudit.length,
       completedAuditCount: completedQualityAudit.length,
       dealsInQualityCount: dealsInQuality.length,
       averageScore,
       highQualityCount,
       returnedForRevisionCount,
+      breakdownByTeamType,
+      recentQualityOperations: qualityFiles.slice(0, 15),
       recentQualityDeals,
     };
 
@@ -742,12 +1003,21 @@ export async function getDashboardDataAction(params?: {
         userDepartment: user.department || "Sales",
         userSystemRole: systemRole,
         userName: user.name || "Employee",
-        isSuperAdmin,
+        userId: user.id,
+        isSuperAdmin: isAdminOrSuperAdmin,
         isSalesHod,
         isSalesTl,
         isSalesTm,
         selectedMonth,
         selectedYear,
+        dateRange: {
+          range: bounds.effectiveRange,
+          startDate: bounds.startDateStr,
+          endDate: bounds.endDateStr,
+          label: bounds.label,
+          monthsInRange: bounds.monthsInRange.length,
+        },
+        scopeInfo,
         salesData: {
           personalMetrics,
           teamPerformance,
@@ -756,6 +1026,18 @@ export async function getDashboardDataAction(params?: {
             teams: teamsPerformance,
             allBdms: allBdmPerformance,
           },
+          scopedSummary:
+            scopeInfo.mode === "OWN"
+              ? allBdmPerformance.find(
+                  (b) =>
+                    b.bdmId ===
+                    (scopeInfo.selectedEmployeeId !== "ALL"
+                      ? scopeInfo.selectedEmployeeId
+                      : user.id)
+                )?.metrics || personalMetrics
+              : orgSummary,
+          topServices,
+          pipeline: salesPipeline,
           activeBdmsList,
         },
         accountsData,

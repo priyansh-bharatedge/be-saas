@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
+import { requirePermission } from "@/lib/auth/rbac";
 import {
   dealFormSchema,
   DealFormData,
@@ -43,7 +44,10 @@ export async function getDealsAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "deals", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "deals");
     const userDept = user.department?.toLowerCase() || "";
     const isAccountsUser = userDept === "account" || userDept === "accounts" || scope.canManageAll;
     const isLegalUser = userDept === "legal" || scope.canManageAll;
@@ -299,7 +303,10 @@ export async function createDealAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "deals", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "deals");
     const userDept = (user.department || "").toLowerCase();
     const isLegalOrAdmin =
       userDept.includes("legal") ||
@@ -639,6 +646,9 @@ export async function updateDealAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "deals", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const existing = await db.deal.findUnique({
       where: { id: dealId },
@@ -1001,6 +1011,9 @@ export async function sendDealToAccountsAction(dealId: string): Promise<ActionRe
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "deals", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const deal = await db.deal.findUnique({
       where: { id: dealId },
       include: { services: true, client: true },
@@ -1076,6 +1089,9 @@ export async function verifyDealByAccountsAction(dealId: string): Promise<Action
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "deals", "canApprove");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const deal = await db.deal.findUnique({
       where: { id: dealId },
       include: { assignedEmployee: true },
@@ -1123,6 +1139,9 @@ export async function sendDealToLegalAction(dealId: string): Promise<ActionResul
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "deals", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const deal = await db.deal.findUnique({
       where: { id: dealId },
@@ -1211,6 +1230,9 @@ export async function sendDealToOperationAction(dealId: string): Promise<ActionR
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "CRM", "deals", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const deal = await db.deal.findUnique({
       where: { id: dealId },
       include: { services: true },
@@ -1248,6 +1270,9 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "deals", "canDelete");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const deal = await db.deal.findUnique({ where: { id: dealId } });
     if (!deal) return { success: false, error: "Deal not found." };

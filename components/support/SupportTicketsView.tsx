@@ -36,6 +36,8 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 
 interface TicketItem {
   id: string;
@@ -85,6 +87,9 @@ interface Props {
 }
 
 export default function SupportTicketsView({ initialTickets, total, userScope }: Props) {
+  const { can } = usePermissions();
+  const canCreateTicket = can("SUPPORT", "tickets", "canCreate");
+  const canEditTicket = can("SUPPORT", "tickets", "canEdit");
   const [tickets, setTickets] = useState<TicketItem[]>(initialTickets);
   const [totalCount, setTotalCount] = useState(total);
   const [isLoading, setIsLoading] = useState(false);
@@ -217,6 +222,7 @@ export default function SupportTicketsView({ initialTickets, total, userScope }:
   };
 
   return (
+    <PermissionGuard product="SUPPORT" moduleKey="tickets">
     <div className="space-y-6">
       {/* Search and Filters Bar */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 p-3 rounded-xl bg-white/70 dark:bg-slate-900/70 backdrop-blur-md border border-white/40 dark:border-slate-800 shadow-sm">
@@ -294,14 +300,16 @@ export default function SupportTicketsView({ initialTickets, total, userScope }:
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
           </Button>
 
-          <Button
-            size="sm"
-            onClick={() => setCreateOpen(true)}
-            className="h-8 text-xs bg-[#F0944D] hover:bg-[#F0944D]/90 text-white"
-          >
-            <Plus className="w-3.5 h-3.5 mr-1" />
-            New Ticket
-          </Button>
+          {canCreateTicket && (
+            <Button
+              size="sm"
+              onClick={() => setCreateOpen(true)}
+              className="h-8 text-xs bg-[#F0944D] hover:bg-[#F0944D]/90 text-white"
+            >
+              <Plus className="w-3.5 h-3.5 mr-1" />
+              New Ticket
+            </Button>
+          )}
         </div>
       </div>
 
@@ -380,8 +388,9 @@ export default function SupportTicketsView({ initialTickets, total, userScope }:
 
                     <select
                       value={ticket.status}
+                      disabled={!canEditTicket}
                       onChange={(e) => handleStatusChange(ticket.id, e.target.value as TicketStatus)}
-                      className="h-7 text-xs px-2 rounded border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-800 dark:text-slate-200"
+                      className="h-7 text-xs px-2 rounded border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 text-slate-800 dark:text-slate-200 disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {Object.values(TicketStatus).map((s) => (
                         <option key={s} value={s}>{s.replace("_", " ")}</option>
@@ -507,5 +516,6 @@ export default function SupportTicketsView({ initialTickets, total, userScope }:
         </DialogContent>
       </Dialog>
     </div>
+    </PermissionGuard>
   );
 }

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, requirePermission } from "@/lib/auth/rbac";
 import {
   PayrollPaymentStatus,
   NotificationType,
@@ -286,6 +286,9 @@ export async function updatePayrollConfigAction(input: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "HRMS", "payroll", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const scope = await getScopeFilter(user, "hrms");
     if (!scope.isHrAdmin && !scope.isSuperAdmin) {
       return { success: false, error: "Access Denied." };
@@ -374,6 +377,9 @@ export async function generateMonthlyPayrollAction(input: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "HRMS", "payroll", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const scope = await getScopeFilter(user, "hrms");
     if (!scope.isHrAdmin && !scope.isSuperAdmin) {
       return { success: false, error: "Access Denied." };
@@ -408,6 +414,9 @@ export async function updatePayrollStatusAction(input: {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "HRMS", "payroll", "canApprove");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getScopeFilter(user, "hrms");
     if (!scope.isHrAdmin && !scope.isSuperAdmin) {

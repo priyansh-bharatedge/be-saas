@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, requirePermission } from "@/lib/auth/rbac";
 import {
   ReimbursementCategory,
   ReimbursementStatus,
@@ -44,6 +44,9 @@ export async function createReimbursementAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "HRMS", "reimbursements", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const employee = await db.employee.findUnique({
       where: { id: user.id },
@@ -248,6 +251,9 @@ export async function reviewReimbursementAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "HRMS", "reimbursements", "canApprove");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getScopeFilter(user, "hrms");
     if (!scope.isHrAdmin && !scope.isSuperAdmin && !scope.isHod) {

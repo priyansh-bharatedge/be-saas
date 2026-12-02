@@ -166,6 +166,7 @@ interface ExecutiveBentoGridProps {
   onSelectSubordinate: (member: BentoRosterMember) => void;
   onFilterChange?: (params: { range: string; from?: string; to?: string }) => void;
   onRefresh?: () => void;
+  searchQuery?: string;
 }
 
 export function ExecutiveBentoGrid({
@@ -174,6 +175,7 @@ export function ExecutiveBentoGrid({
   onSelectSubordinate,
   onFilterChange,
   onRefresh,
+  searchQuery = "",
 }: ExecutiveBentoGridProps) {
   // Telemetry Popups State (Reference Images 3 & 4: Self Telemetry vs Team Roll-Up)
   const [selectedIndividual, setSelectedIndividual] = useState<IndividualTelemetryData | null>(null);
@@ -206,19 +208,24 @@ export function ExecutiveBentoGrid({
       : null;
 
   const activeHOD =
-    (selection.tier === "hod" || selection.tier === "tl" || selection.tier === "tm") &&
-      activeBranch
-      ? activeBranch.hods.find((h) => h.id === selection.hodId)
+    selection.tier === "hod" || selection.tier === "tl" || selection.tier === "tm"
+      ? (activeBranch?.hods || data.company.hods || data.branches.flatMap((b) => b.hods)).find(
+          (h) => h.id === selection.hodId
+        ) || null
       : null;
 
   const activeTL =
     (selection.tier === "tl" || selection.tier === "tm") && activeHOD
-      ? activeHOD.teamLeaders.find((t) => t.id === selection.tlId)
+      ? activeHOD.teamLeaders.find((t) => t.id === selection.tlId) || null
       : null;
 
   const activeTM =
-    selection.tier === "tm" && activeTL
-      ? activeTL.teamMembers.find((m) => m.id === selection.tmId)
+    selection.tier === "tm"
+      ? activeTL?.teamMembers.find((m) => m.id === selection.tmId) ||
+        [...(activeHOD?.directMembers || []), ...(activeHOD?.unassignedMembers || [])].find(
+          (m) => m.id === selection.tmId
+        ) ||
+        null
       : null;
 
   // Resolve current active metrics
@@ -441,6 +448,7 @@ export function ExecutiveBentoGrid({
     monthlyCalls: h.monthlyCalls,
     monthlyTalkTimeMinutes: h.monthlyTalkTimeMinutes,
     details: h.details,
+    departmentTelemetry: h.departmentTelemetry,
   });
 
   const hodToTeamRollUp = (h: BentoHODData): TeamRollUpData => ({
@@ -462,18 +470,32 @@ export function ExecutiveBentoGrid({
     dailyTalkTimeMinutes: h.dailyTalkTimeMinutes,
     monthlyCalls: h.monthlyCalls,
     monthlyTalkTimeMinutes: h.monthlyTalkTimeMinutes,
-    subordinates: h.teamLeaders.map((tl) => ({
-      id: tl.id,
-      name: tl.name,
-      designation: tl.designation,
-      tier: "TL" as const,
-      bookedRevenue: tl.teamBookedRevenue,
-      targetAmount: tl.teamTargetAmount,
-      attainmentRate: tl.teamAttainmentRate,
-      attendanceStatus: tl.attendanceStatus,
-      isOnline: tl.isOnline,
-      dealsClosedCount: tl.teamDealsClosedCount,
-    })),
+    subordinates: [
+      ...h.teamLeaders.map((tl) => ({
+        id: tl.id,
+        name: tl.name,
+        designation: tl.designation,
+        tier: "TL" as const,
+        bookedRevenue: tl.teamBookedRevenue,
+        targetAmount: tl.teamTargetAmount,
+        attainmentRate: tl.teamAttainmentRate,
+        attendanceStatus: tl.attendanceStatus,
+        isOnline: tl.isOnline,
+        dealsClosedCount: tl.teamDealsClosedCount,
+      })),
+      ...[...(h.directMembers || []), ...(h.unassignedMembers || [])].map((m) => ({
+        id: m.id,
+        name: m.name,
+        designation: m.designation,
+        tier: "TM" as const,
+        bookedRevenue: m.bookedRevenue,
+        targetAmount: m.targetAmount,
+        attainmentRate: m.attainmentRate,
+        attendanceStatus: m.attendanceStatus,
+        isOnline: m.isOnline,
+        dealsClosedCount: m.dealsClosedCount,
+      })),
+    ],
   });
 
   const tlToIndividualTelemetry = (tl: BentoTLData): IndividualTelemetryData => ({
@@ -502,6 +524,7 @@ export function ExecutiveBentoGrid({
     monthlyCalls: tl.monthlyCalls,
     monthlyTalkTimeMinutes: tl.monthlyTalkTimeMinutes,
     details: tl.details,
+    departmentTelemetry: tl.departmentTelemetry,
   });
 
   const tlToTeamRollUp = (tl: BentoTLData): TeamRollUpData => ({
@@ -562,6 +585,7 @@ export function ExecutiveBentoGrid({
     monthlyTalkTimeMinutes: tm.monthlyTalkTimeMinutes,
     details: tm.details,
     activeDealsChecklist: tm.activeDealsChecklist,
+    departmentTelemetry: tm.departmentTelemetry,
   });
 
   const hodToRosterMember = (h: BentoHODData): BentoRosterMember => ({
@@ -893,375 +917,568 @@ export function ExecutiveBentoGrid({
                 ))
               )
             ) : (
-              /* Progressive Tree: Branch -> HOD -> TL -> TM (Full-Width Clean Layout) */
+              /* Progressive Tree: Department -> HOD -> TL -> TM (+ Direct / Unassigned) */
               (() => {
-                const displayHODs =
+                const rawHODs =
                   selection.tier !== "all" && activeBranch
                     ? activeBranch.hods
-                    : data.branches.flatMap((b) => b.hods);
+                    : data.company.hods || data.branches.flatMap((b) => b.hods);
 
-                if (displayHODs.length === 0) {
+                const q = searchQuery.trim().toLowerCase();
+                const matchesQuery = (fields: Array<string | undefined | null>) =>
+                  !q || fields.some((f) => (f || "").toLowerCase().includes(q));
+
+                const renderMemberRow = (tm: BentoTMData, keyPrefix: string) => {
+                  const tmFormattedName = toTitleCase(tm.name);
+                  const tmAttainment = tm.attainmentRate;
+                  return (
+                    <div key={`${keyPrefix}-${tm.id}`} className="relative">
+                      {/* Curved L-connector from Spine to TM Row */}
+                      <div className="absolute -left-6 sm:-left-10 top-4 w-5 sm:w-8 h-4 border-b-2 border-l-2 border-slate-300/80 rounded-bl-xl pointer-events-none" />
+
+                      {/* TM Row (Soft Sky/Mint Frosted Tint with Sky/Emerald Left Accent Bar) */}
+                      <div
+                        onClick={() => setSelectedIndividual(tmToIndividualTelemetry(tm))}
+                        className="p-2.5 sm:p-3 rounded-xl bg-gradient-to-r from-sky-50/80 via-white/90 to-emerald-50/45 border border-sky-200/70 border-l-[3px] border-l-sky-500 shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex items-center justify-between gap-3 cursor-pointer group/tm"
+                        title="Click to view Individual Telemetry"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="w-6 h-6 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center group-hover/tm:bg-sky-500 group-hover/tm:text-white transition-all shrink-0 border border-slate-200/80">
+                            <User className="w-3 h-3" />
+                          </div>
+
+                          <RosterAvatar
+                            name={tmFormattedName}
+                            id={tm.id}
+                            avatarUrl={tm.avatarUrl}
+                            attendanceStatus={tm.attendanceStatus}
+                            size="sm"
+                          />
+
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 group-hover/tm:text-sky-700 transition-colors">
+                              <span>{tmFormattedName}</span>
+                              <span className="text-[8px] px-1.5 py-0.2 rounded-full bg-sky-100 text-sky-800 font-extrabold uppercase border border-sky-300 shrink-0">
+                                TM
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {tm.designation} • {tm.branch}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0 min-w-[85px] sm:min-w-[95px]">
+                          <div className="text-xs font-black text-slate-900 leading-tight">
+                            {formatCompactINR(tm.bookedRevenue)}
+                          </div>
+                          <div className="text-[9px] font-bold text-emerald-600 mt-0.5">
+                            {tm.dealsClosedCount} Won • {tmAttainment}%
+                          </div>
+                          {/* Inline Attainment Micro-Bar */}
+                          <div className="w-16 sm:w-20 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
+                            <div
+                              className={cn(
+                                "h-full rounded-full transition-all duration-700",
+                                tmAttainment >= 100
+                                  ? "bg-emerald-500"
+                                  : tmAttainment >= 50
+                                    ? "bg-emerald-400"
+                                    : tmAttainment >= 20
+                                      ? "bg-amber-500"
+                                      : tmAttainment > 0
+                                        ? "bg-[#E86C2C]"
+                                        : "bg-slate-200"
+                              )}
+                              style={{
+                                width: `${Math.min(100, Math.max(tmAttainment > 0 ? 8 : 0, tmAttainment))}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                };
+
+                // Filter HODs, TLs, and TMs by top searchQuery and remember which branches auto-expand
+                const filteredEntries = rawHODs
+                  .map((hod) => {
+                    const hodMatchesSelf = matchesQuery([
+                      hod.name,
+                      hod.designation,
+                      hod.department,
+                      hod.branch,
+                      hod.systemRole,
+                    ]);
+
+                    const filteredTls = hod.teamLeaders
+                      .map((tl) => {
+                        const tlMatchesSelf = matchesQuery([
+                          tl.name,
+                          tl.designation,
+                          tl.department,
+                          tl.branch,
+                          tl.systemRole,
+                        ]);
+                        const matchedMembers =
+                          !q || hodMatchesSelf || tlMatchesSelf
+                            ? tl.teamMembers
+                            : tl.teamMembers.filter((tm) =>
+                                matchesQuery([
+                                  tm.name,
+                                  tm.designation,
+                                  tm.department,
+                                  tm.branch,
+                                  tm.systemRole,
+                                ])
+                              );
+
+                        if (
+                          !q ||
+                          hodMatchesSelf ||
+                          tlMatchesSelf ||
+                          matchedMembers.length > 0
+                        ) {
+                          return {
+                            tl,
+                            members: matchedMembers,
+                            hasMemberMatch: Boolean(q) && matchedMembers.length > 0 && !tlMatchesSelf,
+                          };
+                        }
+                        return null;
+                      })
+                      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+                    const rawDirect = hod.directMembers || [];
+                    const filteredDirect =
+                      !q || hodMatchesSelf
+                        ? rawDirect
+                        : rawDirect.filter((m) =>
+                            matchesQuery([m.name, m.designation, m.department, m.branch, m.systemRole])
+                          );
+
+                    const rawUnassigned = hod.unassignedMembers || [];
+                    const filteredUnassigned =
+                      !q || hodMatchesSelf
+                        ? rawUnassigned
+                        : rawUnassigned.filter((m) =>
+                            matchesQuery([m.name, m.designation, m.department, m.branch, m.systemRole])
+                          );
+
+                    const hasChildMatch =
+                      Boolean(q) &&
+                      (filteredTls.length > 0 ||
+                        filteredDirect.length > 0 ||
+                        filteredUnassigned.length > 0);
+
+                    if (!q || hodMatchesSelf || hasChildMatch) {
+                      return {
+                        hod,
+                        filteredTls,
+                        filteredDirect,
+                        filteredUnassigned,
+                        autoExpandHod: Boolean(q) && hasChildMatch,
+                      };
+                    }
+                    return null;
+                  })
+                  .filter((x): x is NonNullable<typeof x> => x !== null);
+
+                if (filteredEntries.length === 0) {
                   return (
                     <div className="text-center py-10 text-xs text-slate-400">
-                      No department heads registered for this branch.
+                      {q
+                        ? `No employees or teams match "${searchQuery}".`
+                        : "No active departments registered for this branch."}
                     </div>
                   );
                 }
 
-                return displayHODs.map((hod) => {
-                  const isHODExpanded = expandedNodes.has(hod.id);
-                  const hodFormattedName = toTitleCase(hod.name);
-                  const hodAttainment = hod.teamAttainmentRate;
+                // Group filtered HODs cleanly by Department
+                const deptGroups: Array<{
+                  department: string;
+                  items: typeof filteredEntries;
+                  totalStaff: number;
+                  onlineStaff: number;
+                }> = [];
+                const deptGroupMap = new Map<string, (typeof deptGroups)[number]>();
 
-                  return (
-                    <div key={hod.id} className="space-y-2.5">
-                      {/* HOD Row (Soft Lavender/Indigo Frosted Tint with Violet Left Accent Bar) */}
-                      <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-violet-50/85 via-white/90 to-indigo-50/50 border border-violet-200/70 border-l-[3px] border-l-violet-600 shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group/hod">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          {/* Circular White Action Button (Self Telemetry Trigger) */}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedIndividual(hodToIndividualTelemetry(hod));
-                            }}
-                            title="View Personal Telemetry"
-                            className="w-8 h-8 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center hover:bg-violet-600 hover:text-white transition-all shrink-0 cursor-pointer group-hover/hod:scale-105 border border-slate-200/80"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
+                for (const entry of filteredEntries) {
+                  const deptName = entry.hod.department || "General";
+                  let grp = deptGroupMap.get(deptName);
+                  if (!grp) {
+                    grp = {
+                      department: deptName,
+                      items: [],
+                      totalStaff: 0,
+                      onlineStaff: 0,
+                    };
+                    deptGroupMap.set(deptName, grp);
+                    deptGroups.push(grp);
+                  }
+                  grp.items.push(entry);
+                  grp.totalStaff += entry.hod.teamTotalStaffCount;
+                  grp.onlineStaff += entry.hod.teamActiveStaffCount;
+                }
 
-                          {/* Monogram Gradient Avatar / Real Photo with Glowing Live Attendance Ring */}
-                          <div
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedIndividual(hodToIndividualTelemetry(hod));
-                            }}
-                            className="cursor-pointer shrink-0"
-                            title="View Personal Telemetry"
-                          >
-                            <RosterAvatar
-                              name={hodFormattedName}
-                              id={hod.id}
-                              avatarUrl={hod.avatarUrl}
-                              attendanceStatus={hod.attendanceStatus}
-                              size="md"
-                            />
-                          </div>
-
-                          {/* Name & Role (Title Case, Full Text, Zero Truncation) */}
-                          <div
-                            onClick={() => onSelectSubordinate(hodToRosterMember(hod))}
-                            className="min-w-0 cursor-pointer group/title flex-1"
-                            title="Drill into Bento Grid"
-                          >
-                            <div className="text-sm font-bold text-slate-900 flex items-center gap-2 group-hover/title:text-violet-700 transition-colors">
-                              <span className="font-extrabold">{hodFormattedName}</span>
-                              <span className="text-[8px] px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 border border-violet-300 font-extrabold uppercase shrink-0">
-                                HOD
-                              </span>
-                            </div>
-                            <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1.5 flex-wrap">
-                              <span>{hod.designation}</span>
-                              <span className="text-slate-300">•</span>
-                              <span className="text-slate-600 font-semibold">{hod.branch}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Right Controls: Team Button + Revenue + Inline Attainment Micro-Bar + Expand Chevron */}
-                        <div className="flex items-center gap-3 sm:gap-4 shrink-0 sm:self-center">
-                          {/* Team Roll-Up Trigger */}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedTeam(hodToTeamRollUp(hod));
-                            }}
-                            title="View Team Roll-Up Telemetry"
-                            className="px-3.5 py-1.5 rounded-full bg-orange-50/90 hover:bg-[#E86C2C] text-xs font-bold text-orange-800 hover:text-white border border-orange-200/80 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
-                          >
-                            <Users className="w-3.5 h-3.5 text-[#E86C2C] group-hover:text-white" />
-                            <span>Team ({hod.teamLeaders.length})</span>
-                          </button>
-
-                          {/* Revenue & Attainment with Slim 4px Inline Micro-Bar */}
-                          <div className="text-right min-w-[96px] sm:min-w-[105px]">
-                            <div className="text-sm font-black text-slate-900 leading-tight">
-                              {formatCompactINR(hod.teamBookedRevenue)}
-                            </div>
-                            <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
-                              {hodAttainment}% Target
-                            </div>
-                            {/* Inline Attainment Micro-Bar */}
-                            <div className="w-20 sm:w-24 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full transition-all duration-700",
-                                  hodAttainment >= 100
-                                    ? "bg-emerald-500"
-                                    : hodAttainment >= 50
-                                      ? "bg-emerald-400"
-                                      : hodAttainment >= 20
-                                        ? "bg-amber-500"
-                                        : hodAttainment > 0
-                                          ? "bg-[#E86C2C]"
-                                          : "bg-slate-200"
-                                )}
-                                style={{
-                                  width: `${Math.min(100, Math.max(hodAttainment > 0 ? 8 : 0, hodAttainment))}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Expand / Collapse Chevron */}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleNode(hod.id);
-                            }}
-                            title={isHODExpanded ? "Collapse Team Leads" : "Expand Team Leads"}
-                            className="w-7 h-7 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-                          >
-                            <ChevronDown
-                              className={cn(
-                                "w-4 h-4 transition-transform duration-200",
-                                isHODExpanded && "rotate-180 text-slate-900"
-                              )}
-                            />
-                          </button>
-                        </div>
+                return deptGroups.map((deptGrp) => (
+                  <div key={deptGrp.department} className="space-y-3">
+                    {/* Department Banner Pill */}
+                    <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-900/[0.04] border border-slate-200/70">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-[#E86C2C]" />
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-700">
+                          {deptGrp.department} Department
+                        </span>
                       </div>
+                      <span className="text-[10px] font-bold text-slate-500">
+                        {deptGrp.onlineStaff} / {deptGrp.totalStaff} Online
+                      </span>
+                    </div>
 
-                      {/* When HOD is expanded: render reporting Team Leads with Curved Org-Tree Connectors */}
-                      {isHODExpanded && (
-                        <div className="relative pl-6 sm:pl-10 ml-4 sm:ml-5 space-y-3 pt-2 pb-1">
-                          {/* Continuous Tree Spine */}
-                          <div className="absolute left-0 top-0 bottom-4 w-0.5 bg-gradient-to-b from-violet-400/80 via-violet-300/50 to-transparent" />
+                    {deptGrp.items.map(({ hod, filteredTls, filteredDirect, filteredUnassigned, autoExpandHod }) => {
+                      const isHODExpanded = autoExpandHod || expandedNodes.has(hod.id);
+                      const hodFormattedName = toTitleCase(hod.name);
+                      const hodAttainment = hod.teamAttainmentRate;
+                      const totalSubordinates =
+                        hod.subordinateCount ??
+                        Math.max(
+                          0,
+                          hod.teamTotalStaffCount - (hod.isSyntheticDeptNode ? 0 : 1)
+                        );
+                      const unassignedGroupId = `unassigned-${hod.id}`;
+                      const isUnassignedExpanded =
+                        (Boolean(q) && filteredUnassigned.length > 0) ||
+                        expandedNodes.has(unassignedGroupId);
 
-                          {hod.teamLeaders.length === 0 ? (
-                            <div className="text-xs text-slate-400 italic py-2 pl-2">
-                              No direct reporting Team Leads under this HOD.
+                      return (
+                        <div key={hod.id} className="space-y-2.5">
+                          {/* HOD Row (Soft Lavender/Indigo Frosted Tint with Violet Left Accent Bar) */}
+                          <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-violet-50/85 via-white/90 to-indigo-50/50 border border-violet-200/70 border-l-[3px] border-l-violet-600 shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group/hod">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              {/* Circular White Action Button (Self Telemetry Trigger) */}
+                              {!hod.isSyntheticDeptNode && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedIndividual(hodToIndividualTelemetry(hod));
+                                  }}
+                                  title="View Personal Telemetry"
+                                  className="w-8 h-8 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center hover:bg-violet-600 hover:text-white transition-all shrink-0 cursor-pointer group-hover/hod:scale-105 border border-slate-200/80"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                              )}
+
+                              {/* Monogram Gradient Avatar / Real Photo with Glowing Live Attendance Ring */}
+                              <div
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!hod.isSyntheticDeptNode) {
+                                    setSelectedIndividual(hodToIndividualTelemetry(hod));
+                                  } else {
+                                    toggleNode(hod.id);
+                                  }
+                                }}
+                                className="cursor-pointer shrink-0"
+                                title={hod.isSyntheticDeptNode ? "Expand Department Staff" : "View Personal Telemetry"}
+                              >
+                                <RosterAvatar
+                                  name={hodFormattedName}
+                                  id={hod.id}
+                                  avatarUrl={hod.avatarUrl}
+                                  attendanceStatus={hod.attendanceStatus}
+                                  size="md"
+                                />
+                              </div>
+
+                              {/* Name & Role (Title Case, Full Text, Zero Truncation) */}
+                              <div
+                                onClick={() => {
+                                  if (!hod.isSyntheticDeptNode) {
+                                    onSelectSubordinate(hodToRosterMember(hod));
+                                  } else {
+                                    toggleNode(hod.id);
+                                  }
+                                }}
+                                className="min-w-0 cursor-pointer group/title flex-1"
+                                title={hod.isSyntheticDeptNode ? "Expand Department Team" : "Drill into Bento Grid"}
+                              >
+                                <div className="text-sm font-bold text-slate-900 flex items-center gap-2 flex-wrap group-hover/title:text-violet-700 transition-colors">
+                                  <span className="font-extrabold">{hodFormattedName}</span>
+                                  <span className="text-[8px] px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 border border-violet-300 font-extrabold uppercase shrink-0">
+                                    {hod.isSyntheticDeptNode
+                                      ? "DEPT LEAD"
+                                      : hod.systemRole === "HR_ADMIN"
+                                        ? "HR ADMIN"
+                                        : "HOD"}
+                                  </span>
+                                  <span className="text-[8px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 font-bold uppercase shrink-0">
+                                    {hod.department}
+                                  </span>
+                                </div>
+                                <div className="text-xs text-slate-500 font-medium mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                  <span>{hod.designation}</span>
+                                  <span className="text-slate-300">•</span>
+                                  <span className="text-slate-600 font-semibold">{hod.branch}</span>
+                                </div>
+                              </div>
                             </div>
-                          ) : (
-                            hod.teamLeaders.map((tl) => {
-                              const isTLExpanded = expandedNodes.has(tl.id);
-                              const tlFormattedName = toTitleCase(tl.name);
-                              const tlAttainment = tl.teamAttainmentRate;
 
-                              return (
-                                <div key={tl.id} className="relative space-y-2">
-                                  {/* Curved L-connector from HOD Spine to TL Row */}
-                                  <div className="absolute -left-6 sm:-left-10 top-5 w-5 sm:w-8 h-4 border-b-2 border-l-2 border-slate-300/80 rounded-bl-xl pointer-events-none" />
+                            {/* Right Controls: Team Button + Revenue + Inline Attainment Micro-Bar + Expand Chevron */}
+                            <div className="flex items-center gap-3 sm:gap-4 shrink-0 sm:self-center">
+                              {/* Team Roll-Up Trigger */}
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedTeam(hodToTeamRollUp(hod));
+                                }}
+                                title="View Team Roll-Up Telemetry"
+                                className="px-3.5 py-1.5 rounded-full bg-orange-50/90 hover:bg-[#E86C2C] text-xs font-bold text-orange-800 hover:text-white border border-orange-200/80 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                              >
+                                <Users className="w-3.5 h-3.5 text-[#E86C2C] group-hover:text-white" />
+                                <span>Team ({totalSubordinates})</span>
+                              </button>
 
-                                  {/* TL Row (Soft Warm Amber/Peach Frosted Tint with Burnt Orange Left Accent Bar) */}
-                                  <div className="p-3 rounded-2xl bg-gradient-to-r from-amber-50/80 via-white/90 to-orange-50/45 border border-amber-200/70 border-l-[3px] border-l-[#E86C2C] shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 group/tl">
-                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                      {/* TL Self Button */}
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setSelectedIndividual(tlToIndividualTelemetry(tl));
-                                        }}
-                                        title="View TL Individual Telemetry"
-                                        className="w-7 h-7 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center hover:bg-[#E86C2C] hover:text-white transition-all shrink-0 cursor-pointer border border-slate-200/80"
-                                      >
-                                        <Eye className="w-3.5 h-3.5" />
-                                      </button>
+                              {/* Revenue & Attainment with Slim 4px Inline Micro-Bar */}
+                              <div className="text-right min-w-[96px] sm:min-w-[105px]">
+                                <div className="text-sm font-black text-slate-900 leading-tight">
+                                  {formatCompactINR(hod.teamBookedRevenue)}
+                                </div>
+                                <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                                  {hodAttainment}% Target
+                                </div>
+                                {/* Inline Attainment Micro-Bar */}
+                                <div className="w-20 sm:w-24 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
+                                  <div
+                                    className={cn(
+                                      "h-full rounded-full transition-all duration-700",
+                                      hodAttainment >= 100
+                                        ? "bg-emerald-500"
+                                        : hodAttainment >= 50
+                                          ? "bg-emerald-400"
+                                          : hodAttainment >= 20
+                                            ? "bg-amber-500"
+                                            : hodAttainment > 0
+                                              ? "bg-[#E86C2C]"
+                                              : "bg-slate-200"
+                                    )}
+                                    style={{
+                                      width: `${Math.min(100, Math.max(hodAttainment > 0 ? 8 : 0, hodAttainment))}%`,
+                                    }}
+                                  />
+                                </div>
+                              </div>
 
-                                      {/* Monogram Gradient Avatar / Real Photo with Glowing Live Attendance Ring */}
-                                      <div
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setSelectedIndividual(tlToIndividualTelemetry(tl));
-                                        }}
-                                        className="cursor-pointer shrink-0"
-                                        title="View TL Individual Telemetry"
-                                      >
-                                        <RosterAvatar
-                                          name={tlFormattedName}
-                                          id={tl.id}
-                                          avatarUrl={tl.avatarUrl}
-                                          attendanceStatus={tl.attendanceStatus}
-                                          size="sm"
-                                        />
-                                      </div>
+                              {/* Expand / Collapse Chevron */}
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleNode(hod.id);
+                                }}
+                                title={isHODExpanded ? "Collapse Team Leads" : "Expand Team Leads"}
+                                className="w-7 h-7 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                              >
+                                <ChevronDown
+                                  className={cn(
+                                    "w-4 h-4 transition-transform duration-200",
+                                    isHODExpanded && "rotate-180 text-slate-900"
+                                  )}
+                                />
+                              </button>
+                            </div>
+                          </div>
 
-                                      {/* TL Name & Title */}
-                                      <div
-                                        onClick={() => onSelectSubordinate(tlToRosterMember(tl))}
-                                        className="min-w-0 cursor-pointer group/title flex-1"
-                                        title="Drill into Bento Grid"
-                                      >
-                                        <div className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5 group-hover/title:text-[#E86C2C] transition-colors">
-                                          <span>{tlFormattedName}</span>
-                                          <span className="text-[7px] px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-900 font-extrabold uppercase border border-amber-300 shrink-0">
-                                            TL
-                                          </span>
+                          {/* When HOD is expanded: render TLs, direct reports & collapsible Unassigned group */}
+                          {isHODExpanded && (
+                            <div className="relative pl-6 sm:pl-10 ml-4 sm:ml-5 space-y-3 pt-2 pb-1">
+                              {/* Continuous Tree Spine */}
+                              <div className="absolute left-0 top-0 bottom-4 w-0.5 bg-gradient-to-b from-violet-400/80 via-violet-300/50 to-transparent" />
+
+                              {filteredTls.length === 0 &&
+                              filteredDirect.length === 0 &&
+                              filteredUnassigned.length === 0 ? (
+                                <div className="text-xs text-slate-400 italic py-2 pl-2">
+                                  No direct reporting staff under this HOD.
+                                </div>
+                              ) : (
+                                <>
+                                  {filteredTls.map(({ tl, members, hasMemberMatch }) => {
+                                    const isTLExpanded = hasMemberMatch || expandedNodes.has(tl.id);
+                                    const tlFormattedName = toTitleCase(tl.name);
+                                    const tlAttainment = tl.teamAttainmentRate;
+
+                                    return (
+                                      <div key={tl.id} className="relative space-y-2">
+                                        {/* Curved L-connector from HOD Spine to TL Row */}
+                                        <div className="absolute -left-6 sm:-left-10 top-5 w-5 sm:w-8 h-4 border-b-2 border-l-2 border-slate-300/80 rounded-bl-xl pointer-events-none" />
+
+                                        {/* TL Row */}
+                                        <div className="p-3 rounded-2xl bg-gradient-to-r from-amber-50/80 via-white/90 to-orange-50/45 border border-amber-200/70 border-l-[3px] border-l-[#E86C2C] shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 group/tl">
+                                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                            <button
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSelectedIndividual(tlToIndividualTelemetry(tl));
+                                              }}
+                                              title="View TL Individual Telemetry"
+                                              className="w-7 h-7 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center hover:bg-[#E86C2C] hover:text-white transition-all shrink-0 cursor-pointer border border-slate-200/80"
+                                            >
+                                              <Eye className="w-3.5 h-3.5" />
+                                            </button>
+
+                                            <div
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSelectedIndividual(tlToIndividualTelemetry(tl));
+                                              }}
+                                              className="cursor-pointer shrink-0"
+                                              title="View TL Individual Telemetry"
+                                            >
+                                              <RosterAvatar
+                                                name={tlFormattedName}
+                                                id={tl.id}
+                                                avatarUrl={tl.avatarUrl}
+                                                attendanceStatus={tl.attendanceStatus}
+                                                size="sm"
+                                              />
+                                            </div>
+
+                                            <div
+                                              onClick={() => onSelectSubordinate(tlToRosterMember(tl))}
+                                              className="min-w-0 cursor-pointer group/title flex-1"
+                                              title="Drill into Bento Grid"
+                                            >
+                                              <div className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-1.5 group-hover/title:text-[#E86C2C] transition-colors">
+                                                <span>{tlFormattedName}</span>
+                                                <span className="text-[7px] px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-900 font-extrabold uppercase border border-amber-300 shrink-0">
+                                                  TL
+                                                </span>
+                                              </div>
+                                              <div className="text-xs text-slate-500 font-medium">
+                                                {tl.designation} • {tl.branch}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          <div className="flex items-center gap-3 text-right shrink-0">
+                                            <button
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setSelectedTeam(tlToTeamRollUp(tl));
+                                              }}
+                                              title="View Team Members Roll-Up"
+                                              className="px-3 py-1 rounded-full bg-orange-50 hover:bg-[#E86C2C] text-[10px] font-bold text-orange-800 hover:text-white border border-orange-200/70 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                                            >
+                                              <Users className="w-3 h-3 text-[#E86C2C]" />
+                                              <span>Team ({tl.teamMembers.length})</span>
+                                            </button>
+
+                                            <div className="min-w-[88px] sm:min-w-[95px]">
+                                              <div className="text-xs font-black text-slate-900 leading-tight">
+                                                {formatCompactINR(tl.teamBookedRevenue)}
+                                              </div>
+                                              <div className="text-[9px] font-semibold text-slate-500 mt-0.5">
+                                                {tlAttainment}% Target
+                                              </div>
+                                              <div className="w-18 sm:w-20 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
+                                                <div
+                                                  className={cn(
+                                                    "h-full rounded-full transition-all duration-700",
+                                                    tlAttainment >= 100
+                                                      ? "bg-emerald-500"
+                                                      : tlAttainment >= 50
+                                                        ? "bg-emerald-400"
+                                                        : tlAttainment >= 20
+                                                          ? "bg-amber-500"
+                                                          : tlAttainment > 0
+                                                            ? "bg-[#E86C2C]"
+                                                            : "bg-slate-200"
+                                                  )}
+                                                  style={{
+                                                    width: `${Math.min(100, Math.max(tlAttainment > 0 ? 8 : 0, tlAttainment))}%`,
+                                                  }}
+                                                />
+                                              </div>
+                                            </div>
+
+                                            <button
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                toggleNode(tl.id);
+                                              }}
+                                              title={isTLExpanded ? "Collapse Team Members" : "Expand Team Members"}
+                                              className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                                            >
+                                              <ChevronDown
+                                                className={cn(
+                                                  "w-3.5 h-3.5 transition-transform duration-200",
+                                                  isTLExpanded && "rotate-180 text-slate-900"
+                                                )}
+                                              />
+                                            </button>
+                                          </div>
                                         </div>
-                                        <div className="text-xs text-slate-500 font-medium">
-                                          {tl.designation}
-                                        </div>
-                                      </div>
-                                    </div>
 
-                                    <div className="flex items-center gap-3 text-right shrink-0">
-                                      {/* TL Team Info Button */}
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setSelectedTeam(tlToTeamRollUp(tl));
-                                        }}
-                                        title="View Team Members Roll-Up"
-                                        className="px-3 py-1 rounded-full bg-orange-50 hover:bg-[#E86C2C] text-[10px] font-bold text-orange-800 hover:text-white border border-orange-200/70 flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
-                                      >
-                                        <Users className="w-3 h-3 text-[#E86C2C]" />
-                                        <span>Team ({tl.teamMembers.length})</span>
-                                      </button>
-
-                                      {/* Revenue & Attainment with Slim 4px Inline Micro-Bar */}
-                                      <div className="min-w-[88px] sm:min-w-[95px]">
-                                        <div className="text-xs font-black text-slate-900 leading-tight">
-                                          {formatCompactINR(tl.teamBookedRevenue)}
-                                        </div>
-                                        <div className="text-[9px] font-semibold text-slate-500 mt-0.5">
-                                          {tlAttainment}% Target
-                                        </div>
-                                        {/* Inline Attainment Micro-Bar */}
-                                        <div className="w-18 sm:w-20 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
-                                          <div
-                                            className={cn(
-                                              "h-full rounded-full transition-all duration-700",
-                                              tlAttainment >= 100
-                                                ? "bg-emerald-500"
-                                                : tlAttainment >= 50
-                                                  ? "bg-emerald-400"
-                                                  : tlAttainment >= 20
-                                                    ? "bg-amber-500"
-                                                    : tlAttainment > 0
-                                                      ? "bg-[#E86C2C]"
-                                                      : "bg-slate-200"
+                                        {isTLExpanded && (
+                                          <div className="relative pl-6 sm:pl-10 ml-4 sm:ml-5 space-y-2 py-2">
+                                            <div className="absolute left-0 top-0 bottom-4 w-0.5 bg-gradient-to-b from-amber-400/80 via-amber-300/50 to-transparent" />
+                                            {members.length === 0 ? (
+                                              <div className="text-[11px] text-slate-400 italic py-1 pl-2">
+                                                No direct reporting Team Members.
+                                              </div>
+                                            ) : (
+                                              members.map((tm) => renderMemberRow(tm, `tl-${tl.id}`))
                                             )}
-                                            style={{
-                                              width: `${Math.min(100, Math.max(tlAttainment > 0 ? 8 : 0, tlAttainment))}%`,
-                                            }}
-                                          />
-                                        </div>
+                                          </div>
+                                        )}
                                       </div>
+                                    );
+                                  })}
 
+                                  {/* Direct Reports under HOD (no intermediate TL) */}
+                                  {filteredDirect.map((tm) => renderMemberRow(tm, `hod-direct-${hod.id}`))}
+
+                                  {/* Collapsible Direct / Unassigned Team Members sub-group inside HOD */}
+                                  {filteredUnassigned.length > 0 && (
+                                    <div className="relative space-y-2 pt-1">
+                                      <div className="absolute -left-6 sm:-left-10 top-4 w-5 sm:w-8 h-4 border-b-2 border-l-2 border-slate-300/80 rounded-bl-xl pointer-events-none" />
                                       <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          toggleNode(tl.id);
-                                        }}
-                                        title={isTLExpanded ? "Collapse Team Members" : "Expand Team Members"}
-                                        className="w-6 h-6 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+                                        onClick={() => toggleNode(unassignedGroupId)}
+                                        className="w-full p-2.5 sm:p-3 rounded-xl bg-slate-100/80 hover:bg-slate-100 border border-slate-200/80 flex items-center justify-between text-xs font-bold text-slate-700 transition-colors cursor-pointer"
                                       >
+                                        <span className="flex items-center gap-2">
+                                          <Users className="w-3.5 h-3.5 text-slate-500" />
+                                          Direct / Unassigned Team Members ({filteredUnassigned.length})
+                                        </span>
                                         <ChevronDown
                                           className={cn(
-                                            "w-3.5 h-3.5 transition-transform duration-200",
-                                            isTLExpanded && "rotate-180 text-slate-900"
+                                            "w-4 h-4 text-slate-500 transition-transform duration-200",
+                                            isUnassignedExpanded && "rotate-180 text-slate-800"
                                           )}
                                         />
                                       </button>
-                                    </div>
-                                  </div>
 
-                                  {/* When TL is expanded: render reporting Team Members with Curved Org-Tree Connectors */}
-                                  {isTLExpanded && (
-                                    <div className="relative pl-6 sm:pl-10 ml-4 sm:ml-5 space-y-2 py-2">
-                                      {/* Continuous TM Spine */}
-                                      <div className="absolute left-0 top-0 bottom-4 w-0.5 bg-gradient-to-b from-amber-400/80 via-amber-300/50 to-transparent" />
-
-                                      {tl.teamMembers.length === 0 ? (
-                                        <div className="text-[11px] text-slate-400 italic py-1 pl-2">
-                                          No direct reporting Team Members.
+                                      {isUnassignedExpanded && (
+                                        <div className="relative pl-6 sm:pl-10 ml-4 sm:ml-5 space-y-2 py-1">
+                                          <div className="absolute left-0 top-0 bottom-4 w-0.5 bg-slate-300/60" />
+                                          {filteredUnassigned.map((tm) =>
+                                            renderMemberRow(tm, `hod-unassigned-${hod.id}`)
+                                          )}
                                         </div>
-                                      ) : (
-                                        tl.teamMembers.map((tm) => {
-                                          const tmFormattedName = toTitleCase(tm.name);
-                                          const tmAttainment = tm.attainmentRate;
-
-                                          return (
-                                            <div key={tm.id} className="relative">
-                                              {/* Curved L-connector from TL Spine to TM Row */}
-                                              <div className="absolute -left-6 sm:-left-10 top-4 w-5 sm:w-8 h-4 border-b-2 border-l-2 border-slate-300/80 rounded-bl-xl pointer-events-none" />
-
-                                              {/* TM Row (Soft Sky/Mint Frosted Tint with Sky/Emerald Left Accent Bar) */}
-                                              <div
-                                                onClick={() => setSelectedIndividual(tmToIndividualTelemetry(tm))}
-                                                className="p-2.5 sm:p-3 rounded-xl bg-gradient-to-r from-sky-50/80 via-white/90 to-emerald-50/45 border border-sky-200/70 border-l-[3px] border-l-sky-500 shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex items-center justify-between gap-3 cursor-pointer group/tm"
-                                                title="Click to view Individual Telemetry"
-                                              >
-                                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                                  <div className="w-6 h-6 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center group-hover/tm:bg-sky-500 group-hover/tm:text-white transition-all shrink-0 border border-slate-200/80">
-                                                    <User className="w-3 h-3" />
-                                                  </div>
-
-                                                  <RosterAvatar
-                                                    name={tmFormattedName}
-                                                    id={tm.id}
-                                                    avatarUrl={tm.avatarUrl}
-                                                    attendanceStatus={tm.attendanceStatus}
-                                                    size="sm"
-                                                  />
-
-                                                  <div className="min-w-0 flex-1">
-                                                    <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 group-hover/tm:text-sky-700 transition-colors">
-                                                      <span>{tmFormattedName}</span>
-                                                      <span className="text-[8px] px-1.5 py-0.2 rounded-full bg-sky-100 text-sky-800 font-extrabold uppercase border border-sky-300 shrink-0">
-                                                        TM
-                                                      </span>
-                                                    </div>
-                                                    <div className="text-[11px] text-slate-500">
-                                                      {tm.designation}
-                                                    </div>
-                                                  </div>
-                                                </div>
-
-                                                <div className="text-right shrink-0 min-w-[85px] sm:min-w-[95px]">
-                                                  <div className="text-xs font-black text-slate-900 leading-tight">
-                                                    {formatCompactINR(tm.bookedRevenue)}
-                                                  </div>
-                                                  <div className="text-[9px] font-bold text-emerald-600 mt-0.5">
-                                                    {tm.dealsClosedCount} Won • {tmAttainment}%
-                                                  </div>
-                                                  {/* Inline Attainment Micro-Bar */}
-                                                  <div className="w-16 sm:w-20 h-1 bg-slate-100 rounded-full overflow-hidden mt-1 ml-auto shadow-inner">
-                                                    <div
-                                                      className={cn(
-                                                        "h-full rounded-full transition-all duration-700",
-                                                        tmAttainment >= 100
-                                                          ? "bg-emerald-500"
-                                                          : tmAttainment >= 50
-                                                            ? "bg-emerald-400"
-                                                            : tmAttainment >= 20
-                                                              ? "bg-amber-500"
-                                                              : tmAttainment > 0
-                                                                ? "bg-[#E86C2C]"
-                                                                : "bg-slate-200"
-                                                      )}
-                                                      style={{
-                                                        width: `${Math.min(100, Math.max(tmAttainment > 0 ? 8 : 0, tmAttainment))}%`,
-                                                      }}
-                                                    />
-                                                  </div>
-                                                </div>
-                                              </div>
-                                            </div>
-                                          );
-                                        })
                                       )}
                                     </div>
                                   )}
-                                </div>
-                              );
-                            })
+                                </>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  );
-                });
+                      );
+                    })}
+                  </div>
+                ));
               })()
             )}
           </div>

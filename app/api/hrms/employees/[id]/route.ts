@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { NotificationType } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
+import { requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
 import {
@@ -164,10 +165,18 @@ export async function DELETE(
     }
 
     if (!canDeleteEmployeeRecord(user)) {
-      return NextResponse.json(
-        { error: "Forbidden: Only authorized HR Admins or Super Admins can delete employee records." },
-        { status: 403 }
-      );
+      const perm = await requirePermission(user, "HRMS", "employees", "canDelete");
+      if (!perm.allowed) {
+        return NextResponse.json(
+          { error: perm.error },
+          { status: 403 }
+        );
+      }
+    } else {
+      const perm = await requirePermission(user, "HRMS", "employees", "canDelete");
+      if (!perm.allowed) {
+        return NextResponse.json({ error: perm.error }, { status: perm.status });
+      }
     }
 
     const employee = await db.employee.findUnique({ where: { id } });

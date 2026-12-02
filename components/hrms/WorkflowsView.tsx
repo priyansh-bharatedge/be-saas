@@ -21,6 +21,8 @@ import {
 } from "lucide-react";
 import WorkflowBuilderModal from "./WorkflowBuilderModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import {
   toggleHrmsWorkflowStatusAction,
   deleteHrmsWorkflowAction,
@@ -52,6 +54,10 @@ interface WorkflowsViewProps {
 }
 
 export default function WorkflowsView({ initialWorkflows }: WorkflowsViewProps) {
+  const { can } = usePermissions();
+  const canCreateWorkflow = can("HRMS", "workflows", "canCreate");
+  const canEditWorkflow = can("HRMS", "workflows", "canEdit");
+  const canDeleteWorkflow = can("HRMS", "workflows", "canDelete");
   const [workflows, setWorkflows] = useState<WorkflowItem[]>(initialWorkflows);
   const [isBuilderOpen, setIsBuilderOpen] = useState(false);
   const [selectedModule, setSelectedModule] = useState("ALL");
@@ -93,6 +99,7 @@ export default function WorkflowsView({ initialWorkflows }: WorkflowsViewProps) 
   });
 
   return (
+    <PermissionGuard product="HRMS" moduleKey="workflows">
     <div className="space-y-6">
       {/* Top Banner & Control */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-3xl bg-white/80 backdrop-blur-md border border-slate-200/80 shadow-xs">
@@ -108,13 +115,15 @@ export default function WorkflowsView({ initialWorkflows }: WorkflowsViewProps) 
           </p>
         </div>
 
-        <Button
-          onClick={() => setIsBuilderOpen(true)}
-          className="rounded-full bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-white font-semibold text-xs px-5 py-2.5 shadow-xs cursor-pointer flex items-center gap-2 self-start sm:self-center"
-        >
-          <Plus className="h-4 w-4" />
-          Create New Workflow
-        </Button>
+        {canCreateWorkflow && (
+          <Button
+            onClick={() => setIsBuilderOpen(true)}
+            className="rounded-full bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-white font-semibold text-xs px-5 py-2.5 shadow-xs cursor-pointer flex items-center gap-2 self-start sm:self-center"
+          >
+            <Plus className="h-4 w-4" />
+            Create New Workflow
+          </Button>
+        )}
       </div>
 
       {/* Module Filters */}
@@ -225,33 +234,37 @@ export default function WorkflowsView({ initialWorkflows }: WorkflowsViewProps) 
 
                 {/* Actions */}
                 <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => handleToggle(item.id, item.isActive)}
-                    disabled={isPending}
-                    className="rounded-xl text-xs font-semibold border-slate-200 cursor-pointer"
-                  >
-                    {item.isActive ? (
-                      <>
-                        <Pause className="h-3.5 w-3.5 text-amber-600" /> Pause
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3.5 w-3.5 text-emerald-600" /> Activate
-                      </>
-                    )}
-                  </Button>
+                  {canEditWorkflow && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleToggle(item.id, item.isActive)}
+                      disabled={isPending}
+                      className="rounded-xl text-xs font-semibold border-slate-200 cursor-pointer"
+                    >
+                      {item.isActive ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5 text-amber-600" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5 text-emerald-600" /> Activate
+                        </>
+                      )}
+                    </Button>
+                  )}
 
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setDeletingId(item.id)}
-                    disabled={isPending}
-                    className="rounded-xl text-xs font-semibold border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
+                  {canDeleteWorkflow && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDeletingId(item.id)}
+                      disabled={isPending}
+                      className="rounded-xl text-xs font-semibold border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
@@ -277,5 +290,6 @@ export default function WorkflowsView({ initialWorkflows }: WorkflowsViewProps) 
         onConfirm={handleDelete}
       />
     </div>
+    </PermissionGuard>
   );
 }

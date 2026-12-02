@@ -284,6 +284,7 @@ export function PermissionsManagerClient() {
         return;
       }
       toast.success(json.message || "Role permissions updated.");
+      window.dispatchEvent(new Event("be_permissions_updated"));
       await loadRoleMatrix();
     } catch {
       toast.error("Network error saving role permissions.");
@@ -396,6 +397,7 @@ export function PermissionsManagerClient() {
         return;
       }
       toast.success(json.message || "Custom user overrides saved.");
+      window.dispatchEvent(new Event("be_permissions_updated"));
       await Promise.all([
         loadSelectedEmployeePermissions(selectedEmployee.id),
         loadEmployeeDirectory(employeeSearch),

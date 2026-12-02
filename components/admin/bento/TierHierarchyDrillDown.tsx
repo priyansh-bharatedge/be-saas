@@ -36,14 +36,24 @@ interface TierHierarchyDrillDownProps {
   data: SuperAdminBentoData;
   selection: BentoHierarchySelection;
   onSelect: (selection: BentoHierarchySelection) => void;
+  searchQuery?: string;
+  onSearchChange?: (query: string) => void;
 }
 
 export function TierHierarchyDrillDown({
   data,
   selection,
   onSelect,
+  searchQuery: controlledSearchQuery,
+  onSearchChange,
 }: TierHierarchyDrillDownProps) {
-  const [searchQuery, setSearchQuery] = useState("");
+  const [internalSearchQuery, setInternalSearchQuery] = useState("");
+  const searchQuery =
+    controlledSearchQuery !== undefined ? controlledSearchQuery : internalSearchQuery;
+  const setSearchQuery = (q: string) => {
+    setInternalSearchQuery(q);
+    onSearchChange?.(q);
+  };
   const [isSearchFocused, setIsSearchFocused] = useState(false);
 
   // Active Branch
@@ -69,9 +79,19 @@ export function TierHierarchyDrillDown({
   // Active TM
   const activeTM = useMemo(() => {
     if (selection.tier !== "tm") return null;
-    if (!activeTL) return null;
-    return activeTL.teamMembers.find((m) => m.id === selection.tmId) || null;
-  }, [selection, activeTL]);
+    if (activeTL) {
+      const found = activeTL.teamMembers.find((m) => m.id === selection.tmId);
+      if (found) return found;
+    }
+    if (activeHOD) {
+      const pool = [
+        ...(activeHOD.directMembers || []),
+        ...(activeHOD.unassignedMembers || []),
+      ];
+      return pool.find((m) => m.id === selection.tmId) || null;
+    }
+    return null;
+  }, [selection, activeTL, activeHOD]);
 
   // Filtered search list
   const searchResults = useMemo(() => {
@@ -82,6 +102,7 @@ export function TierHierarchyDrillDown({
         (e) =>
           e.name.toLowerCase().includes(q) ||
           e.designation.toLowerCase().includes(q) ||
+          (e.department || "").toLowerCase().includes(q) ||
           e.branch.toLowerCase().includes(q) ||
           e.systemRole.toLowerCase().includes(q)
       )

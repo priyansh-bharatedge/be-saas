@@ -27,6 +27,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
@@ -58,6 +60,13 @@ export default function ServicesView({
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateService = can("CRM", "services", "canCreate");
+  const canEditService = can("CRM", "services", "canEdit");
+  const canDeleteService = can("CRM", "services", "canDelete");
+  const canImportService = can("CRM", "services", "canImport");
+  const canExportService = can("CRM", "services", "canExport");
+  const canBulkDeleteService = isSuperAdmin && canDeleteService;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedServiceIds,
@@ -168,6 +177,7 @@ export default function ServicesView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="services">
     <div className="space-y-6">
       {/* Metric Highlights */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -234,7 +244,7 @@ export default function ServicesView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {isSuperAdmin && selectedServiceIds.length > 0 && (
+          {canBulkDeleteService && selectedServiceIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedServiceIds.length} selected</span>
               <button
@@ -247,33 +257,39 @@ export default function ServicesView({
             </div>
           )}
 
-          <BulkExportMenu
-            moduleKey="services"
-            selectedIds={selectedServiceIds}
-            totalCount={filteredServices.length}
-            searchQuery={search}
-          />
+          {canExportService && (
+            <BulkExportMenu
+              moduleKey="services"
+              selectedIds={selectedServiceIds}
+              totalCount={filteredServices.length}
+              searchQuery={search}
+            />
+          )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setIsBulkOpen(true)}
-            className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-            Import Services
-          </Button>
+          {canImportService && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsBulkOpen(true)}
+              className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+              Import Services
+            </Button>
+          )}
 
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleOpenCreate}
-            className="rounded-full text-xs font-semibold px-4 h-9 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New Service
-          </Button>
+          {canCreateService && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleOpenCreate}
+              className="rounded-full text-xs font-semibold px-4 h-9 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              New Service
+            </Button>
+          )}
         </div>
       </div>
 
@@ -283,7 +299,7 @@ export default function ServicesView({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                {isSuperAdmin && (
+                {canBulkDeleteService && (
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       ref={(el) => {
@@ -312,7 +328,7 @@ export default function ServicesView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredServices.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 10 : 9} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeleteService ? 10 : 9} className="py-12 text-center text-slate-400">
                     <Layers className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No services found</p>
                     <p className="text-[11px] mt-0.5">
@@ -327,7 +343,7 @@ export default function ServicesView({
                   const oCost = Number(service.outsourceCost ?? service.outsourcePrice ?? (gFee + pFee));
                   return (
                     <tr key={service.id} className="hover:bg-slate-50/60 transition-colors group">
-                      {isSuperAdmin && (
+                      {canBulkDeleteService && (
                         <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
@@ -412,22 +428,26 @@ export default function ServicesView({
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEdit(service)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
-                            title="Edit Service"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeletingService(service)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                            title="Delete Service"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {canEditService && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEdit(service)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                              title="Edit Service"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {canDeleteService && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingService(service)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                              title="Delete Service"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -445,11 +465,11 @@ export default function ServicesView({
         onOpenChange={(open) => !open && setViewService(null)}
         service={viewService}
         onEdit={() => {
-          if (viewService) {
+          if (viewService && canEditService) {
             handleOpenEdit(viewService);
           }
         }}
-        canEdit={true}
+        canEdit={canEditService}
       />
 
       {/* Form Modal */}
@@ -481,7 +501,7 @@ export default function ServicesView({
       />
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteService}
         selectedCount={selectedServiceIds.length}
         moduleName="Services"
         onClear={clearServiceSelection}
@@ -497,5 +517,6 @@ export default function ServicesView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

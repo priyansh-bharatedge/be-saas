@@ -36,6 +36,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import {
@@ -64,6 +66,13 @@ export default function QuotationsView({
 }: QuotationsViewProps) {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateQuotation = can("CRM", "quotations", "canCreate");
+  const canEditQuotation = can("CRM", "quotations", "canEdit");
+  const canDeleteQuotation = can("CRM", "quotations", "canDelete");
+  const canImportQuotation = can("CRM", "quotations", "canImport");
+  const canExportQuotation = can("CRM", "quotations", "canExport");
+  const canBulkDeleteQuotation = isSuperAdmin && canDeleteQuotation;
   const [quotations, setQuotations] = useState<SerializedQuotation[]>(initialQuotations);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -235,6 +244,7 @@ export default function QuotationsView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="quotations">
     <div className="space-y-6">
       {/* 1. METRICS CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -329,7 +339,7 @@ export default function QuotationsView({
         </div>
 
         <div className="flex items-center gap-2">
-          {isSuperAdmin && selectedQuotationIds.length > 0 && (
+          {canBulkDeleteQuotation && selectedQuotationIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedQuotationIds.length} selected</span>
               <button
@@ -342,34 +352,40 @@ export default function QuotationsView({
             </div>
           )}
 
-          <BulkExportMenu
-            moduleKey="quotations"
-            selectedIds={selectedQuotationIds}
-            totalCount={filteredQuotations.length}
-            searchQuery={search}
-          />
+          {canExportQuotation && (
+            <BulkExportMenu
+              moduleKey="quotations"
+              selectedIds={selectedQuotationIds}
+              totalCount={filteredQuotations.length}
+              searchQuery={search}
+            />
+          )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setIsImportOpen(true)}
-            className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-            Import Quotes
-          </Button>
+          {canImportQuotation && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsImportOpen(true)}
+              className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+              Import Quotes
+            </Button>
+          )}
 
-          <Button
-            onClick={() => {
-              setSelectedQuotation(null);
-              setIsFormOpen(true);
-            }}
-            className="h-9 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95"
-          >
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
-            New Quotation
-          </Button>
+          {canCreateQuotation && (
+            <Button
+              onClick={() => {
+                setSelectedQuotation(null);
+                setIsFormOpen(true);
+              }}
+              className="h-9 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95"
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
+              New Quotation
+            </Button>
+          )}
         </div>
       </div>
 
@@ -379,7 +395,7 @@ export default function QuotationsView({
           <table className="w-full text-left text-xs text-slate-600">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
               <tr>
-                {isSuperAdmin && (
+                {canBulkDeleteQuotation && (
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       ref={(el) => {
@@ -407,7 +423,7 @@ export default function QuotationsView({
             <tbody className="divide-y divide-slate-100">
               {filteredQuotations.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeleteQuotation ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
                     <FileText className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                     <p className="font-medium text-slate-600">No quotations found</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
@@ -421,7 +437,7 @@ export default function QuotationsView({
                     key={q.id}
                     className="hover:bg-slate-50/70 transition-colors group"
                   >
-                    {isSuperAdmin && (
+                    {canBulkDeleteQuotation && (
                       <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -537,20 +553,22 @@ export default function QuotationsView({
                         </Button>
 
                         {/* Direct Email to Client */}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          disabled={sendingId === q.id}
-                          onClick={() => handleSendToClient(q)}
-                          className="h-8 w-8 text-sky-600 hover:text-sky-800 hover:bg-sky-50"
-                          title={q.clientEmail ? `Send PDF to ${q.clientEmail}` : "Client email missing"}
-                        >
-                          {sendingId === q.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Send className="h-3.5 w-3.5" />
-                          )}
-                        </Button>
+                        {canEditQuotation && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            disabled={sendingId === q.id}
+                            onClick={() => handleSendToClient(q)}
+                            className="h-8 w-8 text-sky-600 hover:text-sky-800 hover:bg-sky-50"
+                            title={q.clientEmail ? `Send PDF to ${q.clientEmail}` : "Client email missing"}
+                          >
+                            {sendingId === q.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Send className="h-3.5 w-3.5" />
+                            )}
+                          </Button>
+                        )}
 
                         {/* View / Download PDF */}
                         {q.pdfUrl ? (
@@ -571,29 +589,33 @@ export default function QuotationsView({
                         ) : null}
 
                         {/* Edit Quotation */}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => {
-                            setSelectedQuotation(q);
-                            setIsFormOpen(true);
-                          }}
-                          className="h-8 w-8 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                          title="Edit Quotation"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" />
-                        </Button>
+                        {canEditQuotation && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => {
+                              setSelectedQuotation(q);
+                              setIsFormOpen(true);
+                            }}
+                            className="h-8 w-8 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                            title="Edit Quotation"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
 
                         {/* Delete Quotation */}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => setDeleteTarget(q)}
-                          className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
-                          title="Delete Quotation"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        {canDeleteQuotation && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setDeleteTarget(q)}
+                            className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                            title="Delete Quotation"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -639,15 +661,17 @@ export default function QuotationsView({
       />
 
       {/* Bulk Import Wizard */}
-      <BulkImportWizard
-        open={isImportOpen}
-        onOpenChange={setIsImportOpen}
-        moduleKey="quotations"
-        onSuccess={() => window.location.reload()}
-      />
+      {canImportQuotation && (
+        <BulkImportWizard
+          open={isImportOpen}
+          onOpenChange={setIsImportOpen}
+          moduleKey="quotations"
+          onSuccess={() => window.location.reload()}
+        />
+      )}
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteQuotation}
         selectedCount={selectedQuotationIds.length}
         moduleName="Quotations"
         onClear={clearQuotationSelection}
@@ -663,5 +687,6 @@ export default function QuotationsView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

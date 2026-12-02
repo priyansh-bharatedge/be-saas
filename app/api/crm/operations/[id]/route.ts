@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
+import { requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import {
   coerceEmptyToNull,
@@ -29,6 +30,11 @@ export async function GET(
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const perm = await requirePermission(user, "CRM", "operations", "canView");
+    if (!perm.allowed) {
+      return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
     }
 
     const { id } = await params;
@@ -67,6 +73,11 @@ export async function PATCH(
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+
+    const perm = await requirePermission(user, "CRM", "operations", "canEdit");
+    if (!perm.allowed) {
+      return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
     }
 
     const { id } = await params;

@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { employeeFormSchema, EmployeeFormData } from "@/lib/validations/employee";
 import { EmployeeStatus, Language, SalaryEntity, SystemRole, Role, NotificationType, ApprovalStatus, TrackerStatus } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter, canCreateEmployee } from "@/lib/auth/rbac";
+import { getScopeFilter, canCreateEmployee, requirePermission } from "@/lib/auth/rbac";
 import {
   canDeleteEmployeeRecord,
   canManageHrEmployeeFields,
@@ -18,6 +18,8 @@ import bcrypt from "bcryptjs";
 import { decryptPassword } from "@/lib/security/encryption";
 import { standardizeBranchLabel } from "@/lib/constants/branches";
 import { ensureOnboardingChecklist } from "@/lib/hrms/lifecycle-helpers";
+import { getIstBoundsForRange } from "@/lib/dashboard/revenue";
+import { normalizeDepartmentLabel } from "@/lib/dashboard/org-hierarchy";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -34,6 +36,11 @@ export async function createEmployeeAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
+
+    const perm = await requirePermission(user, "HRMS", "employees", "canCreate");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
+    }
 
     if (!canCreateEmployee(user)) {
       return {
@@ -750,6 +757,11 @@ export async function deleteEmployeeAction(id: string): Promise<ActionResult<{ s
       };
     }
 
+    const perm = await requirePermission(user, "HRMS", "employees", "canDelete");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
+    }
+
     const employee = await db.employee.findUnique({
       where: { id },
     });
@@ -892,9 +904,8 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
 
     const employeeIds = rawEmployees.map((e) => e.id);
 
-    // Normalize today for attendance & leave lookup
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    // Normalize today in IST for attendance & leave lookup
+    const today = getIstBoundsForRange("daily").dateColStart;
 
     const [todayAttendances, activeLeaves, pendingLeaves] = await Promise.all([
       db.attendance.findMany({
@@ -980,10 +991,10 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
       };
     });
 
-    // Group by department
+    // Group by normalized canonical department
     const deptMap = new Map<string, HierarchyMember[]>();
     for (const m of members) {
-      const deptName = m.department || "General";
+      const deptName = normalizeDepartmentLabel(m.department);
       if (!deptMap.has(deptName)) deptMap.set(deptName, []);
       deptMap.get(deptName)!.push(m);
     }
@@ -1003,7 +1014,11 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
       let deptPendingLeaves = 0;
 
       for (const m of deptMembers) {
-        if (m.attendanceToday.status === TrackerStatus.ACTIVE || m.attendanceToday.status === TrackerStatus.IDLE) {
+        if (
+          m.attendanceToday.status === TrackerStatus.ACTIVE ||
+          m.attendanceToday.status === TrackerStatus.IDLE ||
+          m.attendanceToday.status === TrackerStatus.MEETING_MODE
+        ) {
           deptClockedIn++;
           totalClockedIn++;
         }
@@ -1016,10 +1031,11 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
         totalPendingLeaves += pCount;
       }
 
-      // Identify HODs & Admins
+      // Identify HODs, HR Admins & Admins heading the department
       const hods = deptMembers.filter(
         (m) =>
           m.systemRole === SystemRole.HOD ||
+          m.systemRole === SystemRole.HR_ADMIN ||
           m.systemRole === SystemRole.ADMIN ||
           m.role === Role.Admin
       );

@@ -11,6 +11,7 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { cancelMyLeaveRequestAction } from "@/lib/actions/leave";
 import { toast } from "sonner";
@@ -45,6 +46,12 @@ interface MyLeaveRequestsTableProps {
 export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableProps) {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canEditLeave = can("HRMS", "leaves", "canEdit");
+  const canDeleteLeave = can("HRMS", "leaves", "canDelete");
+  const canImportLeave = can("HRMS", "leaves", "canImport");
+  const canExportLeave = can("HRMS", "leaves", "canExport");
+  const canBulkDeleteLeave = isSuperAdmin && canDeleteLeave;
   const [leaveRows, setLeaveRows] = useState<PersonalLeaveRequest[]>(requests);
   useEffect(() => {
     setLeaveRows(requests);
@@ -146,7 +153,7 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
       {/* Top Action Toolbar for Leaves */}
       <div className="relative z-20 flex items-center justify-between gap-3 pb-2">
         <div className="flex items-center gap-2">
-          {isSuperAdmin && selectedLeaveIds.length > 0 && (
+          {canBulkDeleteLeave && selectedLeaveIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedLeaveIds.length} selected</span>
               <button
@@ -161,22 +168,26 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
         </div>
 
         <div className="flex items-center gap-2">
-          <BulkExportMenu
-            moduleKey="leaves"
-            selectedIds={isSuperAdmin ? selectedLeaveIds : []}
-            totalCount={leaveRows.length}
-          />
+          {canExportLeave && (
+            <BulkExportMenu
+              moduleKey="leaves"
+              selectedIds={canBulkDeleteLeave ? selectedLeaveIds : []}
+              totalCount={leaveRows.length}
+            />
+          )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setIsImportOpen(true)}
-            className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 bg-white/90 hover:bg-white shadow-2xs font-medium cursor-pointer"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-            Import Leaves
-          </Button>
+          {canImportLeave && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsImportOpen(true)}
+              className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 bg-white/90 hover:bg-white shadow-2xs font-medium cursor-pointer"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+              Import Leaves
+            </Button>
+          )}
         </div>
       </div>
 
@@ -184,7 +195,7 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-[#E7EAEF]/60 rounded-xl text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-              {isSuperAdmin && (
+              {canBulkDeleteLeave && (
                 <th className="py-3.5 px-3 w-10 text-center rounded-l-xl">
                   <input
                     ref={(el) => {
@@ -199,7 +210,7 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
                   />
                 </th>
               )}
-              <th className={`py-3.5 px-3 ${isSuperAdmin ? "" : "rounded-l-xl"}`}>Category</th>
+              <th className={`py-3.5 px-3 ${canBulkDeleteLeave ? "" : "rounded-l-xl"}`}>Category</th>
               <th className="py-3.5 px-3">Date Range</th>
               <th className="py-3.5 px-3">Duration</th>
               <th className="py-3.5 px-3">Tier 1: Team Leader</th>
@@ -215,7 +226,7 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
 
               return (
                 <tr key={r.id} className="hover:bg-white/50 transition-colors text-xs text-slate-800">
-                  {isSuperAdmin && (
+                  {canBulkDeleteLeave && (
                     <td className="py-4 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
@@ -309,20 +320,24 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
                   <td className="py-4 px-4 text-right">
                     {isPendingAndModifiable ? (
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          onClick={() => setEditingRequest(r)}
-                          className="h-7 w-7 rounded-full bg-slate-50 hover:bg-[#EBF3F6] text-slate-500 hover:text-[#588594] border border-slate-200 flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
-                          title="Edit Application"
-                        >
-                          <Edit2 className="h-3 w-3" />
-                        </button>
-                        <button
-                          onClick={() => setRequestToCancel(r)}
-                          className="h-7 w-7 rounded-full bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
-                          title="Cancel Application"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
+                        {canEditLeave && (
+                          <button
+                            onClick={() => setEditingRequest(r)}
+                            className="h-7 w-7 rounded-full bg-slate-50 hover:bg-[#EBF3F6] text-slate-500 hover:text-[#588594] border border-slate-200 flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
+                            title="Edit Application"
+                          >
+                            <Edit2 className="h-3 w-3" />
+                          </button>
+                        )}
+                        {canDeleteLeave && (
+                          <button
+                            onClick={() => setRequestToCancel(r)}
+                            className="h-7 w-7 rounded-full bg-slate-50 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 flex items-center justify-center transition-colors shadow-2xs cursor-pointer"
+                            title="Cancel Application"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 font-medium">
@@ -363,15 +378,17 @@ export default function MyLeaveRequestsTable({ requests }: MyLeaveRequestsTableP
         />
 
         {/* Bulk Import Leaves Wizard */}
-        <BulkImportWizard
-          open={isImportOpen}
-          onOpenChange={setIsImportOpen}
-          moduleKey="leaves"
-          onSuccess={() => window.location.reload()}
-        />
+        {canImportLeave && (
+          <BulkImportWizard
+            open={isImportOpen}
+            onOpenChange={setIsImportOpen}
+            moduleKey="leaves"
+            onSuccess={() => window.location.reload()}
+          />
+        )}
 
         <SuperAdminBulkActionBar
-          isSuperAdmin={isSuperAdmin}
+          isSuperAdmin={canBulkDeleteLeave}
           selectedCount={selectedLeaveIds.length}
           moduleName="Leave Request"
           onClear={clearLeaveSelection}

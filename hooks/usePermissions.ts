@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { usePathname } from "next/navigation";
 import type {
   PermissionAction,
   PermissionProduct,
@@ -9,29 +10,58 @@ import type {
   ResolvedModulePermission,
   ResolvedUserPermissions,
 } from "@/lib/auth/permissions";
+import { usePermissionsContext } from "@/components/providers/PermissionsProvider";
 
 export function usePermissions() {
-  const [data, setData] = useState<ResolvedUserPermissions | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const ctx = usePermissionsContext();
+  const pathname = usePathname();
+  const [localData, setLocalData] = useState<ResolvedUserPermissions | null>(null);
+  const [localLoading, setLocalLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
+  const localRefresh = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/my-permissions", { cache: "no-store" });
+      const res = await fetch("/api/auth/my-permissions", {
+        cache: "no-store",
+        headers: { "Cache-Control": "no-cache" },
+      });
       if (!res.ok) return;
       const json = await res.json();
       if (json?.success) {
-        setData(json);
+        setLocalData(json);
       }
     } catch {
       // Silently ignore network interruptions during initial hydrate
     } finally {
-      setIsLoading(false);
+      setLocalLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    if (ctx) return;
+    localRefresh();
+  }, [ctx, pathname, localRefresh]);
+
+  useEffect(() => {
+    if (ctx) return;
+    const onRefresh = () => {
+      localRefresh();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") localRefresh();
+    };
+    window.addEventListener("focus", onRefresh);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("be_permissions_updated", onRefresh);
+    return () => {
+      window.removeEventListener("focus", onRefresh);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("be_permissions_updated", onRefresh);
+    };
+  }, [ctx, localRefresh]);
+
+  const data = ctx ? ctx.permissions : localData;
+  const isLoading = ctx ? ctx.isLoading : localLoading;
+  const refresh = ctx ? ctx.refresh : localRefresh;
 
   const getModule = useCallback(
     (product: PermissionProduct | string, moduleKey: string): ResolvedModulePermission | null => {
@@ -49,8 +79,13 @@ export function usePermissions() {
     ): boolean => {
       if (data?.isSuperAdmin) return true;
       const mod = getModule(product, moduleKey);
-      if (!mod) return true; // Avoid flashing disabled UI before initial load unless loaded
-      return action === "canView" ? mod.canView : mod.canView && mod[action];
+      if (!mod) {
+        // Fail closed for write/destructive actions before permissions load
+        return false;
+      }
+      return action === "canView"
+        ? Boolean(mod.canView)
+        : Boolean(mod.canView && mod[action]);
     },
     [data, getModule]
   );

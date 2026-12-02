@@ -7,6 +7,7 @@ import ApplyLeaveModal from "@/components/leave/ApplyLeaveModal";
 import MyLeaveRequestsTable from "@/components/leave/MyLeaveRequestsTable";
 import LeaveApprovalQueue from "@/components/leave/LeaveApprovalQueue";
 import { CalendarCheck, Users, ShieldCheck } from "lucide-react";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,7 @@ export default async function HRMSLeavePage() {
   const hasReviewDuties = (queueData?.isTL && tlQueue.length > 0) || (queueData?.isHR && hrQueue.length > 0);
 
   return (
+    <PermissionGuard product="HRMS" moduleKey="leaves">
     <PageTransition>
       <div className="space-y-6">
         {/* Header with Title & Apply Action */}
@@ -112,5 +114,6 @@ export default async function HRMSLeavePage() {
         </div>
       </div>
     </PageTransition>
+    </PermissionGuard>
   );
 }

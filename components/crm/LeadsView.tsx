@@ -28,6 +28,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
@@ -117,6 +119,13 @@ export default function LeadsView({
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateLead = can("CRM", "leads", "canCreate");
+  const canEditLead = can("CRM", "leads", "canEdit");
+  const canDeleteLead = can("CRM", "leads", "canDelete");
+  const canImportLead = can("CRM", "leads", "canImport");
+  const canExportLead = can("CRM", "leads", "canExport");
+  const canBulkDeleteLead = isSuperAdmin && canDeleteLead;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedLeadIds,
@@ -229,6 +238,7 @@ export default function LeadsView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="leads">
     <div className="space-y-6">
       {/* Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -317,7 +327,7 @@ export default function LeadsView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {isSuperAdmin && selectedLeadIds.length > 0 && (
+          {canBulkDeleteLead && selectedLeadIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedLeadIds.length} selected</span>
               <button
@@ -330,33 +340,39 @@ export default function LeadsView({
             </div>
           )}
 
-          <BulkExportMenu
-            moduleKey="leads"
-            selectedIds={selectedLeadIds}
-            totalCount={filteredLeads.length}
-            searchQuery={search}
-          />
+          {canExportLead && (
+            <BulkExportMenu
+              moduleKey="leads"
+              selectedIds={selectedLeadIds}
+              totalCount={filteredLeads.length}
+              searchQuery={search}
+            />
+          )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setIsBulkOpen(true)}
-            className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-            Import Leads
-          </Button>
+          {canImportLead && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsBulkOpen(true)}
+              className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+              Import Leads
+            </Button>
+          )}
 
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleOpenCreate}
-            className="rounded-full text-xs font-semibold px-4 h-9 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Capture Lead
-          </Button>
+          {canCreateLead && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleOpenCreate}
+              className="rounded-full text-xs font-semibold px-4 h-9 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Capture Lead
+            </Button>
+          )}
         </div>
       </div>
 
@@ -366,7 +382,7 @@ export default function LeadsView({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                {isSuperAdmin && (
+                {canBulkDeleteLead && (
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       ref={(el) => {
@@ -393,7 +409,7 @@ export default function LeadsView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredLeads.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 8 : 7} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeleteLead ? 8 : 7} className="py-12 text-center text-slate-400">
                     <UserPlus className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No leads captured yet</p>
                     <p className="text-[11px] mt-0.5">
@@ -406,7 +422,7 @@ export default function LeadsView({
               ) : (
                 filteredLeads.map((lead) => (
                   <tr key={lead.id} className="hover:bg-slate-50/60 transition-colors group">
-                    {isSuperAdmin && (
+                    {canBulkDeleteLead && (
                       <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -469,22 +485,26 @@ export default function LeadsView({
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(lead)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-                          title="Edit Lead"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingLead(lead)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Delete Lead"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canEditLead && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(lead)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                            title="Edit Lead"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {canDeleteLead && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingLead(lead)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Delete Lead"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -501,11 +521,11 @@ export default function LeadsView({
         onOpenChange={(open) => !open && setViewLead(null)}
         lead={viewLead}
         onEdit={() => {
-          if (viewLead) {
+          if (viewLead && canEditLead) {
             handleOpenEdit(viewLead);
           }
         }}
-        canEdit={true}
+        canEdit={canEditLead}
       />
 
       {/* Form Modal */}
@@ -538,7 +558,7 @@ export default function LeadsView({
       />
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteLead}
         selectedCount={selectedLeadIds.length}
         moduleName="Leads"
         onClear={clearLeadSelection}
@@ -554,5 +574,6 @@ export default function LeadsView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

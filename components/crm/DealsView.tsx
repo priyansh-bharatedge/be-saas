@@ -42,6 +42,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   SerializedDeal,
@@ -98,6 +100,14 @@ export default function DealsView({
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedDeal, setSelectedDeal] = useState<SerializedDeal | null>(null);
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateDeal = can("CRM", "deals", "canCreate");
+  const canEditDeal = can("CRM", "deals", "canEdit");
+  const canDeleteDeal = can("CRM", "deals", "canDelete");
+  const canImportDeal = can("CRM", "deals", "canImport");
+  const canExportDeal = can("CRM", "deals", "canExport");
+  const canApproveDeal = can("CRM", "deals", "canApprove");
+  const canBulkDeleteDeal = isSuperAdmin && canDeleteDeal;
   const {
     selectedIds: selectedDealIds,
     setSelectedIds: setSelectedDealIds,
@@ -481,6 +491,7 @@ export default function DealsView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="deals">
     <div className="space-y-6">
       {/* 1. METRICS CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -823,7 +834,7 @@ export default function DealsView({
           </div>
 
           <div className="flex items-center justify-end gap-2">
-            {isSuperAdmin && selectedDealIds.length > 0 && (
+            {canBulkDeleteDeal && selectedDealIds.length > 0 && (
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
                 <span>{selectedDealIds.length} selected</span>
                 <button
@@ -836,34 +847,40 @@ export default function DealsView({
               </div>
             )}
 
-            <BulkExportMenu
-              moduleKey="deals"
-              selectedIds={selectedDealIds}
-              totalCount={filteredDeals.length}
-              searchQuery={search}
-            />
+            {canExportDeal && (
+              <BulkExportMenu
+                moduleKey="deals"
+                selectedIds={selectedDealIds}
+                totalCount={filteredDeals.length}
+                searchQuery={search}
+              />
+            )}
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setIsImportOpen(true)}
-              className="h-8 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
-            >
-              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-              Import Deals
-            </Button>
+            {canImportDeal && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsImportOpen(true)}
+                className="h-8 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
+              >
+                <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+                Import Deals
+              </Button>
+            )}
 
-            <Button
-              onClick={() => {
-                setSelectedDeal(null);
-                setIsFormOpen(true);
-              }}
-              className="h-8 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95 w-full sm:w-auto"
-            >
-              <Plus className="h-3.5 w-3.5 mr-1.5" />
-              New Deal
-            </Button>
+            {canCreateDeal && (
+              <Button
+                onClick={() => {
+                  setSelectedDeal(null);
+                  setIsFormOpen(true);
+                }}
+                className="h-8 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95 w-full sm:w-auto"
+              >
+                <Plus className="h-3.5 w-3.5 mr-1.5" />
+                New Deal
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -874,7 +891,7 @@ export default function DealsView({
           <table className="w-full text-left text-xs text-slate-600">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
               <tr>
-                {isSuperAdmin && (
+                {canBulkDeleteDeal && (
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       ref={(el) => {
@@ -902,7 +919,7 @@ export default function DealsView({
             <tbody className="divide-y divide-slate-100">
               {filteredDeals.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeleteDeal ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
                     <Briefcase className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                     <p className="font-medium text-slate-600">No deals found</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
@@ -919,7 +936,7 @@ export default function DealsView({
 
                   return (
                     <tr key={d.id} className="hover:bg-slate-50/70 transition-colors group">
-                      {isSuperAdmin && (
+                      {canBulkDeleteDeal && (
                         <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
@@ -1063,7 +1080,7 @@ export default function DealsView({
                           )}
 
                           {/* Accounts: Verify Deal Button */}
-                          {isAccountsUser && d.accountsStatus === "PENDING_ACCOUNTS" && (
+                          {isAccountsUser && canApproveDeal && d.accountsStatus === "PENDING_ACCOUNTS" && (
                             <Button
                               size="sm"
                               disabled={actionPendingId === d.id}
@@ -1081,7 +1098,7 @@ export default function DealsView({
                           )}
 
                           {/* Accounts: Send to Legal Button */}
-                          {isAccountsUser && d.accountsStatus === "ACCOUNTS_VERIFIED" && (
+                          {isAccountsUser && (canApproveDeal || canEditDeal) && d.accountsStatus === "ACCOUNTS_VERIFIED" && (
                             <Button
                               size="sm"
                               disabled={actionPendingId === d.id}
@@ -1099,7 +1116,7 @@ export default function DealsView({
                           )}
 
                           {/* Legal / Admin: Send to Operation Button */}
-                          {(isLegalUser || canManageAll) && (d.accountsStatus === "SENT_TO_LEGAL" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
+                          {(isLegalUser || canManageAll) && (canApproveDeal || canEditDeal) && (d.accountsStatus === "SENT_TO_LEGAL" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
                             <Button
                               size="sm"
                               disabled={actionPendingId === d.id}
@@ -1128,21 +1145,23 @@ export default function DealsView({
                           </Button>
 
                           {/* Edit Deal */}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => {
-                              setSelectedDeal(d);
-                              setIsFormOpen(true);
-                            }}
-                            className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                            title="Edit Deal"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                          </Button>
+                          {canEditDeal && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => {
+                                setSelectedDeal(d);
+                                setIsFormOpen(true);
+                              }}
+                              className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                              title="Edit Deal"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
 
                           {/* Delete Deal */}
-                          {(canManageAll || d.accountsStatus === "DRAFT") && (
+                          {canDeleteDeal && (canManageAll || d.accountsStatus === "DRAFT") && (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -1170,12 +1189,12 @@ export default function DealsView({
         onOpenChange={(open) => !open && setViewDeal(null)}
         deal={viewDeal}
         onEdit={() => {
-          if (viewDeal) {
+          if (viewDeal && canEditDeal) {
             setSelectedDeal(viewDeal);
             setIsFormOpen(true);
           }
         }}
-        canEdit={true}
+        canEdit={canEditDeal}
         isSalesUser={isSalesUser}
       />
 
@@ -1205,15 +1224,17 @@ export default function DealsView({
       />
 
       {/* Bulk Import Wizard Modal */}
-      <BulkImportWizard
-        open={isImportOpen}
-        onOpenChange={setIsImportOpen}
-        moduleKey="deals"
-        onSuccess={() => window.location.reload()}
-      />
+      {canImportDeal && (
+        <BulkImportWizard
+          open={isImportOpen}
+          onOpenChange={setIsImportOpen}
+          moduleKey="deals"
+          onSuccess={() => window.location.reload()}
+        />
+      )}
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteDeal}
         selectedCount={selectedDealIds.length}
         moduleName="Deals"
         onClear={clearDealSelection}
@@ -1229,5 +1250,6 @@ export default function DealsView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

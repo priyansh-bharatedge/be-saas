@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { canCreateEmployee } from "@/lib/auth/rbac";
+import { canCreateEmployee, requirePermission } from "@/lib/auth/rbac";
 import { createEmployeeAction } from "@/lib/actions/employee";
 
 export const dynamic = "force-dynamic";
@@ -12,15 +12,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
     }
 
-    // Strict enforcement: Only Super Admin, HR Admin, or HR HOD can create employees
-    if (!canCreateEmployee(user)) {
+    const perm = await requirePermission(user, "HRMS", "employees", "canCreate");
+    if (!perm.allowed && !canCreateEmployee(user)) {
       return NextResponse.json(
         {
           error:
-            "Forbidden: Employee creation is strictly restricted to HR Administrators, HR HOD, and Super Admins.",
+            "Forbidden: Employee creation permission denied.",
         },
         { status: 403 }
       );
+    }
+    if (!perm.allowed) {
+      return NextResponse.json({ error: perm.error }, { status: perm.status });
     }
 
     const body = await req.json();

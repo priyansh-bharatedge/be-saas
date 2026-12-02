@@ -19,6 +19,7 @@ import type { AuthUser } from "@/lib/auth/session";
 import type { ConversationSummary } from "@/lib/actions/chat";
 import { DockedChatWindow } from "./DockedChatWindow";
 import { toast } from "sonner";
+import { usePermissions } from "@/hooks/usePermissions";
 
 interface GlobalChatWidgetProps {
   user?: AuthUser | null;
@@ -71,6 +72,8 @@ function formatCompactTime(iso?: string): string {
 export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const { can } = usePermissions();
+  const canViewChat = can("CHAT", "messaging", "canView");
   const isSuperAdmin = user?.systemRole === "SUPER_ADMIN";
   const storageKey = user ? `bharatedge_chat_dock_${user.id}` : null;
 
@@ -86,7 +89,7 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const shouldHide = !user || pathname.startsWith("/chat");
+  const shouldHide = !user || pathname.startsWith("/chat") || !canViewChat;
 
   // Track responsive viewport cap (2 boxes desktop, 1 box mobile)
   useEffect(() => {

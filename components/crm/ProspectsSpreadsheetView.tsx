@@ -36,6 +36,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
@@ -80,6 +82,13 @@ export default function ProspectsSpreadsheetView({
 }: ProspectsSpreadsheetViewProps) {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateProspect = can("CRM", "prospects", "canCreate");
+  const canEditProspect = can("CRM", "prospects", "canEdit");
+  const canDeleteProspect = can("CRM", "prospects", "canDelete");
+  const canImportProspect = can("CRM", "prospects", "canImport");
+  const canExportProspect = can("CRM", "prospects", "canExport");
+  const canBulkDeleteProspect = isSuperAdmin && canDeleteProspect;
   const {
     selectedIds: selectedRowIds,
     isDeleting: isBulkDeleting,
@@ -449,6 +458,7 @@ export default function ProspectsSpreadsheetView({
   });
 
   return (
+    <PermissionGuard product="CRM" moduleKey="prospects">
     <div className="space-y-4">
       {/* 1. TOP-LEVEL TABS (TL-WISE HIERARCHY) */}
       <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
@@ -635,34 +645,40 @@ export default function ProspectsSpreadsheetView({
             </Button>
           )}
 
-          <BulkExportMenu
-            moduleKey="prospects"
-            selectedIds={isSuperAdmin ? selectedRowIds : []}
-            totalCount={rows.length}
-            filters={{ sheetId: activeSheet?.id }}
-            searchQuery={search}
-          />
+          {canExportProspect && (
+            <BulkExportMenu
+              moduleKey="prospects"
+              selectedIds={canBulkDeleteProspect ? selectedRowIds : []}
+              totalCount={rows.length}
+              filters={{ sheetId: activeSheet?.id }}
+              searchQuery={search}
+            />
+          )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setIsBulkOpen(true)}
-            className="rounded-full text-xs gap-1.5 h-8 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-            Import Prospects
-          </Button>
+          {canImportProspect && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsBulkOpen(true)}
+              className="rounded-full text-xs gap-1.5 h-8 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+              Import Prospects
+            </Button>
+          )}
 
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleAddRow}
-            className="rounded-full text-xs font-semibold px-4 h-8 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Row
-          </Button>
+          {canCreateProspect && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleAddRow}
+              className="rounded-full text-xs font-semibold px-4 h-8 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Row
+            </Button>
+          )}
         </div>
       </div>
 
@@ -673,7 +689,7 @@ export default function ProspectsSpreadsheetView({
             {/* Sticky Table Header */}
             <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-slate-700 font-bold text-[11px]">
               <tr>
-                {isSuperAdmin && (
+                {canBulkDeleteProspect && (
                   <th className="py-2.5 px-3 w-10 text-center bg-slate-200/80 border-r border-slate-300">
                     <input
                       ref={(el) => {
@@ -714,7 +730,7 @@ export default function ProspectsSpreadsheetView({
               {filteredRows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={columns.length + (isSuperAdmin ? 3 : 2)}
+                    colSpan={columns.length + (canBulkDeleteProspect ? 3 : 2)}
                     className="py-16 text-center text-slate-400 bg-slate-50/40"
                   >
                     <FileSpreadsheet className="h-8 w-8 mx-auto text-slate-300 mb-2" />
@@ -734,7 +750,7 @@ export default function ProspectsSpreadsheetView({
                         isConverted ? "bg-emerald-50/30" : ""
                       }`}
                     >
-                      {isSuperAdmin && (
+                      {canBulkDeleteProspect && (
                         <td
                           className="py-1 px-2 text-center bg-slate-50 border-r border-slate-200"
                           onClick={(e) => e.stopPropagation()}
@@ -765,10 +781,11 @@ export default function ProspectsSpreadsheetView({
                             {col.type === "BADGE" || col.type === "SELECT" ? (
                               <select
                                 defaultValue={cellValue}
+                                disabled={!canEditProspect}
                                 onChange={(e) =>
                                   handleCellBlur(row.id, col.key, e.target.value, cellValue)
                                 }
-                                className="w-full h-8 px-2 rounded-lg bg-transparent hover:bg-slate-100 focus:bg-white border-0 text-xs font-semibold focus:ring-1 focus:ring-[#F0944D] cursor-pointer"
+                                className="w-full h-8 px-2 rounded-lg bg-transparent hover:bg-slate-100 focus:bg-white border-0 text-xs font-semibold focus:ring-1 focus:ring-[#F0944D] cursor-pointer disabled:opacity-75 disabled:cursor-not-allowed"
                               >
                                 <option value="">— Select —</option>
                                 {(col.options || []).map((opt) => (
@@ -781,15 +798,17 @@ export default function ProspectsSpreadsheetView({
                               <input
                                 type="date"
                                 defaultValue={cellValue}
+                                disabled={!canEditProspect}
                                 onBlur={(e) =>
                                   handleCellBlur(row.id, col.key, e.target.value, cellValue)
                                 }
-                                className="w-full h-8 px-2 rounded-lg bg-transparent hover:bg-slate-100 focus:bg-white border-0 text-xs font-mono focus:ring-1 focus:ring-[#F0944D]"
+                                className="w-full h-8 px-2 rounded-lg bg-transparent hover:bg-slate-100 focus:bg-white border-0 text-xs font-mono focus:ring-1 focus:ring-[#F0944D] disabled:opacity-75 disabled:cursor-not-allowed"
                               />
                             ) : (
                               <input
                                 type="text"
                                 defaultValue={cellValue}
+                                disabled={!canEditProspect}
                                 placeholder="—"
                                 onBlur={(e) =>
                                   handleCellBlur(row.id, col.key, e.target.value, cellValue)
@@ -799,7 +818,7 @@ export default function ProspectsSpreadsheetView({
                                     (e.target as HTMLInputElement).blur();
                                   }
                                 }}
-                                className="w-full h-8 px-2 rounded-lg bg-transparent hover:bg-slate-100 focus:bg-white border-0 text-xs focus:ring-1 focus:ring-[#F0944D]"
+                                className="w-full h-8 px-2 rounded-lg bg-transparent hover:bg-slate-100 focus:bg-white border-0 text-xs focus:ring-1 focus:ring-[#F0944D] disabled:opacity-75 disabled:cursor-not-allowed"
                               />
                             )}
 
@@ -831,14 +850,16 @@ export default function ProspectsSpreadsheetView({
                             </span>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => setDeletingRowId(row.id)}
-                            title="Delete Row"
-                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {canDeleteProspect && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingRowId(row.id)}
+                              title="Delete Row"
+                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1180,13 +1201,15 @@ export default function ProspectsSpreadsheetView({
       </Dialog>
 
       {/* BULK IMPORT WIZARD */}
-      <BulkImportWizard
-        open={isBulkOpen}
-        onOpenChange={setIsBulkOpen}
-        moduleKey="prospects"
-        options={{ sheetId: activeSheet?.id }}
-        onSuccess={() => window.location.reload()}
-      />
+      {canImportProspect && (
+        <BulkImportWizard
+          open={isBulkOpen}
+          onOpenChange={setIsBulkOpen}
+          moduleKey="prospects"
+          options={{ sheetId: activeSheet?.id }}
+          onSuccess={() => window.location.reload()}
+        />
+      )}
 
       {/* CONFIRMATION DELETE ROW MODAL */}
       <ConfirmationModal
@@ -1199,7 +1222,7 @@ export default function ProspectsSpreadsheetView({
       />
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteProspect}
         selectedCount={selectedRowIds.length}
         moduleName="Prospect"
         onClear={clearRowSelection}
@@ -1215,5 +1238,6 @@ export default function ProspectsSpreadsheetView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

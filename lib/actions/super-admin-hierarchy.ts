@@ -15,7 +15,9 @@ import {
   getEffectivePaymentWhere,
   getIstBoundsForRange,
   getDealEffectiveDate,
+  normalizeBranchKey,
 } from "@/lib/dashboard/revenue";
+import { buildOrgHierarchyTree } from "@/lib/dashboard/org-hierarchy";
 
 export interface HierarchyNodeMetrics {
   targetAmount: number;
@@ -95,14 +97,84 @@ export interface HierarchyHODNode {
   branches: HierarchyBranchNode[];
 }
 
+export interface SuperAdminHierarchyDepartmentTree {
+  department: string;
+  slug: string;
+  totalStaffCount: number;
+  onlineCount: number;
+  hods: Array<{
+    id: string;
+    isSyntheticDeptNode: boolean;
+    name: string;
+    designation: string;
+    department: string;
+    branch: string;
+    systemRole: string;
+    subordinateCount: number;
+    totalStaffCount: number;
+    onlineCount: number;
+    bookedRevenue: number;
+    targetAmount: number;
+    attainmentRate: number;
+    teamLeaders: Array<{
+      id: string;
+      name: string;
+      designation: string;
+      department: string;
+      branch: string;
+      subordinateCount: number;
+      totalStaffCount: number;
+      onlineCount: number;
+      bookedRevenue: number;
+      targetAmount: number;
+      attainmentRate: number;
+      teamMembers: Array<{
+        id: string;
+        name: string;
+        designation: string;
+        department: string;
+        branch: string;
+        isOnline: boolean;
+        bookedRevenue: number;
+        targetAmount: number;
+        attainmentRate: number;
+      }>;
+    }>;
+    directMembers: Array<{
+      id: string;
+      name: string;
+      designation: string;
+      department: string;
+      branch: string;
+      isOnline: boolean;
+      bookedRevenue: number;
+      targetAmount: number;
+      attainmentRate: number;
+    }>;
+    unassignedMembers: Array<{
+      id: string;
+      name: string;
+      designation: string;
+      department: string;
+      branch: string;
+      isOnline: boolean;
+      bookedRevenue: number;
+      targetAmount: number;
+      attainmentRate: number;
+    }>;
+  }>;
+}
+
 export interface SuperAdminHierarchyData {
   filter: {
     range: string;
     startDate: string;
     endDate: string;
     label: string;
+    branch?: string;
   };
   hod: HierarchyHODNode;
+  departments?: SuperAdminHierarchyDepartmentTree[];
   summary: {
     totalEmployees: number;
     totalBranches: number;
@@ -112,6 +184,7 @@ export interface SuperAdminHierarchyData {
     totalAchievedRevenue: number;
     overallAttainment: number;
     activeTodayCount: number;
+    departmentsCount?: number;
   };
 }
 
@@ -183,6 +256,7 @@ export async function getSuperAdminHierarchyData(params?: {
   range?: string;
   from?: string;
   to?: string;
+  branch?: string;
 }): Promise<SuperAdminHierarchyData> {
   const currentUser = await getCurrentUser();
   if (!currentUser) {
@@ -208,22 +282,18 @@ export async function getSuperAdminHierarchyData(params?: {
 
   // Parallel Database Queries for maximum speed
   const [
-    salesEmployees,
+    allActiveEmployees,
     salesTargetsInPeriod,
     dealsInPeriod,
     quotationsInPeriod,
     paymentsInPeriod,
     attendancesToday,
   ] = await Promise.all([
-    // 1. All Sales department / BDM employees
+    // 1. All active non-Super-Admin employees across all departments
     db.employee.findMany({
       where: {
-        OR: [
-          { department: { contains: "Sales", mode: "insensitive" } },
-          { designation: { contains: "Sales", mode: "insensitive" } },
-          { designation: { contains: "BDM", mode: "insensitive" } },
-          { designation: { contains: "Business Development", mode: "insensitive" } },
-        ],
+        status: "ACTIVE",
+        systemRole: { not: SystemRole.SUPER_ADMIN },
       },
       select: {
         id: true,
@@ -237,8 +307,11 @@ export async function getSuperAdminHierarchyData(params?: {
         department: true,
         branch: true,
         systemRole: true,
+        status: true,
         monthlyTarget: true,
         teamLeaderId: true,
+        reportingManagerId: true,
+        branchManagerId: true,
         isOnline: true,
         lastSeen: true,
       },
@@ -358,8 +431,31 @@ export async function getSuperAdminHierarchyData(params?: {
 
   const employeeMetricsMap = new Map<string, HierarchyNodeMetrics>();
 
-  // Initialize metrics for all sales employees
-  for (const emp of salesEmployees) {
+  // Scoped active Sales employees (for Orbital visualizer compatibility)
+  const branchFilterKey =
+    params?.branch && params.branch.toLowerCase() !== "all"
+      ? normalizeBranchKey(params.branch)
+      : null;
+
+  const salesEmployees = allActiveEmployees.filter((emp) => {
+    if (
+      branchFilterKey !== null &&
+      normalizeBranchKey(emp.branch) !== branchFilterKey
+    ) {
+      return false;
+    }
+    const dept = (emp.department || "").toLowerCase();
+    const desig = (emp.designation || "").toLowerCase();
+    return (
+      dept.includes("sales") ||
+      desig.includes("sales") ||
+      desig.includes("bdm") ||
+      desig.includes("business development")
+    );
+  });
+
+  // Initialize metrics for all active employees across departments
+  for (const emp of allActiveEmployees) {
     const target = computeEmployeePeriodTarget(
       emp.id,
       emp.monthlyTarget || 0,
@@ -727,23 +823,148 @@ export async function getSuperAdminHierarchyData(params?: {
     branches: branchNodes,
   };
 
+  // Multi-department deterministic tree with bottom-up deduplicated roll-ups
+  const isHierarchyEmpOnline = (emp: (typeof allActiveEmployees)[number]) => {
+    const att = attendanceMap.get(emp.id);
+    if (att) {
+      return att.status === "ACTIVE" || att.status === "MEETING_MODE" || att.status === "IDLE";
+    }
+    return Boolean(emp.isOnline);
+  };
+
+  const fullOrgTree = buildOrgHierarchyTree({
+    employees: allActiveEmployees,
+    branchFilter: params?.branch,
+    isEmployeeOnline: isHierarchyEmpOnline,
+  });
+
+  const sumSubtreeMetrics = (ids: string[]) => {
+    let targetAmount = 0;
+    let bookedRevenue = 0;
+    for (const id of new Set(ids)) {
+      const m = employeeMetricsMap.get(id);
+      if (m) {
+        targetAmount += m.targetAmount;
+        bookedRevenue += m.achievedAmount;
+      }
+    }
+    const attainmentRate =
+      targetAmount > 0
+        ? Math.min(999, Math.round((bookedRevenue / targetAmount) * 100))
+        : bookedRevenue > 0
+          ? 100
+          : 0;
+    return {
+      targetAmount: Math.round(targetAmount),
+      bookedRevenue: Math.round(bookedRevenue),
+      attainmentRate,
+    };
+  };
+
+  const departments: SuperAdminHierarchyDepartmentTree[] =
+    fullOrgTree.departments.map((deptNode) => ({
+      department: deptNode.department,
+      slug: deptNode.slug,
+      totalStaffCount: deptNode.totalStaffCount,
+      onlineCount: deptNode.onlineCount,
+      hods: deptNode.hods.map((h) => {
+        const hodRoll = sumSubtreeMetrics(h.subtreeIds);
+        return {
+          id: h.id,
+          isSyntheticDeptNode: h.isSyntheticDeptNode,
+          name: h.name,
+          designation: h.designation,
+          department: h.department,
+          branch: h.branch,
+          systemRole: h.systemRole,
+          subordinateCount: h.subordinateCount,
+          totalStaffCount: h.totalStaffCount,
+          onlineCount: h.onlineCount,
+          bookedRevenue: hodRoll.bookedRevenue,
+          targetAmount: hodRoll.targetAmount,
+          attainmentRate: hodRoll.attainmentRate,
+          teamLeaders: h.teamLeaders.map((tl) => {
+            const tlRoll = sumSubtreeMetrics(tl.subtreeIds);
+            return {
+              id: tl.employee.id,
+              name: `${tl.employee.firstName} ${tl.employee.lastName}`.trim(),
+              designation: tl.employee.designation || "Team Leader",
+              department: tl.department,
+              branch: tl.employee.branch || h.branch,
+              subordinateCount: tl.subordinateCount,
+              totalStaffCount: tl.totalStaffCount,
+              onlineCount: tl.onlineCount,
+              bookedRevenue: tlRoll.bookedRevenue,
+              targetAmount: tlRoll.targetAmount,
+              attainmentRate: tlRoll.attainmentRate,
+              teamMembers: tl.teamMembers.map((tm) => {
+                const m = employeeMetricsMap.get(tm.employee.id);
+                return {
+                  id: tm.employee.id,
+                  name: `${tm.employee.firstName} ${tm.employee.lastName}`.trim(),
+                  designation: tm.employee.designation || "Team Member",
+                  department: tm.department,
+                  branch: tm.employee.branch || h.branch,
+                  isOnline: tm.isOnline,
+                  bookedRevenue: Math.round(m?.achievedAmount || 0),
+                  targetAmount: Math.round(m?.targetAmount || 0),
+                  attainmentRate: m?.attainmentRate || 0,
+                };
+              }),
+            };
+          }),
+          directMembers: h.directMembers.map((tm) => {
+            const m = employeeMetricsMap.get(tm.employee.id);
+            return {
+              id: tm.employee.id,
+              name: `${tm.employee.firstName} ${tm.employee.lastName}`.trim(),
+              designation: tm.employee.designation || "Team Member",
+              department: tm.department,
+              branch: tm.employee.branch || h.branch,
+              isOnline: tm.isOnline,
+              bookedRevenue: Math.round(m?.achievedAmount || 0),
+              targetAmount: Math.round(m?.targetAmount || 0),
+              attainmentRate: m?.attainmentRate || 0,
+            };
+          }),
+          unassignedMembers: h.unassignedMembers.map((tm) => {
+            const m = employeeMetricsMap.get(tm.employee.id);
+            return {
+              id: tm.employee.id,
+              name: `${tm.employee.firstName} ${tm.employee.lastName}`.trim(),
+              designation: tm.employee.designation || "Team Member",
+              department: tm.department,
+              branch: tm.employee.branch || h.branch,
+              isOnline: tm.isOnline,
+              bookedRevenue: Math.round(m?.achievedAmount || 0),
+              targetAmount: Math.round(m?.targetAmount || 0),
+              attainmentRate: m?.attainmentRate || 0,
+            };
+          }),
+        };
+      }),
+    }));
+
   return {
     filter: {
       range: effectiveRange,
       startDate: startDate.toISOString(),
       endDate: endDate.toISOString(),
       label,
+      branch: params?.branch || "all",
     },
     hod: hodNode,
+    departments,
     summary: {
-      totalEmployees: salesEmployees.length,
+      totalEmployees: fullOrgTree.totalActiveEmployees,
       totalBranches,
       totalTLs,
       totalTMs,
       totalRevenueTarget: hodMetrics.targetAmount,
       totalAchievedRevenue: hodMetrics.achievedAmount,
       overallAttainment: hodMetrics.attainmentRate,
-      activeTodayCount,
+      activeTodayCount: fullOrgTree.totalOnlineEmployees,
+      departmentsCount: departments.length,
     },
   };
 }

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
+import { requirePermission } from "@/lib/auth/rbac";
 import { LeadStatus } from "@prisma/client";
 
 export interface ActionResult<T = unknown> {
@@ -111,7 +112,10 @@ export async function getProspectsDataAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user);
+    const perm = await requirePermission(user, "CRM", "prospects", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const scope = await getCrmUserScope(user, "prospects");
 
     // Ensure at least one default TL tab exists if the database is fresh
     let tabsCount = await db.prospectTab.count();
@@ -784,6 +788,9 @@ export async function updateProspectRowCellAction(
     const currentData = (row.data as Record<string, any>) || {};
     const updatedData = { ...currentData, [columnKey]: value };
 
+    const perm = await requirePermission(user, "CRM", "prospects", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     await db.prospectRow.update({
       where: { id: rowId },
       data: { data: updatedData },
@@ -799,6 +806,9 @@ export async function deleteProspectRowAction(rowId: string): Promise<ActionResu
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "prospects", "canDelete");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     await db.prospectRow.delete({ where: { id: rowId } });
     revalidatePath("/crm/prospects");
@@ -845,6 +855,9 @@ export async function convertProspectToLeadAction(rowId: string): Promise<Action
 
     // Mark status in prospect row as Converted
     const updatedData = { ...data, status: "Converted" };
+    const perm = await requirePermission(user, "CRM", "prospects", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     await db.prospectRow.update({
       where: { id: rowId },
       data: { data: updatedData },

@@ -36,6 +36,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
@@ -90,6 +92,14 @@ export default function PaymentsView({
   const [isDeleting, setIsDeleting] = useState(false);
 
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreatePayment = can("CRM", "payment_records", "canCreate");
+  const canDeletePayment = can("CRM", "payment_records", "canDelete");
+  const canImportPayment = can("CRM", "payment_records", "canImport");
+  const canExportPayment = can("CRM", "payment_records", "canExport");
+  const canApprovePayment = can("CRM", "payment_records", "canApprove");
+  const canCreateDealFromPayment = can("CRM", "deals", "canCreate");
+  const canBulkDeletePayment = isSuperAdmin && canDeletePayment;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedPaymentIds,
@@ -295,6 +305,7 @@ export default function PaymentsView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="payment_records">
     <div className="space-y-6">
       {/* 1. FINANCIAL METRIC CARDS */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -448,7 +459,7 @@ export default function PaymentsView({
         </div>
 
         <div className="flex items-center gap-2">
-          {isSuperAdmin && selectedPaymentIds.length > 0 && (
+          {canBulkDeletePayment && selectedPaymentIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedPaymentIds.length} selected</span>
               <button
@@ -461,29 +472,35 @@ export default function PaymentsView({
             </div>
           )}
 
-          <BulkExportMenu
-            moduleKey="payments"
-            selectedIds={selectedPaymentIds}
-            totalCount={filteredPayments.length}
-            searchQuery={search}
-          />
+          {canExportPayment && (
+            <BulkExportMenu
+              moduleKey="payments"
+              selectedIds={selectedPaymentIds}
+              totalCount={filteredPayments.length}
+              searchQuery={search}
+            />
+          )}
 
-          <Button
-            variant="outline"
-            onClick={() => setIsBulkOpen(true)}
-            className="h-9 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-            Import Payments
-          </Button>
+          {canImportPayment && (
+            <Button
+              variant="outline"
+              onClick={() => setIsBulkOpen(true)}
+              className="h-9 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+              Import Payments
+            </Button>
+          )}
 
-          <Button
-            onClick={() => setIsFormOpen(true)}
-            className="h-9 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95"
-          >
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
-            Log New Payment
-          </Button>
+          {canCreatePayment && (
+            <Button
+              onClick={() => setIsFormOpen(true)}
+              className="h-9 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95"
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
+              Log New Payment
+            </Button>
+          )}
         </div>
       </div>
 
@@ -493,7 +510,7 @@ export default function PaymentsView({
           <table className="w-full text-left text-xs text-slate-600">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
               <tr>
-                {isSuperAdmin && (
+                {canBulkDeletePayment && (
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       ref={(el) => {
@@ -522,7 +539,7 @@ export default function PaymentsView({
             <tbody className="divide-y divide-slate-100">
               {filteredPayments.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 10 : 9} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeletePayment ? 10 : 9} className="px-4 py-12 text-center text-slate-400">
                     <IndianRupee className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                     <p className="font-medium text-slate-600">No payment receipts found</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
@@ -533,7 +550,7 @@ export default function PaymentsView({
               ) : (
                 filteredPayments.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50/70 transition-colors group">
-                    {isSuperAdmin && (
+                    {canBulkDeletePayment && (
                       <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -661,7 +678,7 @@ export default function PaymentsView({
                         </Button>
 
                         {/* 1-Click Convert to Deal (For First Payment) */}
-                        {p.paymentType === PaymentType.FIRST_PAYMENT && !p.isConvertedToDeal && (
+                        {canCreateDealFromPayment && p.paymentType === PaymentType.FIRST_PAYMENT && !p.isConvertedToDeal && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -680,7 +697,7 @@ export default function PaymentsView({
                         )}
 
                         {/* Accounts Review & Verify Button */}
-                        {isAccountsUser && p.status === PaymentVerificationStatus.UNVERIFIED && (
+                        {isAccountsUser && canApprovePayment && p.status === PaymentVerificationStatus.UNVERIFIED && (
                           <Button
                             size="sm"
                             onClick={() => setVerifyTarget(p)}
@@ -692,7 +709,7 @@ export default function PaymentsView({
                         )}
 
                         {/* Delete Button */}
-                        {(canManageAll || p.status === PaymentVerificationStatus.UNVERIFIED) && (
+                        {canDeletePayment && (canManageAll || p.status === PaymentVerificationStatus.UNVERIFIED) && (
                           <Button
                             variant="ghost"
                             size="icon"
@@ -753,15 +770,17 @@ export default function PaymentsView({
       />
 
       {/* Bulk Import Wizard Modal */}
-      <BulkImportWizard
-        open={isBulkOpen}
-        onOpenChange={setIsBulkOpen}
-        moduleKey="payments"
-        onSuccess={() => window.location.reload()}
-      />
+      {canImportPayment && (
+        <BulkImportWizard
+          open={isBulkOpen}
+          onOpenChange={setIsBulkOpen}
+          moduleKey="payments"
+          onSuccess={() => window.location.reload()}
+        />
+      )}
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeletePayment}
         selectedCount={selectedPaymentIds.length}
         moduleName="Payment"
         onClear={clearPaymentSelection}
@@ -777,5 +796,6 @@ export default function PaymentsView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

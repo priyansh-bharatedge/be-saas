@@ -26,6 +26,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { deleteEmployeeAction } from "@/lib/actions/employee";
 import { DEPARTMENT_FILTER_TABS } from "@/lib/constants/departments";
 import { toast } from "sonner";
@@ -132,6 +134,13 @@ export function EmployeeListView({
   isSuperAdmin: isSuperAdminProp = false,
 }: EmployeeListViewProps) {
   const isSuperAdmin = useIsSuperAdmin(isSuperAdminProp);
+  const { can } = usePermissions();
+  const canCreateEmp = canCreate && can("HRMS", "employees", "canCreate");
+  const canImportEmp = canCreate && can("HRMS", "employees", "canImport");
+  const canExportEmp = can("HRMS", "employees", "canExport");
+  const canEditEmp = canEditHrFields && can("HRMS", "employees", "canEdit");
+  const canDeleteEmp = canDelete && can("HRMS", "employees", "canDelete");
+  const canBulkDeleteEmp = isSuperAdmin && can("HRMS", "employees", "canDelete");
   const [employees, setEmployees] = useState<EmployeeRecord[]>(initialEmployees);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
@@ -351,6 +360,7 @@ export function EmployeeListView({
   };
 
   return (
+    <PermissionGuard product="HRMS" moduleKey="employees">
     <div className="space-y-6">
       {/* 1. Translucent, Glassmorphic Container Block (per Reference Image 1) */}
       <div className="rounded-[36px] bg-white/70 backdrop-blur-2xl border border-white/80 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 sm:p-8">
@@ -383,7 +393,7 @@ export function EmployeeListView({
         <div className="relative z-20 flex flex-col md:flex-row md:items-center justify-between gap-4 mb-5">
           {/* Create Employee + Import + Export Actions */}
           <div className="flex flex-wrap items-center gap-2">
-            {canCreate && (
+            {canCreateEmp && (
               <Link
                 href="/hrms/directory/new"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-slate-200/90 bg-white/90 hover:bg-white text-slate-800 text-xs font-medium shadow-2xs hover:shadow-xs transition-all cursor-pointer w-fit"
@@ -393,7 +403,7 @@ export function EmployeeListView({
               </Link>
             )}
 
-            {canCreate && (
+            {canImportEmp && (
               <Button
                 type="button"
                 variant="outline"
@@ -406,14 +416,16 @@ export function EmployeeListView({
               </Button>
             )}
 
-            <BulkExportMenu
-              moduleKey="employees"
-              selectedIds={isSuperAdmin ? selectedEmployeeIds : []}
-              totalCount={filteredEmployees.length}
-              searchQuery={search}
-            />
+            {canExportEmp && (
+              <BulkExportMenu
+                moduleKey="employees"
+                selectedIds={canBulkDeleteEmp ? selectedEmployeeIds : []}
+                totalCount={filteredEmployees.length}
+                searchQuery={search}
+              />
+            )}
 
-            {isSuperAdmin && totalSelectedCount > 0 && (
+            {canBulkDeleteEmp && totalSelectedCount > 0 && (
               <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
                 <span>{totalSelectedCount} selected</span>
                 <button
@@ -548,7 +560,7 @@ export function EmployeeListView({
             {/* Table Header (thead): Shaded translucent gray row with sentence case typography */}
             <thead>
               <tr className="bg-[#E7EAEF]/90 text-slate-600">
-                {isSuperAdmin && (
+                {canBulkDeleteEmp && (
                   <th className="py-3 px-3 pl-4 font-medium text-slate-600 rounded-l-2xl whitespace-nowrap w-10 text-center">
                     <input
                       ref={(el) => {
@@ -568,7 +580,7 @@ export function EmployeeListView({
                     />
                   </th>
                 )}
-                <th className={`py-3 px-4 font-medium text-slate-600 whitespace-nowrap ${isSuperAdmin ? "" : "rounded-l-2xl pl-5"}`}>
+                <th className={`py-3 px-4 font-medium text-slate-600 whitespace-nowrap ${canBulkDeleteEmp ? "" : "rounded-l-2xl pl-5"}`}>
                   Employee ID
                 </th>
                 <th className="py-3 px-4 font-medium text-slate-600 whitespace-nowrap">
@@ -624,7 +636,7 @@ export function EmployeeListView({
                       }`}
                       onClick={() => handleOpenDrawer(emp)}
                     >
-                      {isSuperAdmin && (
+                      {canBulkDeleteEmp && (
                         <td className="py-3.5 px-3 pl-4 border-b border-slate-200/50 text-center" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
@@ -736,7 +748,7 @@ export function EmployeeListView({
                         className="flex items-center justify-end gap-1"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {canEditHrFields && (
+                        {canEditEmp && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -749,17 +761,17 @@ export function EmployeeListView({
                             <Sliders className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {(canEditHrFields || emp.id === currentUserId) && (
+                        {(canEditEmp || (emp.id === currentUserId && can("HRMS", "employees", "canEdit"))) && (
                           <button
                             type="button"
                             onClick={(e) => handleOpenEdit(e, emp)}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-[#588594] hover:bg-[#EBF3F6] transition-colors cursor-pointer"
-                            title={canEditHrFields ? "Edit Staff Record" : "Edit My Personal Contact Info"}
+                            title={canEditEmp ? "Edit Staff Record" : "Edit My Personal Contact Info"}
                           >
                             <Edit className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {canDelete && emp.id !== currentUserId && (
+                        {canDeleteEmp && emp.id !== currentUserId && (
                           <button
                             type="button"
                             onClick={(e) => handleOpenDelete(e, emp)}
@@ -908,7 +920,7 @@ export function EmployeeListView({
 
       {/* Bulk / Mass Delete Floating Action Bar + Double Confirmation Modal (Super Admin Only) */}
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteEmp}
         selectedCount={totalSelectedCount}
         moduleName="HRMS Directory"
         showInlineSelectAllBanner={false}
@@ -929,13 +941,16 @@ export function EmployeeListView({
       />
 
       {/* Bulk Import Directory Wizard */}
-      <BulkImportWizard
-        open={isImportOpen}
-        onOpenChange={setIsImportOpen}
-        moduleKey="employees"
-        onSuccess={() => window.location.reload()}
-      />
+      {canImportEmp && (
+        <BulkImportWizard
+          open={isImportOpen}
+          onOpenChange={setIsImportOpen}
+          moduleKey="employees"
+          onSuccess={() => window.location.reload()}
+        />
+      )}
     </div>
+    </PermissionGuard>
   );
 }
 

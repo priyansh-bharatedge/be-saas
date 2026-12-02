@@ -112,11 +112,18 @@ export async function GET(req: NextRequest) {
       department: target.department,
     });
 
-    return NextResponse.json({
-      success: true,
-      employee: target,
-      resolved,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        employee: target,
+        resolved,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+        },
+      }
+    );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to load user permissions.";
     return NextResponse.json({ error: message }, { status: 500 });
@@ -175,9 +182,27 @@ export async function PUT(req: NextRequest) {
     const existingMap = new Map(existingList.map((e) => [`${e.product}:${e.moduleKey}`, e]));
 
     await db.$transaction(async (tx) => {
+      const pickTriBool = (
+        incoming: boolean | null | undefined,
+        existing: boolean | null | undefined
+      ): boolean | null => (incoming !== undefined ? incoming : (existing ?? null));
+      const pickTriScope = (
+        incoming: PermissionDataScope | null | undefined,
+        existing: PermissionDataScope | null | undefined
+      ): PermissionDataScope | null => (incoming !== undefined ? incoming : (existing ?? null));
+
       for (const item of items) {
         const key = `${item.product}:${item.moduleKey}`;
         const prev = existingMap.get(key);
+
+        const nextCanView = pickTriBool(item.canView, prev?.canView);
+        const nextCanCreate = pickTriBool(item.canCreate, prev?.canCreate);
+        const nextCanEdit = pickTriBool(item.canEdit, prev?.canEdit);
+        const nextCanDelete = pickTriBool(item.canDelete, prev?.canDelete);
+        const nextCanApprove = pickTriBool(item.canApprove, prev?.canApprove);
+        const nextCanImport = pickTriBool(item.canImport, prev?.canImport);
+        const nextCanExport = pickTriBool(item.canExport, prev?.canExport);
+        const nextDataScope = pickTriScope(item.dataScope, prev?.dataScope);
 
         await tx.userPermissionOverride.upsert({
           where: {
@@ -191,25 +216,25 @@ export async function PUT(req: NextRequest) {
             employeeId,
             product: item.product,
             moduleKey: item.moduleKey,
-            canView: item.canView ?? null,
-            canCreate: item.canCreate ?? null,
-            canEdit: item.canEdit ?? null,
-            canDelete: item.canDelete ?? null,
-            canApprove: item.canApprove ?? null,
-            canImport: item.canImport ?? null,
-            canExport: item.canExport ?? null,
-            dataScope: item.dataScope ?? null,
+            canView: nextCanView,
+            canCreate: nextCanCreate,
+            canEdit: nextCanEdit,
+            canDelete: nextCanDelete,
+            canApprove: nextCanApprove,
+            canImport: nextCanImport,
+            canExport: nextCanExport,
+            dataScope: nextDataScope,
             updatedById: user.id,
           },
           update: {
-            canView: item.canView ?? null,
-            canCreate: item.canCreate ?? null,
-            canEdit: item.canEdit ?? null,
-            canDelete: item.canDelete ?? null,
-            canApprove: item.canApprove ?? null,
-            canImport: item.canImport ?? null,
-            canExport: item.canExport ?? null,
-            dataScope: item.dataScope ?? null,
+            canView: nextCanView,
+            canCreate: nextCanCreate,
+            canEdit: nextCanEdit,
+            canDelete: nextCanDelete,
+            canApprove: nextCanApprove,
+            canImport: nextCanImport,
+            canExport: nextCanExport,
+            dataScope: nextDataScope,
             updatedById: user.id,
           },
         });
@@ -234,14 +259,14 @@ export async function PUT(req: NextRequest) {
                 }
               : undefined,
             newState: {
-              canView: item.canView ?? null,
-              canCreate: item.canCreate ?? null,
-              canEdit: item.canEdit ?? null,
-              canDelete: item.canDelete ?? null,
-              canApprove: item.canApprove ?? null,
-              canImport: item.canImport ?? null,
-              canExport: item.canExport ?? null,
-              dataScope: item.dataScope ?? null,
+              canView: nextCanView,
+              canCreate: nextCanCreate,
+              canEdit: nextCanEdit,
+              canDelete: nextCanDelete,
+              canApprove: nextCanApprove,
+              canImport: nextCanImport,
+              canExport: nextCanExport,
+              dataScope: nextDataScope,
             },
             changedById: user.id,
           },

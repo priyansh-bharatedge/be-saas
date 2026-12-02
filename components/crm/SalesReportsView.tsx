@@ -25,6 +25,8 @@ import {
 import { toast } from "sonner";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 
 interface SalesReportsViewProps {
@@ -80,6 +82,10 @@ export default function SalesReportsView({
 }: SalesReportsViewProps) {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canImportReport = canImport && can("CRM", "sales_reports", "canImport");
+  const canDeleteReport = can("CRM", "sales_reports", "canDelete");
+  const canBulkDeleteReport = isSuperAdmin && canDeleteReport;
   const {
     selectedIds: selectedReportIds,
     isDeleting: isBulkDeleting,
@@ -272,6 +278,7 @@ export default function SalesReportsView({
   ];
 
   return (
+    <PermissionGuard product="CRM" moduleKey="sales_reports">
     <div className="space-y-6">
       {/* KPI Strip: Today's Snapshot vs Monthly Cumulative */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -386,7 +393,7 @@ export default function SalesReportsView({
           </div>
 
           <div className="flex items-center gap-2">
-            {canImport && (
+            {canImportReport && (
               <>
                 <Button
                   variant="outline"
@@ -420,7 +427,7 @@ export default function SalesReportsView({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-[#E7EAEF]/70 dark:bg-slate-800 text-slate-500 uppercase text-[11px] font-semibold">
-                {isSuperAdmin && (
+                {canBulkDeleteReport && (
                   <th className="py-3 px-3 w-10 text-center rounded-l-xl">
                     <input
                       ref={(el) => {
@@ -435,7 +442,7 @@ export default function SalesReportsView({
                     />
                   </th>
                 )}
-                <th className={`py-3 px-4 ${isSuperAdmin ? "" : "rounded-l-xl"}`}>Report Date</th>
+                <th className={`py-3 px-4 ${canBulkDeleteReport ? "" : "rounded-l-xl"}`}>Report Date</th>
                 <th className="py-3 px-4">BDM Name</th>
                 <th className="py-3 px-4">Work Email</th>
                 <th className="py-3 px-4">Branch</th>
@@ -447,7 +454,7 @@ export default function SalesReportsView({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredReports.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 8 : 7} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeleteReport ? 8 : 7} className="py-12 text-center text-slate-400">
                     {isPending
                       ? "Loading call reports..."
                       : "No sales talk-time snapshots recorded for this period."}
@@ -456,7 +463,7 @@ export default function SalesReportsView({
               ) : (
                 filteredReports.map((r) => (
                   <tr key={r.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                    {isSuperAdmin && (
+                    {canBulkDeleteReport && (
                       <td className="py-3.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -665,7 +672,7 @@ export default function SalesReportsView({
       </Dialog>
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteReport}
         selectedCount={selectedReportIds.length}
         moduleName="Sales Call Report"
         onClear={clearReportSelection}
@@ -681,6 +688,7 @@ export default function SalesReportsView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }
 

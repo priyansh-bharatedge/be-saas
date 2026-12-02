@@ -27,6 +27,8 @@ import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
@@ -59,6 +61,13 @@ export default function CompaniesView({
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateCompany = can("CRM", "companies", "canCreate");
+  const canEditCompany = can("CRM", "companies", "canEdit");
+  const canDeleteCompany = can("CRM", "companies", "canDelete");
+  const canImportCompany = can("CRM", "companies", "canImport");
+  const canExportCompany = can("CRM", "companies", "canExport");
+  const canBulkDeleteCompany = isSuperAdmin && canDeleteCompany;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedCompanyIds,
@@ -163,6 +172,7 @@ export default function CompaniesView({
   };
 
   return (
+    <PermissionGuard product="CRM" moduleKey="companies">
     <div className="space-y-6">
       {/* Metric Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -234,7 +244,7 @@ export default function CompaniesView({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {isSuperAdmin && selectedCompanyIds.length > 0 && (
+          {canBulkDeleteCompany && selectedCompanyIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
               <span>{selectedCompanyIds.length} selected</span>
               <button
@@ -247,33 +257,39 @@ export default function CompaniesView({
             </div>
           )}
 
-          <BulkExportMenu
-            moduleKey="companies"
-            selectedIds={selectedCompanyIds}
-            totalCount={filteredCompanies.length}
-            searchQuery={search}
-          />
+          {canExportCompany && (
+            <BulkExportMenu
+              moduleKey="companies"
+              selectedIds={selectedCompanyIds}
+              totalCount={filteredCompanies.length}
+              searchQuery={search}
+            />
+          )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setIsBulkOpen(true)}
-            className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
-          >
-            <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-            Import Companies
-          </Button>
+          {canImportCompany && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsBulkOpen(true)}
+              className="rounded-full text-xs gap-1.5 h-9 border-slate-200 text-slate-700 hover:text-slate-900 shadow-2xs font-medium"
+            >
+              <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+              Import Companies
+            </Button>
+          )}
 
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleOpenCreate}
-            className="rounded-full text-xs font-semibold px-4 h-9 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Register Company
-          </Button>
+          {canCreateCompany && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleOpenCreate}
+              className="rounded-full text-xs font-semibold px-4 h-9 text-white bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] hover:opacity-95 shadow-xs cursor-pointer gap-1.5"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Register Company
+            </Button>
+          )}
         </div>
       </div>
 
@@ -283,7 +299,7 @@ export default function CompaniesView({
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
-                {isSuperAdmin && (
+                {canBulkDeleteCompany && (
                   <th className="py-3 px-3 w-10 text-center">
                     <input
                       ref={(el) => {
@@ -310,7 +326,7 @@ export default function CompaniesView({
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredCompanies.length === 0 ? (
                 <tr>
-                  <td colSpan={isSuperAdmin ? 8 : 7} className="py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeleteCompany ? 8 : 7} className="py-12 text-center text-slate-400">
                     <Building2 className="h-8 w-8 mx-auto text-slate-300 mb-2" />
                     <p className="font-semibold text-slate-600">No companies found</p>
                     <p className="text-[11px] mt-0.5">
@@ -323,7 +339,7 @@ export default function CompaniesView({
               ) : (
                 filteredCompanies.map((comp) => (
                   <tr key={comp.id} className="hover:bg-slate-50/60 transition-colors group">
-                    {isSuperAdmin && (
+                    {canBulkDeleteCompany && (
                       <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -421,22 +437,26 @@ export default function CompaniesView({
                         >
                           <Eye className="h-3.5 w-3.5" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(comp)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-                          title="Edit Company"
-                        >
-                          <Edit2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingCompany(comp)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                          title="Delete Company"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canEditCompany && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(comp)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                            title="Edit Company"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {canDeleteCompany && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingCompany(comp)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                            title="Delete Company"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -453,11 +473,11 @@ export default function CompaniesView({
         onOpenChange={(open) => !open && setViewCompany(null)}
         company={viewCompany}
         onEdit={() => {
-          if (viewCompany) {
+          if (viewCompany && canEditCompany) {
             handleOpenEdit(viewCompany);
           }
         }}
-        canEdit={true}
+        canEdit={canEditCompany}
       />
 
       {/* Form Modal */}
@@ -489,7 +509,7 @@ export default function CompaniesView({
       />
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteCompany}
         selectedCount={selectedCompanyIds.length}
         moduleName="Companies"
         onClear={clearCompanySelection}
@@ -505,5 +525,6 @@ export default function CompaniesView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

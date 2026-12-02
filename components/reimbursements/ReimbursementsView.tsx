@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
+import { usePermissions } from "@/hooks/usePermissions";
+import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import { toast } from "sonner";
 import {
@@ -58,6 +60,10 @@ export default function ReimbursementsView({
 }: ReimbursementsViewProps) {
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
+  const { can } = usePermissions();
+  const canCreateClaim = can("HRMS", "reimbursements", "canCreate");
+  const canApproveClaim = can("HRMS", "reimbursements", "canApprove");
+  const canBulkDeleteClaim = isSuperAdmin && can("HRMS", "reimbursements", "canDelete");
   const {
     selectedIds,
     isDeleting: isBulkDeleting,
@@ -150,6 +156,7 @@ export default function ReimbursementsView({
   const pendingCount = records.filter((r) => r.status === "PENDING").length;
 
   return (
+    <PermissionGuard product="HRMS" moduleKey="reimbursements">
     <div className="space-y-6">
       {/* Top Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-3xl bg-white/80 backdrop-blur-md border border-slate-200/80 shadow-xs">
@@ -165,13 +172,15 @@ export default function ReimbursementsView({
           </p>
         </div>
 
-        <Button
-          onClick={() => setIsApplyOpen(true)}
-          className="rounded-full bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-white font-semibold text-xs px-5 py-2.5 shadow-xs cursor-pointer flex items-center gap-2 self-start sm:self-center"
-        >
-          <Plus className="h-4 w-4" />
-          Submit Expense Claim
-        </Button>
+        {canCreateClaim && (
+          <Button
+            onClick={() => setIsApplyOpen(true)}
+            className="rounded-full bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-white font-semibold text-xs px-5 py-2.5 shadow-xs cursor-pointer flex items-center gap-2 self-start sm:self-center"
+          >
+            <Plus className="h-4 w-4" />
+            Submit Expense Claim
+          </Button>
+        )}
       </div>
 
       {/* KPI Cards */}
@@ -237,7 +246,7 @@ export default function ReimbursementsView({
         </div>
       ) : (
         <div className="space-y-3">
-          {isSuperAdmin && (
+          {canBulkDeleteClaim && (
             <div className="flex items-center justify-between px-4 py-2 rounded-2xl bg-white/75 border border-slate-200/80 text-xs text-slate-600 shadow-2xs">
               <label className="flex items-center gap-2 font-semibold cursor-pointer">
                 <input
@@ -262,7 +271,7 @@ export default function ReimbursementsView({
               className="p-5 rounded-2xl bg-white/85 backdrop-blur-md border border-slate-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:border-[#ACCAD5]"
             >
               <div className="flex items-start gap-3 flex-1">
-                {isSuperAdmin && (
+                {canBulkDeleteClaim && (
                   <div className="pt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                     <input
                       type="checkbox"
@@ -330,7 +339,7 @@ export default function ReimbursementsView({
               </div>
 
               {/* Review Desk Action Buttons */}
-              {activeTab === "desk" && (
+              {activeTab === "desk" && canApproveClaim && (
                 <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
                   {item.status === "PENDING" && (
                     <>
@@ -423,7 +432,7 @@ export default function ReimbursementsView({
       </Dialog>
 
       <SuperAdminBulkActionBar
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={canBulkDeleteClaim}
         selectedCount={selectedIds.length}
         moduleName="Reimbursement"
         onClear={clearSelection}
@@ -440,5 +449,6 @@ export default function ReimbursementsView({
         }
       />
     </div>
+    </PermissionGuard>
   );
 }

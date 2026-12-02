@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter, buildDepartmentWhereFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, buildDepartmentWhereFilter, requirePermission } from "@/lib/auth/rbac";
 import {
   LeaveType,
   ApprovalStatus,
@@ -519,6 +519,9 @@ export async function reviewLeaveAsTLAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "HRMS", "leaves", "canApprove");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const employee = await resolveCurrentEmployee();
     if (!employee) return { success: false, error: "Employee record not found." };
 
@@ -602,6 +605,9 @@ export async function reviewLeaveAsHRAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "HRMS", "leaves", "canApprove");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getScopeFilter(user, "hrms");
     if (!scope.isHrAdmin && !scope.isSuperAdmin) {
@@ -732,6 +738,9 @@ export async function adjustEmployeeLeaveBalanceAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "HRMS", "leaves", "canApprove");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getScopeFilter(user, "hrms");
     if (!scope.isHrAdmin && !scope.isSuperAdmin) {
@@ -1190,6 +1199,9 @@ export async function cancelMyLeaveRequestAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
+    const perm = await requirePermission(user, "HRMS", "leaves", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
     const employee = await resolveCurrentEmployee();
     const isHR = user.role === Role.Admin || user.role === Role.HRMS;
 
@@ -1265,6 +1277,9 @@ export async function updateMyLeaveRequestAction(input: {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "HRMS", "leaves", "canEdit");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const employee = await resolveCurrentEmployee();
     if (!employee) return { success: false, error: "Employee record not found." };
