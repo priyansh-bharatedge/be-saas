@@ -1055,9 +1055,10 @@ model Employee {
   socialComments        SocialComment[]
 
   // CRM Sales Funnel Relations
-  ownedFunnelSheet      SalesFunnelSheet?  @relation("OwnedFunnelSheet")
-  createdFunnelSheets   SalesFunnelSheet[] @relation("CreatedFunnelSheets")
-  bdmFunnelEntries      SalesFunnelEntry[] @relation("BdmFunnelEntries")
+  ownedFunnelSheet      SalesFunnelSheet?   @relation("OwnedFunnelSheet")
+  createdFunnelSheets   SalesFunnelSheet[]  @relation("CreatedFunnelSheets")
+  createdFunnelColumns  SalesFunnelColumn[] @relation("CreatedFunnelColumns")
+  bdmFunnelEntries      SalesFunnelEntry[]  @relation("BdmFunnelEntries")
 
   // Dynamic RBAC Permission Overrides & Audit Logs
   permissionOverrides       UserPermissionOverride[] @relation("EmployeePermissionOverrides")
@@ -1765,7 +1766,18 @@ model AiCronLog {
 
 enum SalesFunnelSheetType {
   BDM_SHEET
-  MISSED_FOLLOWUP_COMMON
+  HIGH_VALUE_COMMON
+  OPEN_POOL
+}
+
+enum FunnelColumnFieldType {
+  TEXT
+  NUMBER
+  DATE
+  SELECT
+  TEXTAREA
+  EMAIL
+  PHONE
 }
 
 model SalesFunnelSheet {
@@ -1777,6 +1789,7 @@ model SalesFunnelSheet {
   createdById           String?
   createdBy             Employee?            @relation("CreatedFunnelSheets", fields: [createdById], references: [id], onDelete: SetNull)
   sharedWithEmployeeIds String[]             @default([])
+  shareWithAllSales     Boolean              @default(false)
 
   entries SalesFunnelEntry[]
 
@@ -1789,39 +1802,84 @@ model SalesFunnelSheet {
   @@map("sales_funnel_sheets")
 }
 
+model SalesFunnelColumn {
+  id          String                @id @default(uuid())
+  key         String                @unique
+  label       String
+  fieldType   FunnelColumnFieldType @default(TEXT)
+  options     Json?
+  isRequired  Boolean               @default(false)
+  isSystem    Boolean               @default(false)
+  isVisible   Boolean               @default(true)
+  sortOrder   Int                   @default(0)
+  createdById String?
+  createdBy   Employee?             @relation("CreatedFunnelColumns", fields: [createdById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sortOrder])
+  @@map("sales_funnel_columns")
+}
+
 model SalesFunnelEntry {
-  id                   String           @id @default(uuid())
-  sheetId              String
-  sheet                SalesFunnelSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
-  bdmId                String
-  bdm                  Employee         @relation("BdmFunnelEntries", fields: [bdmId], references: [id], onDelete: Cascade)
-  companyName          String
-  contactPersonName    String
-  phone                String
-  email                String?
-  cityState            String?
-  serviceInquired      String
-  ticketSize           Float            @default(0)
-  firstStatus          String?
-  talkTimeMinutes      Float            @default(0)
-  status               String           @default("Pending")
-  notInterestedReason  String?          @db.Text
-  followUpDate         DateTime?
-  remark               String?          @db.Text
-  isMissedFollowUp     Boolean          @default(false)
-  missedEscalationTier String?
-  missedDetectedAt     DateTime?
-  lastReminderSentAt   DateTime?
-  lastRemindedForDate  String?
-  lastEscalatedForDate String?
-  importedAt           DateTime         @default(now())
-  updatedAt            DateTime         @updatedAt
+  id                     String           @id @default(uuid())
+  sheetId                String
+  sheet                  SalesFunnelSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  bdmId                  String
+  bdm                    Employee         @relation("BdmFunnelEntries", fields: [bdmId], references: [id], onDelete: Cascade)
+  bdmEmail               String?
+  companyName            String
+  contactPersonName      String
+  phone                  String
+  email                  String?
+  city                   String?
+  state                  String?
+  cityState              String?
+  serviceInquired        String
+  ticketSize             Float            @default(0)
+  ticketTier             String           @default("UP_TO_10K")
+  assignedTlId           String?
+  assignedBmId           String?
+  assignedHodId          String?
+  firstStatus            String?
+  talkTimeMinutes        Float            @default(0)
+  status                 String           @default("Pending")
+  notInterestedReason    String?          @db.Text
+  followUpDate           DateTime?
+  remark                 String?          @db.Text
+  tlRemark               String?          @db.Text
+  bmRemark               String?          @db.Text
+  hodRemark              String?          @db.Text
+  remarkLog              Json             @default("[]")
+  remarkUpdatedAt        DateTime?
+  customFields           Json             @default("{}")
+  isOpenPool             Boolean          @default(false)
+  movedToOpenAt          DateTime?
+  previousBdmId          String?
+  claimedByBdmId         String?
+  claimedAt              DateTime?
+  isMissedFollowUp       Boolean          @default(false)
+  missedEscalationTier   String?
+  missedDetectedAt       DateTime?
+  lastReminderSentAt     DateTime?
+  lastReminderSentDate   String?
+  lastRemindedForDate    String?
+  lastEscalatedForDate   String?
+  lastHighValueNotifiedTier String?
+  importedAt             DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
 
   @@index([sheetId])
   @@index([bdmId])
   @@index([status])
   @@index([followUpDate])
   @@index([isMissedFollowUp])
+  @@index([isOpenPool])
+  @@index([ticketTier])
+  @@index([assignedTlId])
+  @@index([assignedBmId])
+  @@index([assignedHodId])
   @@map("sales_funnel_entries")
 }
 

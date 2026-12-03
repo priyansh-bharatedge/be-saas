@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { db } from "@/lib/db";
 import {
+  FunnelColumnFieldType,
   NotificationType,
   Role,
   SalesFunnelSheetType,
@@ -29,19 +30,152 @@ export type MissedEscalationTier =
 
 export interface EscalationTierMeta {
   tier: MissedEscalationTier;
+  rank: number;
   label: string;
   badge: string;
   audienceSummary: string;
 }
 
+export interface DefaultFunnelColumnDef {
+  key: string;
+  label: string;
+  fieldType: FunnelColumnFieldType;
+  options?: string[];
+  isRequired: boolean;
+  isSystem: boolean;
+  isVisible: boolean;
+  sortOrder: number;
+}
+
+export const DEFAULT_FUNNEL_COLUMNS: DefaultFunnelColumnDef[] = [
+  {
+    key: "bdmEmail",
+    label: "BDM Email",
+    fieldType: FunnelColumnFieldType.EMAIL,
+    isRequired: true,
+    isSystem: true,
+    isVisible: true,
+    sortOrder: 0,
+  },
+  {
+    key: "contactPersonName",
+    label: "Name",
+    fieldType: FunnelColumnFieldType.TEXT,
+    isRequired: true,
+    isSystem: false,
+    isVisible: true,
+    sortOrder: 1,
+  },
+  {
+    key: "companyName",
+    label: "Company",
+    fieldType: FunnelColumnFieldType.TEXT,
+    isRequired: true,
+    isSystem: false,
+    isVisible: true,
+    sortOrder: 2,
+  },
+  {
+    key: "phone",
+    label: "Number",
+    fieldType: FunnelColumnFieldType.PHONE,
+    isRequired: true,
+    isSystem: false,
+    isVisible: true,
+    sortOrder: 3,
+  },
+  {
+    key: "email",
+    label: "Email",
+    fieldType: FunnelColumnFieldType.EMAIL,
+    isRequired: false,
+    isSystem: false,
+    isVisible: true,
+    sortOrder: 4,
+  },
+  {
+    key: "city",
+    label: "City",
+    fieldType: FunnelColumnFieldType.TEXT,
+    isRequired: false,
+    isSystem: false,
+    isVisible: true,
+    sortOrder: 5,
+  },
+  {
+    key: "state",
+    label: "State",
+    fieldType: FunnelColumnFieldType.TEXT,
+    isRequired: false,
+    isSystem: false,
+    isVisible: true,
+    sortOrder: 6,
+  },
+  {
+    key: "serviceInquired",
+    label: "Service Inquired",
+    fieldType: FunnelColumnFieldType.TEXT,
+    isRequired: true,
+    isSystem: false,
+    isVisible: true,
+    sortOrder: 7,
+  },
+  {
+    key: "ticketSize",
+    label: "Ticket Size",
+    fieldType: FunnelColumnFieldType.NUMBER,
+    isRequired: false,
+    isSystem: true,
+    isVisible: true,
+    sortOrder: 8,
+  },
+  {
+    key: "status",
+    label: "Status",
+    fieldType: FunnelColumnFieldType.SELECT,
+    options: [...FUNNEL_ENTRY_STATUSES],
+    isRequired: true,
+    isSystem: true,
+    isVisible: true,
+    sortOrder: 9,
+  },
+  {
+    key: "followUpDate",
+    label: "Follow-Up Date",
+    fieldType: FunnelColumnFieldType.DATE,
+    isRequired: false,
+    isSystem: true,
+    isVisible: true,
+    sortOrder: 10,
+  },
+  {
+    key: "remark",
+    label: "Remark",
+    fieldType: FunnelColumnFieldType.TEXTAREA,
+    isRequired: false,
+    isSystem: true,
+    isVisible: true,
+    sortOrder: 11,
+  },
+];
+
+export const CORE_SYSTEM_COLUMN_KEYS = new Set([
+  "bdmEmail",
+  "ticketSize",
+  "status",
+  "followUpDate",
+  "remark",
+]);
+
 /**
- * Classifies a ticket size (₹) into its exact 4-tier missed follow-up escalation bucket.
+ * Classifies a ticket size (₹) into its exact 4-tier escalation & sharing bucket.
  */
 export function getMissedEscalationTier(ticketSize: number): EscalationTierMeta {
   const val = Number(ticketSize || 0);
   if (val <= 10000) {
     return {
       tier: "UP_TO_10K",
+      rank: 1,
       label: "Up to ₹10,000",
       badge: "Tier 1 (≤₹10K)",
       audienceSummary: "BDM",
@@ -50,6 +184,7 @@ export function getMissedEscalationTier(ticketSize: number): EscalationTierMeta 
   if (val <= 50000) {
     return {
       tier: "10K_TO_50K",
+      rank: 2,
       label: "₹10,001 – ₹50,000",
       badge: "Tier 2 (₹10K–₹50K)",
       audienceSummary: "BDM + TL",
@@ -58,6 +193,7 @@ export function getMissedEscalationTier(ticketSize: number): EscalationTierMeta 
   if (val <= 100000) {
     return {
       tier: "50K_TO_1L",
+      rank: 3,
       label: "₹50,001 – ₹1,00,000",
       badge: "Tier 3 (₹50K–₹1L)",
       audienceSummary: "BDM + TL + BM",
@@ -65,23 +201,50 @@ export function getMissedEscalationTier(ticketSize: number): EscalationTierMeta 
   }
   return {
     tier: "ABOVE_1L",
+    rank: 4,
     label: "Above ₹1,00,000",
     badge: "Tier 4 (>₹1L)",
     audienceSummary: "BDM + TL + BM + Sales HOD",
   };
 }
 
+export function getTierRankFromString(tier?: string | null): number {
+  switch (tier) {
+    case "ABOVE_1L":
+      return 4;
+    case "50K_TO_1L":
+      return 3;
+    case "10K_TO_50K":
+      return 2;
+    case "UP_TO_10K":
+    default:
+      return 1;
+  }
+}
+
 /**
- * Conditional Zod schema for updating BDM working columns.
+ * Conditional Zod schema for updating Sales Funnel entry columns.
  * Enforces Not Interested Reason + Remark strictly whenever status === "Not Interested".
  */
 export const funnelEntryUpdateSchema = z
   .object({
     entryId: z.string().uuid("Valid entry ID is required"),
+    companyName: z.string().trim().min(1).optional(),
+    contactPersonName: z.string().trim().min(1).optional(),
+    phone: z.string().trim().min(3).optional(),
+    email: z.string().trim().optional().nullable(),
+    city: z.string().trim().optional().nullable(),
+    state: z.string().trim().optional().nullable(),
+    serviceInquired: z.string().trim().min(1).optional(),
+    ticketSize: z.coerce.number().min(0).optional(),
     status: z.enum(FUNNEL_ENTRY_STATUSES),
     notInterestedReason: z.string().trim().optional().nullable(),
     followUpDate: z.string().trim().optional().nullable(),
     remark: z.string().trim().optional().nullable(),
+    tlRemark: z.string().trim().optional().nullable(),
+    bmRemark: z.string().trim().optional().nullable(),
+    hodRemark: z.string().trim().optional().nullable(),
+    customFields: z.record(z.string(), z.any()).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.status === "Not Interested") {
@@ -104,20 +267,56 @@ export const funnelEntryUpdateSchema = z
 
 export const funnelImportRowSchema = z.object({
   companyName: z.string().trim().min(1, "Company Name is required"),
-  contactPersonName: z.string().trim().min(1, "Contact Person Name is required"),
+  contactPersonName: z.string().trim().min(1, "Name is required"),
   phone: z.string().trim().min(5, "Phone Number is required"),
   email: z.string().trim().optional().default(""),
+  city: z.string().trim().optional().default(""),
+  state: z.string().trim().optional().default(""),
   cityState: z.string().trim().optional().default(""),
   serviceInquired: z.string().trim().min(1, "Service Inquired is required"),
   ticketSize: z.coerce.number().min(0, "Ticket Size must be >= 0").default(0),
   firstStatus: z.string().trim().optional().default(""),
   talkTimeMinutes: z.coerce.number().min(0, "Talk Time must be >= 0").default(0),
+  status: z.enum(FUNNEL_ENTRY_STATUSES).optional().default("Pending"),
+  followUpDate: z.string().trim().optional().default(""),
+  remark: z.string().trim().optional().default(""),
   bdmEmail: z.string().trim().toLowerCase().email("Valid BDM Email is required"),
+  customFields: z.record(z.string(), z.any()).optional().default({}),
 });
 
 /**
- * Checks whether the current user is an Admin / Sales HOD / Lead Handler / Marketing user
- * authorized to setup Funnel sheets, manage shares, and import daily CSV/XLSX rosters.
+ * Splits combined "City, State" text cleanly into separate city and state fields.
+ */
+export function splitCityAndState(
+  city?: string | null,
+  state?: string | null,
+  cityState?: string | null
+): { city: string | null; state: string | null; cityState: string | null } {
+  let cleanCity = (city || "").trim();
+  let cleanState = (state || "").trim();
+  const combined = (cityState || "").trim();
+
+  if (!cleanCity && !cleanState && combined) {
+    const parts = combined.split(/[,/|-]+/).map((p) => p.trim()).filter(Boolean);
+    cleanCity = parts[0] || "";
+    cleanState = parts.slice(1).join(", ");
+  }
+
+  const finalCity = cleanCity || null;
+  const finalState = cleanState || null;
+  const finalCombined =
+    [finalCity, finalState].filter(Boolean).join(", ") || (combined || null);
+
+  return {
+    city: finalCity,
+    state: finalState,
+    cityState: finalCombined,
+  };
+}
+
+/**
+ * Checks whether the current user is an Admin / Super Admin / Sales HOD / Lead Handler / Marketing user
+ * authorized to setup Funnel sheets, manage shares, manage dynamic columns, and import daily CSV/XLSX rosters.
  */
 export function canManageFunnelWorkspace(
   user: Pick<AuthUser, "role" | "systemRole" | "department" | "jobTitle"> | null | undefined,
@@ -163,6 +362,15 @@ export function isSalesHodEmployee(emp: {
   );
 }
 
+export function isSalesDepartmentEmployee(emp: {
+  department?: string | null;
+  status?: string | null;
+}): boolean {
+  const dept = (emp.department || "").trim().toLowerCase();
+  const status = (emp.status || "ACTIVE").toUpperCase();
+  return status !== "TERMINATED" && status !== "RESIGNED" && dept.includes("sales");
+}
+
 /**
  * Normalizes phone numbers for safe same-day re-import deduplication.
  */
@@ -175,18 +383,239 @@ export function normalizeFunnelPhoneKey(phone?: string | null): string {
 }
 
 /**
- * Parses a YYYY-MM-DD string (or Date) into a UTC midnight Date preserving the calendar day.
+ * Parses a YYYY-MM-DD string (or Date or Excel serial) into a UTC midnight Date preserving the calendar day.
  */
-export function parseFollowUpDateInput(raw?: string | null): Date | null {
-  if (!raw || !raw.trim()) return null;
-  const trimmed = raw.trim();
+export function parseFollowUpDateInput(raw?: string | number | Date | null): Date | null {
+  if (raw === null || raw === undefined) return null;
+  if (raw instanceof Date) {
+    return isNaN(raw.getTime())
+      ? null
+      : new Date(Date.UTC(raw.getFullYear(), raw.getMonth(), raw.getDate()));
+  }
+  if (typeof raw === "number") {
+    const utcDays = raw - 25569;
+    const utcValue = utcDays * 86400;
+    const d = new Date(utcValue * 1000);
+    return isNaN(d.getTime())
+      ? null
+      : new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  }
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (/^\d{5}$/.test(trimmed)) {
+    const utcDays = Number(trimmed) - 25569;
+    const d = new Date(utcDays * 86400 * 1000);
+    return isNaN(d.getTime())
+      ? null
+      : new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  }
   const ymd = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (ymd) {
     return new Date(Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3])));
   }
+  const dmy = trimmed.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+  if (dmy) {
+    return new Date(Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1])));
+  }
   const d = new Date(trimmed);
   if (isNaN(d.getTime())) return null;
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+}
+
+/**
+ * Adds N calendar days to a UTC-midnight date representing an IST YYYY-MM-DD key.
+ */
+export function addDaysToYmdKey(ymdKey: string, days: number): string {
+  const [y, m, d] = ymdKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Ensures the 12 default Sales Funnel column definitions exist in PostgreSQL cleanly.
+ */
+export async function ensureSalesFunnelDefaultColumns(createdById?: string | null) {
+  const existing = await db.salesFunnelColumn.findMany({
+    orderBy: { sortOrder: "asc" },
+  });
+  const existingKeys = new Set(existing.map((c) => c.key));
+  const missing = DEFAULT_FUNNEL_COLUMNS.filter((c) => !existingKeys.has(c.key));
+
+  if (missing.length > 0) {
+    await db.salesFunnelColumn.createMany({
+      data: missing.map((col) => ({
+        key: col.key,
+        label: col.label,
+        fieldType: col.fieldType,
+        options: col.options ? col.options : undefined,
+        isRequired: col.isRequired,
+        isSystem: col.isSystem,
+        isVisible: col.isVisible,
+        sortOrder: col.sortOrder,
+        createdById: createdById || null,
+      })),
+      skipDuplicates: true,
+    });
+    return db.salesFunnelColumn.findMany({
+      orderBy: { sortOrder: "asc" },
+    });
+  }
+
+  return existing;
+}
+
+/**
+ * Ensures the singleton High-Value Follow-Ups Common sheet exists.
+ */
+export async function ensureCommonHighValueSheet(createdById?: string | null) {
+  const existing = await db.salesFunnelSheet.findFirst({
+    where: { sheetType: SalesFunnelSheetType.HIGH_VALUE_COMMON },
+  });
+  if (existing) return existing;
+
+  return db.salesFunnelSheet.create({
+    data: {
+      name: "High-Value Follow-Ups (TL / BM / HOD)",
+      sheetType: SalesFunnelSheetType.HIGH_VALUE_COMMON,
+      createdById: createdById || null,
+      sharedWithEmployeeIds: [],
+      shareWithAllSales: false,
+    },
+  });
+}
+
+/**
+ * Ensures the singleton Open Sheet (3-day inactive Open Pool) exists.
+ */
+export async function ensureOpenPoolSheet(createdById?: string | null) {
+  const existing = await db.salesFunnelSheet.findFirst({
+    where: { sheetType: SalesFunnelSheetType.OPEN_POOL },
+  });
+  if (existing) return existing;
+
+  return db.salesFunnelSheet.create({
+    data: {
+      name: "Open Sheet",
+      sheetType: SalesFunnelSheetType.OPEN_POOL,
+      createdById: createdById || null,
+      sharedWithEmployeeIds: [],
+      shareWithAllSales: false,
+    },
+  });
+}
+
+/**
+ * Idempotently provisions and auto-shares a personal BDM_SHEET for any active Sales employee.
+ */
+export async function ensureSalesFunnelSheetForEmployee(
+  employeeId: string,
+  createdById?: string | null
+) {
+  const emp = await db.employee.findUnique({
+    where: { id: employeeId },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      department: true,
+      status: true,
+    },
+  });
+  if (!emp || emp.status === "TERMINATED") return null;
+
+  const fullName = `${emp.firstName} ${emp.lastName}`.trim() || "Sales Executive";
+
+  const existing = await db.salesFunnelSheet.findUnique({
+    where: { ownerBdmId: emp.id },
+  });
+  if (existing) {
+    if (!existing.sharedWithEmployeeIds.includes(emp.id)) {
+      return db.salesFunnelSheet.update({
+        where: { id: existing.id },
+        data: {
+          sharedWithEmployeeIds: Array.from(
+            new Set([emp.id, ...existing.sharedWithEmployeeIds])
+          ),
+        },
+      });
+    }
+    return existing;
+  }
+
+  return db.salesFunnelSheet.create({
+    data: {
+      name: fullName,
+      sheetType: SalesFunnelSheetType.BDM_SHEET,
+      ownerBdmId: emp.id,
+      createdById: createdById || emp.id,
+      sharedWithEmployeeIds: [emp.id],
+      shareWithAllSales: false,
+    },
+  });
+}
+
+/**
+ * Backfills personal BDM_SHEET tabs for every active Sales employee plus singleton Common/Open sheets and default columns.
+ */
+export async function syncAllSalesFunnelSheets(createdById?: string | null) {
+  await Promise.all([
+    ensureSalesFunnelDefaultColumns(createdById),
+    ensureCommonHighValueSheet(createdById),
+    ensureOpenPoolSheet(createdById),
+  ]);
+
+  const [salesEmployees, existingBdmSheets] = await Promise.all([
+    db.employee.findMany({
+      where: {
+        status: "ACTIVE",
+        department: { contains: "sales", mode: "insensitive" },
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+      },
+    }),
+    db.salesFunnelSheet.findMany({
+      where: { sheetType: SalesFunnelSheetType.BDM_SHEET },
+      select: { id: true, ownerBdmId: true, sharedWithEmployeeIds: true },
+    }),
+  ]);
+
+  const existingByOwner = new Map(
+    existingBdmSheets
+      .filter((s) => Boolean(s.ownerBdmId))
+      .map((s) => [s.ownerBdmId!, s])
+  );
+
+  let createdCount = 0;
+  for (const emp of salesEmployees) {
+    const existing = existingByOwner.get(emp.id);
+    if (!existing) {
+      const fullName = `${emp.firstName} ${emp.lastName}`.trim() || "Sales Executive";
+      await db.salesFunnelSheet.create({
+        data: {
+          name: fullName,
+          sheetType: SalesFunnelSheetType.BDM_SHEET,
+          ownerBdmId: emp.id,
+          createdById: createdById || emp.id,
+          sharedWithEmployeeIds: [emp.id],
+        },
+      }).catch(() => null);
+      createdCount += 1;
+    } else if (!existing.sharedWithEmployeeIds.includes(emp.id)) {
+      await db.salesFunnelSheet.update({
+        where: { id: existing.id },
+        data: {
+          sharedWithEmployeeIds: Array.from(
+            new Set([emp.id, ...existing.sharedWithEmployeeIds])
+          ),
+        },
+      });
+    }
+  }
+
+  return { syncedSalesStaff: salesEmployees.length, createdSheets: createdCount };
 }
 
 /**
@@ -216,7 +645,8 @@ export function resolveEscalationRecipients(
   tlIds: string[];
   bmIds: string[];
   salesHodIds: string[];
-  allRecipientIds: string[];
+  tierStakeholderIds: string[]; // excludes BDM (managers only)
+  allRecipientIds: string[]; // BDM + tier managers
 } {
   const empById = new Map(allEmployees.map((e) => [e.id, e]));
   const tlIds = new Set<string>();
@@ -252,7 +682,6 @@ export function resolveEscalationRecipients(
         bmIds.add(candidate.id);
       }
     }
-    // Secondary fallback: non-sales HOD stationed at that branch
     if (bmIds.size === 0) {
       for (const candidate of allEmployees) {
         if (candidate.id === bdm.id) continue;
@@ -271,16 +700,26 @@ export function resolveEscalationRecipients(
     }
   }
 
+  const tierStakeholderIds = new Set<string>();
   const allRecipientIds = new Set<string>([bdm.id]);
 
   if (tier === "10K_TO_50K" || tier === "50K_TO_1L" || tier === "ABOVE_1L") {
-    tlIds.forEach((id) => allRecipientIds.add(id));
+    tlIds.forEach((id) => {
+      tierStakeholderIds.add(id);
+      allRecipientIds.add(id);
+    });
   }
   if (tier === "50K_TO_1L" || tier === "ABOVE_1L") {
-    bmIds.forEach((id) => allRecipientIds.add(id));
+    bmIds.forEach((id) => {
+      tierStakeholderIds.add(id);
+      allRecipientIds.add(id);
+    });
   }
   if (tier === "ABOVE_1L") {
-    salesHodIds.forEach((id) => allRecipientIds.add(id));
+    salesHodIds.forEach((id) => {
+      tierStakeholderIds.add(id);
+      allRecipientIds.add(id);
+    });
   }
 
   return {
@@ -288,42 +727,103 @@ export function resolveEscalationRecipients(
     tlIds: Array.from(tlIds),
     bmIds: Array.from(bmIds),
     salesHodIds: Array.from(salesHodIds),
+    tierStakeholderIds: Array.from(tierStakeholderIds),
     allRecipientIds: Array.from(allRecipientIds),
   };
+}
+
+/**
+ * Sends immediate ticket-tier notifications to TL / BM / Sales HOD whenever a high-value lead (>₹10k)
+ * is imported, manually created, or upgraded into a higher ticket tier.
+ */
+export async function buildHighValueTierNotifications(params: {
+  entryId: string;
+  companyName: string;
+  contactPersonName: string;
+  serviceInquired: string;
+  ticketSize: number;
+  bdm: EmployeeEscalationCandidate;
+  allEmployees: EmployeeEscalationCandidate[];
+  highValueSheetId: string;
+  previousNotifiedTier?: string | null;
+}) {
+  const {
+    entryId,
+    companyName,
+    contactPersonName,
+    serviceInquired,
+    ticketSize,
+    bdm,
+    allEmployees,
+    highValueSheetId,
+    previousNotifiedTier,
+  } = params;
+
+  const tierMeta = getMissedEscalationTier(ticketSize);
+  const recipients = resolveEscalationRecipients(bdm, allEmployees, tierMeta.tier);
+
+  const bdmName = `${bdm.firstName} ${bdm.lastName}`.trim();
+  const formattedTicket = `₹${Number(ticketSize || 0).toLocaleString("en-IN", {
+    maximumFractionDigits: 0,
+  })}`;
+
+  const notifications: Array<{
+    recipientId: string;
+    title: string;
+    message: string;
+    type: NotificationType;
+    actionUrl: string;
+  }> = [];
+
+  if (tierMeta.rank > 1 && tierMeta.rank > getTierRankFromString(previousNotifiedTier)) {
+    const recipientIds = recipients.tierStakeholderIds.filter((id) => id !== bdm.id);
+    for (const recipientId of recipientIds) {
+      notifications.push({
+        recipientId,
+        title: `[${tierMeta.badge}] High-Value Funnel Lead: ${companyName}`,
+        message: `${bdmName} received a ${formattedTicket} lead (${companyName} — ${contactPersonName}, Service: ${serviceInquired}). Automatically shared in High-Value Follow-Ups (${tierMeta.audienceSummary}).`,
+        type: tierMeta.tier === "ABOVE_1L" ? NotificationType.WARNING : NotificationType.ACTION_REQUIRED,
+        actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(highValueSheetId)}&entryId=${encodeURIComponent(entryId)}`,
+      });
+    }
+  }
+
+  return {
+    tierMeta,
+    assignedTlId: recipients.tlIds[0] || null,
+    assignedBmId: recipients.bmIds[0] || null,
+    assignedHodId: recipients.salesHodIds[0] || null,
+    newLastHighValueNotifiedTier:
+      tierMeta.rank > 1 && tierMeta.rank > getTierRankFromString(previousNotifiedTier)
+        ? tierMeta.tier
+        : previousNotifiedTier || null,
+    notifications,
+  };
+}
+
+export interface RemarkLogItem {
+  authorId: string;
+  authorName: string;
+  authorRole: "BDM" | "TL" | "BM" | "HOD" | "ADMIN";
+  text: string;
+  updatedAt: string;
 }
 
 export interface EscalationRunSummary {
   checkedEntries: number;
   remindersSent: number;
   missedDetected: number;
+  movedToOpenPool: number;
   escalationsTriggered: number;
   notificationsCreated: number;
   tierCounts: Record<MissedEscalationTier, number>;
   commonSheetId: string;
+  openPoolSheetId: string;
 }
 
 /**
- * Ensures the singleton Common Missed Follow-ups sheet exists.
- */
-export async function ensureCommonMissedFollowupSheet(createdById?: string | null) {
-  const existing = await db.salesFunnelSheet.findFirst({
-    where: { sheetType: SalesFunnelSheetType.MISSED_FOLLOWUP_COMMON },
-  });
-  if (existing) return existing;
-
-  return db.salesFunnelSheet.create({
-    data: {
-      name: "Missed Follow-ups (Common)",
-      sheetType: SalesFunnelSheetType.MISSED_FOLLOWUP_COMMON,
-      createdById: createdById || null,
-      sharedWithEmployeeIds: [],
-    },
-  });
-}
-
-/**
- * Evaluates due-today reminders and missed follow-up tiered escalations across all active funnel entries.
- * Idempotent per follow-up date (never sends duplicate notifications for the same date).
+ * Evaluates due-today follow-up reminders, missed follow-up escalation flags,
+ * and strict 3-day remark-inactivity auto-moves to Open Sheet using IST dates.
  */
 export async function runSalesFunnelEscalationEngine(
   triggeredByUserId?: string | null
@@ -332,11 +832,15 @@ export async function runSalesFunnelEscalationEngine(
   const ist = getIstComponents(now);
   const todayKey = ist.normalizedDate.toISOString().slice(0, 10);
 
-  const commonSheet = await ensureCommonMissedFollowupSheet(triggeredByUserId);
+  const [commonSheet, openPoolSheet] = await Promise.all([
+    ensureCommonHighValueSheet(triggeredByUserId),
+    ensureOpenPoolSheet(triggeredByUserId),
+  ]);
 
   const [activeEntries, allEmployees] = await Promise.all([
     db.salesFunnelEntry.findMany({
       where: {
+        isOpenPool: false,
         status: { notIn: ["Converted", "Not Interested"] },
         followUpDate: { not: null },
       },
@@ -360,6 +864,7 @@ export async function runSalesFunnelEscalationEngine(
       },
     }),
     db.employee.findMany({
+      where: { status: { not: "TERMINATED" } },
       select: {
         id: true,
         firstName: true,
@@ -379,6 +884,7 @@ export async function runSalesFunnelEscalationEngine(
 
   let remindersSent = 0;
   let missedDetected = 0;
+  let movedToOpenPool = 0;
   let escalationsTriggered = 0;
   let notificationsCreated = 0;
 
@@ -400,6 +906,13 @@ export async function runSalesFunnelEscalationEngine(
   for (const entry of activeEntries) {
     if (!entry.followUpDate) continue;
     const followUpKey = entry.followUpDate.toISOString().slice(0, 10);
+    const tierMeta = getMissedEscalationTier(entry.ticketSize);
+    const recipients = resolveEscalationRecipients(
+      entry.bdm,
+      allEmployees,
+      tierMeta.tier
+    );
+
     const bdmFullName = `${entry.bdm.firstName} ${entry.bdm.lastName}`.trim();
     const formattedTicket = `₹${Number(entry.ticketSize || 0).toLocaleString("en-IN", {
       maximumFractionDigits: 0,
@@ -410,7 +923,7 @@ export async function runSalesFunnelEscalationEngine(
       year: "numeric",
     });
 
-    // 1. Due Today Proactive Reminder
+    // 1. Due Today Follow-Up Reminders (idempotent per IST day, sent to all tier stakeholders)
     if (followUpKey === todayKey) {
       if (entry.isMissedFollowUp) {
         await db.salesFunnelEntry.update({
@@ -423,19 +936,26 @@ export async function runSalesFunnelEscalationEngine(
         });
       }
 
-      if (entry.lastRemindedForDate !== todayKey) {
-        notificationsToCreate.push({
-          recipientId: entry.bdmId,
-          title: `Follow-Up Due Today: ${entry.companyName}`,
-          message: `Reminder for ${bdmFullName}: Follow-up with ${entry.companyName} (${entry.contactPersonName} • ${entry.serviceInquired}, Ticket: ${formattedTicket}) is scheduled for today (${formattedFollowUpDate}).`,
-          type: NotificationType.INFO,
-          actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(entry.sheetId)}&entryId=${encodeURIComponent(entry.id)}`,
-        });
+      if (entry.lastReminderSentDate !== todayKey && entry.lastRemindedForDate !== todayKey) {
+        for (const recipientId of recipients.allRecipientIds) {
+          const isBdmSelf = recipientId === entry.bdmId;
+          const targetSheetId = isBdmSelf || tierMeta.rank === 1 ? entry.sheetId : commonSheet.id;
+          notificationsToCreate.push({
+            recipientId,
+            title: `Follow-Up Due Today: ${entry.companyName}`,
+            message: `${
+              isBdmSelf ? "Reminder" : `[${tierMeta.badge}] Stakeholder Reminder`
+            } (${bdmFullName}): Follow-up with ${entry.companyName} (${entry.contactPersonName} • ${entry.serviceInquired}, Ticket: ${formattedTicket}) is due today (${formattedFollowUpDate}).`,
+            type: NotificationType.INFO,
+            actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(targetSheetId)}&entryId=${encodeURIComponent(entry.id)}`,
+          });
+        }
 
         await db.salesFunnelEntry.update({
           where: { id: entry.id },
           data: {
             lastReminderSentAt: now,
+            lastReminderSentDate: todayKey,
             lastRemindedForDate: todayKey,
           },
         });
@@ -444,9 +964,55 @@ export async function runSalesFunnelEscalationEngine(
       continue;
     }
 
-    // 2. Missed Follow-Up Detection & Tiered Escalation (followUpKey < todayKey)
+    // 2. Past Follow-Up Date checks
     if (followUpKey < todayKey) {
-      const tierMeta = getMissedEscalationTier(entry.ticketSize);
+      const followUpPlus3Key = addDaysToYmdKey(followUpKey, 3);
+      // Start of followUpDate in IST (UTC = YYYY-MM-DDT00:00:00Z minus 5h30m)
+      const [fy, fm, fd] = followUpKey.split("-").map(Number);
+      const startOfFollowUpDateIST = new Date(
+        Date.UTC(fy, fm - 1, fd, 0, 0, 0) - 330 * 60 * 1000
+      );
+
+      const hasRecentRemark = Boolean(
+        entry.remarkUpdatedAt && entry.remarkUpdatedAt >= startOfFollowUpDateIST
+      );
+
+      // Strict 3-Day Remark-Inactivity Auto-Transfer to Open Sheet:
+      // todayIST > followUpDate + 3 days AND remark not updated on or after followUpDate
+      if (todayKey > followUpPlus3Key && !hasRecentRemark) {
+        await db.salesFunnelEntry.update({
+          where: { id: entry.id },
+          data: {
+            isOpenPool: true,
+            movedToOpenAt: now,
+            previousBdmId: entry.bdmId,
+            isMissedFollowUp: true,
+            missedEscalationTier: tierMeta.tier,
+            missedDetectedAt: entry.missedDetectedAt || now,
+            ticketTier: tierMeta.tier,
+            assignedTlId: recipients.tlIds[0] || entry.assignedTlId,
+            assignedBmId: recipients.bmIds[0] || entry.assignedBmId,
+            assignedHodId: recipients.salesHodIds[0] || entry.assignedHodId,
+          },
+        });
+
+        for (const recipientId of recipients.allRecipientIds) {
+          notificationsToCreate.push({
+            recipientId,
+            title: `Moved to Open Sheet (3-Day Inactivity): ${entry.companyName}`,
+            message: `${entry.companyName} (${entry.serviceInquired}, Ticket: ${formattedTicket}) previously assigned to ${bdmFullName} was moved to the Open Sheet after 3+ days with no remark activity since Follow-Up Date (${formattedFollowUpDate}).`,
+            type: NotificationType.WARNING,
+            actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(openPoolSheet.id)}&entryId=${encodeURIComponent(entry.id)}`,
+          });
+        }
+
+        movedToOpenPool += 1;
+        missedDetected += 1;
+        tierCounts[tierMeta.tier] += 1;
+        continue;
+      }
+
+      // Standard Missed Follow-Up Flagging & Notification (< 3 full days or remark updated cleanly)
       missedDetected += 1;
       tierCounts[tierMeta.tier] += 1;
 
@@ -460,25 +1026,20 @@ export async function runSalesFunnelEscalationEngine(
       });
 
       if (entry.lastEscalatedForDate !== followUpKey) {
-        const recipients = resolveEscalationRecipients(
-          entry.bdm,
-          allEmployees,
-          tierMeta.tier
-        );
-
         for (const recipientId of recipients.allRecipientIds) {
           const isBdmSelf = recipientId === entry.bdmId;
+          const targetSheetId = isBdmSelf || tierMeta.rank === 1 ? entry.sheetId : commonSheet.id;
           notificationsToCreate.push({
             recipientId,
             title: isBdmSelf
               ? `Missed Follow-Up Alert: ${entry.companyName}`
               : `[${tierMeta.badge}] Missed Follow-Up Escalation: ${entry.companyName}`,
-            message: `${entry.companyName} (${entry.serviceInquired}) • BDM: ${bdmFullName} • Ticket Size: ${formattedTicket} • Missed Follow-Up Date: ${formattedFollowUpDate}. Escalation Tier: ${tierMeta.audienceSummary}.`,
+            message: `${entry.companyName} (${entry.serviceInquired}) • BDM: ${bdmFullName} • Ticket Size: ${formattedTicket} • Follow-Up Date: ${formattedFollowUpDate}. Audience: ${tierMeta.audienceSummary}.`,
             type:
               tierMeta.tier === "ABOVE_1L" || tierMeta.tier === "50K_TO_1L"
                 ? NotificationType.WARNING
                 : NotificationType.ACTION_REQUIRED,
-            actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(commonSheet.id)}&entryId=${encodeURIComponent(entry.id)}`,
+            actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(targetSheetId)}&entryId=${encodeURIComponent(entry.id)}`,
           });
         }
 
@@ -491,7 +1052,6 @@ export async function runSalesFunnelEscalationEngine(
         escalationsTriggered += 1;
       }
     } else if (entry.isMissedFollowUp) {
-      // Future follow-up date clears stale missed flag cleanly
       await db.salesFunnelEntry.update({
         where: { id: entry.id },
         data: {
@@ -514,9 +1074,11 @@ export async function runSalesFunnelEscalationEngine(
     checkedEntries: activeEntries.length,
     remindersSent,
     missedDetected,
+    movedToOpenPool,
     escalationsTriggered,
     notificationsCreated,
     tierCounts,
     commonSheetId: commonSheet.id,
+    openPoolSheetId: openPoolSheet.id,
   };
 }

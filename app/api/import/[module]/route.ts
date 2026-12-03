@@ -5,6 +5,7 @@ import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
 import { standardizeBranchLabel } from "@/lib/constants/branches";
 import { ensureOnboardingChecklist } from "@/lib/hrms/lifecycle-helpers";
+import { ensureSalesFunnelSheetForEmployee } from "@/lib/hrms/sales-funnel";
 import { Role, SystemRole, Prisma, LeadStatus, QuotationStatus, SalaryEntity, PaymentType, PaymentVerificationStatus, DealStage, OperationStage, TrackerStatus, LeaveType, ApprovalStatus, CalendarEventType, EmployeeStatus } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
@@ -695,6 +696,12 @@ export async function POST(
               employee.id,
               `${employee.firstName} ${employee.lastName}`.trim()
             );
+
+            if (String(employee.department || "").toLowerCase().includes("sales")) {
+              await ensureSalesFunnelSheetForEmployee(employee.id, user.id).catch((err) =>
+                console.error("Bulk import Sales Funnel sheet provision error:", err)
+              );
+            }
 
             createdCount++;
           } catch (e: any) {

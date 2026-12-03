@@ -6,12 +6,36 @@ import { NotificationType, SalesFunnelSheetType } from "@prisma/client";
 import { parseTalkTimeToMinutes } from "@/lib/hrms/sales-reports";
 import { checkPermission } from "@/lib/auth/rbac";
 import {
+  buildHighValueTierNotifications,
   canManageFunnelWorkspace,
+  EmployeeEscalationCandidate,
+  ensureCommonHighValueSheet,
+  ensureSalesFunnelDefaultColumns,
+  ensureSalesFunnelSheetForEmployee,
+  FUNNEL_ENTRY_STATUSES,
+  FunnelEntryStatus,
   funnelImportRowSchema,
+  getMissedEscalationTier,
   normalizeFunnelPhoneKey,
+  parseFollowUpDateInput,
+  resolveEscalationRecipients,
+  splitCityAndState,
 } from "@/lib/hrms/sales-funnel";
 
 export const dynamic = "force-dynamic";
+
+function normalizeFunnelStatusInput(raw: unknown): FunnelEntryStatus {
+  const clean = String(raw ?? "").trim().toLowerCase();
+  if (!clean) return "Pending";
+  const matched = FUNNEL_ENTRY_STATUSES.find((s) => s.toLowerCase() === clean);
+  if (matched) return matched;
+  if (clean.includes("follow")) return "Follow-Up";
+  if (clean.includes("not") && clean.includes("interest")) return "Not Interested";
+  if (clean.includes("interest")) return "Interested";
+  if (clean.includes("proposal")) return "Proposal Sent";
+  if (clean.includes("convert") || clean.includes("won")) return "Converted";
+  return "Pending";
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -47,6 +71,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    await ensureSalesFunnelDefaultColumns(user.id);
+    const highValueSheet = await ensureCommonHighValueSheet(user.id);
+
     const [allEmployees, existingSheets, openEntries] = await Promise.all([
       db.employee.findMany({
         where: { status: { not: "TERMINATED" } },
@@ -55,6 +82,14 @@ export async function POST(req: NextRequest) {
           firstName: true,
           lastName: true,
           workEmail: true,
+          branch: true,
+          department: true,
+          designation: true,
+          jobTitle: true,
+          systemRole: true,
+          teamLeaderId: true,
+          reportingManagerId: true,
+          branchManagerId: true,
         },
       }),
       db.salesFunnelSheet.findMany({
@@ -70,12 +105,19 @@ export async function POST(req: NextRequest) {
           phone: true,
           email: true,
           serviceInquired: true,
+          companyName: true,
+          contactPersonName: true,
           ticketSize: true,
+          city: true,
+          state: true,
           cityState: true,
+          customFields: true,
+          lastHighValueNotifiedTier: true,
         },
       }),
     ]);
 
+    const escalationCandidates: EmployeeEscalationCandidate[] = allEmployees;
     const empByEmail = new Map(
       allEmployees.map((e) => [e.workEmail.trim().toLowerCase(), e])
     );
@@ -90,8 +132,14 @@ export async function POST(req: NextRequest) {
       {
         id: string;
         sheetId: string;
+        companyName: string;
+        contactPersonName: string;
         ticketSize: number;
+        city: string | null;
+        state: string | null;
         cityState: string | null;
+        customFields: unknown;
+        lastHighValueNotifiedTier: string | null;
       }
     >();
     for (const entry of openEntries) {
@@ -110,6 +158,15 @@ export async function POST(req: NextRequest) {
     let updatedCount = 0;
     let skippedCount = 0;
     let sheetsCreatedCount = 0;
+    let highValueRoutedCount = 0;
+
+    const highValueNotifications: Array<{
+      recipientId: string;
+      title: string;
+      message: string;
+      type: NotificationType;
+      actionUrl: string;
+    }> = [];
 
     const routedCountsByBdm = new Map<
       string,
@@ -121,18 +178,35 @@ export async function POST(req: NextRequest) {
       const parsedTicket = Number(
         String(r?.ticketSize ?? 0).replace(/[^0-9.-]/g, "") || 0
       );
+      const splitLoc = splitCityAndState(
+        typeof r?.city === "string" ? r.city : String(r?.city ?? ""),
+        typeof r?.state === "string" ? r.state : String(r?.state ?? ""),
+        typeof r?.cityState === "string" ? r.cityState : String(r?.cityState ?? "")
+      );
+      const parsedFollowUp = parseFollowUpDateInput(r?.followUpDate);
+      const followUpIso = parsedFollowUp ? parsedFollowUp.toISOString().slice(0, 10) : "";
+      const customFields =
+        r?.customFields && typeof r.customFields === "object" && !Array.isArray(r.customFields)
+          ? (r.customFields as Record<string, unknown>)
+          : {};
 
       const candidate = {
-        companyName: r?.companyName ?? "",
-        contactPersonName: r?.contactPersonName ?? "",
+        companyName: String(r?.companyName ?? ""),
+        contactPersonName: String(r?.contactPersonName ?? ""),
         phone: String(r?.phone ?? ""),
         email: String(r?.email ?? ""),
-        cityState: String(r?.cityState ?? ""),
-        serviceInquired: r?.serviceInquired ?? "",
+        city: splitLoc.city || "",
+        state: splitLoc.state || "",
+        cityState: splitLoc.cityState || "",
+        serviceInquired: String(r?.serviceInquired ?? ""),
         ticketSize: isNaN(parsedTicket) ? 0 : Math.max(0, parsedTicket),
         firstStatus: String(r?.firstStatus ?? ""),
         talkTimeMinutes: parsedTt === null ? 0 : parsedTt,
+        status: normalizeFunnelStatusInput(r?.status),
+        followUpDate: followUpIso,
+        remark: String(r?.remark ?? ""),
         bdmEmail: String(r?.bdmEmail ?? "").trim().toLowerCase(),
+        customFields,
       };
 
       const validation = funnelImportRowSchema.safeParse(candidate);
@@ -156,23 +230,18 @@ export async function POST(req: NextRequest) {
           skippedCount += 1;
           continue;
         }
-        const createdSheet = await db.salesFunnelSheet.create({
-          data: {
-            name: bdmName,
-            sheetType: SalesFunnelSheetType.BDM_SHEET,
-            ownerBdmId: matchedEmp.id,
-            createdById: user.id,
-            sharedWithEmployeeIds: [matchedEmp.id],
-          },
-          select: {
-            id: true,
-            ownerBdmId: true,
-            name: true,
-            sharedWithEmployeeIds: true,
-          },
-        });
-        targetSheet = createdSheet;
-        sheetByBdmId.set(matchedEmp.id, createdSheet);
+        const createdSheet = await ensureSalesFunnelSheetForEmployee(matchedEmp.id, user.id);
+        if (!createdSheet) {
+          skippedCount += 1;
+          continue;
+        }
+        targetSheet = {
+          id: createdSheet.id,
+          ownerBdmId: createdSheet.ownerBdmId,
+          name: createdSheet.name,
+          sharedWithEmployeeIds: createdSheet.sharedWithEmployeeIds,
+        };
+        sheetByBdmId.set(matchedEmp.id, targetSheet);
         sheetsCreatedCount += 1;
       }
 
@@ -193,42 +262,144 @@ export async function POST(req: NextRequest) {
       };
 
       if (existingMatch) {
-        // Safe Re-Import Deduplication: update dialer/talk-time stats WITHOUT overwriting BDM status, follow-up date, or remarks
+        const effectiveTicketSize =
+          valid.ticketSize > 0 ? valid.ticketSize : existingMatch.ticketSize;
+        const tierPlan = await buildHighValueTierNotifications({
+          entryId: existingMatch.id,
+          companyName: existingMatch.companyName || valid.companyName,
+          contactPersonName: existingMatch.contactPersonName || valid.contactPersonName,
+          serviceInquired: valid.serviceInquired,
+          ticketSize: effectiveTicketSize,
+          bdm: matchedEmp,
+          allEmployees: escalationCandidates,
+          highValueSheetId: highValueSheet.id,
+          previousNotifiedTier: existingMatch.lastHighValueNotifiedTier,
+        });
+
+        const existingCf =
+          existingMatch.customFields &&
+            typeof existingMatch.customFields === "object" &&
+            !Array.isArray(existingMatch.customFields)
+            ? (existingMatch.customFields as Record<string, unknown>)
+            : {};
+        const mergedCustomFields = {
+          ...existingCf,
+          ...(valid.customFields || {}),
+        };
+
+        const mergedCity = valid.city || existingMatch.city || null;
+        const mergedState = valid.state || existingMatch.state || null;
+        const mergedCityState =
+          [mergedCity, mergedState].filter(Boolean).join(", ") ||
+          valid.cityState ||
+          existingMatch.cityState ||
+          null;
+
+        // Safe Re-Import Deduplication: update dialer/talk-time stats & dynamic metadata WITHOUT overwriting BDM status, follow-up date, or remarks
         await db.salesFunnelEntry.update({
           where: { id: existingMatch.id },
           data: {
             firstStatus: valid.firstStatus || undefined,
             talkTimeMinutes: valid.talkTimeMinutes,
-            ...(valid.ticketSize > 0 ? { ticketSize: valid.ticketSize } : {}),
-            ...(valid.cityState ? { cityState: valid.cityState } : {}),
+            ticketSize: effectiveTicketSize,
+            ticketTier: tierPlan.tierMeta.tier,
+            assignedTlId: tierPlan.assignedTlId,
+            assignedBmId: tierPlan.assignedBmId,
+            assignedHodId: tierPlan.assignedHodId,
+            lastHighValueNotifiedTier: tierPlan.newLastHighValueNotifiedTier,
+            city: mergedCity,
+            state: mergedState,
+            cityState: mergedCityState,
+            customFields: mergedCustomFields as object,
             importedAt: new Date(),
           },
         });
+
+        if (tierPlan.notifications.length > 0) {
+          highValueNotifications.push(...tierPlan.notifications);
+          highValueRoutedCount += 1;
+        }
         updatedCount += 1;
         tracker.updated += 1;
       } else {
+        const tierMeta = getMissedEscalationTier(valid.ticketSize);
+        const recipients = resolveEscalationRecipients(
+          matchedEmp,
+          escalationCandidates,
+          tierMeta.tier
+        );
+        const cleanRemark = valid.remark.trim();
+        const now = new Date();
+        const initialRemarkLog = cleanRemark
+          ? [
+            {
+              authorId: matchedEmp.id,
+              authorName: bdmName,
+              authorRole: "BDM",
+              text: cleanRemark,
+              updatedAt: now.toISOString(),
+            },
+          ]
+          : [];
+
         const created = await db.salesFunnelEntry.create({
           data: {
             sheetId: targetSheet.id,
             bdmId: matchedEmp.id,
+            bdmEmail: matchedEmp.workEmail,
             companyName: valid.companyName,
             contactPersonName: valid.contactPersonName,
             phone: valid.phone,
             email: valid.email || null,
-            cityState: valid.cityState || null,
+            city: splitLoc.city,
+            state: splitLoc.state,
+            cityState: splitLoc.cityState,
             serviceInquired: valid.serviceInquired,
             ticketSize: valid.ticketSize,
+            ticketTier: tierMeta.tier,
+            assignedTlId: recipients.tlIds[0] || null,
+            assignedBmId: recipients.bmIds[0] || null,
+            assignedHodId: recipients.salesHodIds[0] || null,
             firstStatus: valid.firstStatus || null,
             talkTimeMinutes: valid.talkTimeMinutes,
-            status: "Pending",
+            status: valid.status || "Pending",
+            followUpDate: parsedFollowUp,
+            remark: cleanRemark || null,
+            remarkUpdatedAt: cleanRemark ? now : null,
+            remarkLog: initialRemarkLog as object[],
+            customFields: (valid.customFields || {}) as object,
+            lastHighValueNotifiedTier: tierMeta.rank > 1 ? tierMeta.tier : null,
           },
         });
+
+        const tierPlan = await buildHighValueTierNotifications({
+          entryId: created.id,
+          companyName: created.companyName,
+          contactPersonName: created.contactPersonName,
+          serviceInquired: created.serviceInquired,
+          ticketSize: created.ticketSize,
+          bdm: matchedEmp,
+          allEmployees: escalationCandidates,
+          highValueSheetId: highValueSheet.id,
+          previousNotifiedTier: null,
+        });
+
+        if (tierPlan.notifications.length > 0) {
+          highValueNotifications.push(...tierPlan.notifications);
+          highValueRoutedCount += 1;
+        }
 
         const entryMeta = {
           id: created.id,
           sheetId: targetSheet.id,
+          companyName: created.companyName,
+          contactPersonName: created.contactPersonName,
           ticketSize: valid.ticketSize,
-          cityState: valid.cityState || null,
+          city: splitLoc.city,
+          state: splitLoc.state,
+          cityState: splitLoc.cityState,
+          customFields: valid.customFields || {},
+          lastHighValueNotifiedTier: created.lastHighValueNotifiedTier,
         };
         if (phoneKey) {
           openEntryByKey.set(`${matchedEmp.id}|P:${phoneKey}|${svc}`, entryMeta);
@@ -244,17 +415,22 @@ export async function POST(req: NextRequest) {
       routedCountsByBdm.set(matchedEmp.id, tracker);
     }
 
-    // Notify each BDM whose sheet received new or refreshed leads
+    // Notify each BDM whose sheet received new or refreshed leads AND notify tier managers on high-value leads
     const routingSummary = Array.from(routedCountsByBdm.values());
-    if (routingSummary.length > 0) {
+    const combinedNotifications = [
+      ...routingSummary.map((item) => ({
+        recipientId: item.bdmId,
+        title: "New Sales Funnel Leads Routed",
+        message: `${item.inserted} new and ${item.updated} updated funnel prospects have been imported into your Sales Funnel sheet (${item.bdmName}).`,
+        type: NotificationType.INFO,
+        actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(item.sheetId)}`,
+      })),
+      ...highValueNotifications,
+    ];
+
+    if (combinedNotifications.length > 0) {
       await db.notification.createMany({
-        data: routingSummary.map((item) => ({
-          recipientId: item.bdmId,
-          title: "New Sales Funnel Leads Routed",
-          message: `${item.inserted} new and ${item.updated} updated funnel prospects have been imported into your Sales Funnel sheet (${item.bdmName}).`,
-          type: NotificationType.INFO,
-          actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(item.sheetId)}`,
-        })),
+        data: combinedNotifications,
       });
     }
 
@@ -266,6 +442,7 @@ export async function POST(req: NextRequest) {
       updatedCount,
       skippedCount,
       sheetsCreatedCount,
+      highValueRoutedCount,
       routingSummary,
     });
   } catch (err: unknown) {

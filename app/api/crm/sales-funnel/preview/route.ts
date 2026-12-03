@@ -5,11 +5,30 @@ import { SalesFunnelSheetType } from "@prisma/client";
 import { parseTalkTimeToMinutes } from "@/lib/hrms/sales-reports";
 import {
   canManageFunnelWorkspace,
+  FUNNEL_ENTRY_STATUSES,
+  FunnelEntryStatus,
   funnelImportRowSchema,
+  getMissedEscalationTier,
+  MissedEscalationTier,
   normalizeFunnelPhoneKey,
+  parseFollowUpDateInput,
+  splitCityAndState,
 } from "@/lib/hrms/sales-funnel";
 
 export const dynamic = "force-dynamic";
+
+function normalizeFunnelStatusInput(raw: unknown): FunnelEntryStatus {
+  const clean = String(raw ?? "").trim().toLowerCase();
+  if (!clean) return "Pending";
+  const matched = FUNNEL_ENTRY_STATUSES.find((s) => s.toLowerCase() === clean);
+  if (matched) return matched;
+  if (clean.includes("follow")) return "Follow-Up";
+  if (clean.includes("not") && clean.includes("interest")) return "Not Interested";
+  if (clean.includes("interest")) return "Interested";
+  if (clean.includes("proposal")) return "Proposal Sent";
+  if (clean.includes("convert") || clean.includes("won")) return "Converted";
+  return "Pending";
+}
 
 export interface FunnelPreviewRowResult {
   rowIndex: number;
@@ -17,12 +36,19 @@ export interface FunnelPreviewRowResult {
   contactPersonName: string;
   phone: string;
   email: string;
+  city: string;
+  state: string;
   cityState: string;
   serviceInquired: string;
   ticketSize: number;
+  ticketTier: MissedEscalationTier;
   firstStatus: string;
   talkTimeMinutes: number;
+  status: FunnelEntryStatus;
+  followUpDate: string;
+  remark: string;
   bdmEmail: string;
+  customFields: Record<string, unknown>;
   matchedBdmId: string | null;
   matchedBdmName: string | null;
   sheetExists: boolean;
@@ -129,25 +155,44 @@ export async function POST(req: NextRequest) {
       const parsedTicket = Number(
         String(r.ticketSize ?? 0).replace(/[^0-9.-]/g, "") || 0
       );
+      const splitLoc = splitCityAndState(
+        typeof r.city === "string" ? r.city : String(r.city ?? ""),
+        typeof r.state === "string" ? r.state : String(r.state ?? ""),
+        typeof r.cityState === "string" ? r.cityState : String(r.cityState ?? "")
+      );
+      const parsedFollowUp = parseFollowUpDateInput(r.followUpDate);
+      const followUpIso = parsedFollowUp ? parsedFollowUp.toISOString().slice(0, 10) : "";
+      const customFields =
+        r.customFields && typeof r.customFields === "object" && !Array.isArray(r.customFields)
+          ? (r.customFields as Record<string, unknown>)
+          : {};
 
       const candidate = {
-        companyName: r.companyName ?? "",
-        contactPersonName: r.contactPersonName ?? "",
+        companyName: String(r.companyName ?? ""),
+        contactPersonName: String(r.contactPersonName ?? ""),
         phone: String(r.phone ?? ""),
         email: String(r.email ?? ""),
-        cityState: String(r.cityState ?? ""),
-        serviceInquired: r.serviceInquired ?? "",
+        city: splitLoc.city || "",
+        state: splitLoc.state || "",
+        cityState: splitLoc.cityState || "",
+        serviceInquired: String(r.serviceInquired ?? ""),
         ticketSize: isNaN(parsedTicket) ? 0 : Math.max(0, parsedTicket),
         firstStatus: String(r.firstStatus ?? ""),
         talkTimeMinutes: parsedTt === null ? 0 : parsedTt,
+        status: normalizeFunnelStatusInput(r.status),
+        followUpDate: followUpIso,
+        remark: String(r.remark ?? ""),
         bdmEmail: String(r.bdmEmail ?? "").trim().toLowerCase(),
+        customFields,
       };
 
+      const tierMeta = getMissedEscalationTier(candidate.ticketSize);
       const validation = funnelImportRowSchema.safeParse(candidate);
       if (!validation.success) {
         previewRows.push({
           rowIndex: i + 1,
           ...candidate,
+          ticketTier: tierMeta.tier,
           matchedBdmId: null,
           matchedBdmName: null,
           sheetExists: false,
@@ -164,6 +209,7 @@ export async function POST(req: NextRequest) {
         previewRows.push({
           rowIndex: i + 1,
           ...valid,
+          ticketTier: tierMeta.tier,
           matchedBdmId: null,
           matchedBdmName: null,
           sheetExists: false,
@@ -179,6 +225,7 @@ export async function POST(req: NextRequest) {
         previewRows.push({
           rowIndex: i + 1,
           ...valid,
+          ticketTier: tierMeta.tier,
           matchedBdmId: matchedEmp.id,
           matchedBdmName: `${matchedEmp.firstName} ${matchedEmp.lastName}`.trim(),
           sheetExists: false,
@@ -221,6 +268,7 @@ export async function POST(req: NextRequest) {
       previewRows.push({
         rowIndex: i + 1,
         ...valid,
+        ticketTier: tierMeta.tier,
         matchedBdmId: matchedEmp.id,
         matchedBdmName: bdmName,
         sheetExists,

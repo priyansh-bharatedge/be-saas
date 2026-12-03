@@ -5,27 +5,54 @@ import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
 import { requirePermission } from "@/lib/auth/rbac";
-import { Role, SalesFunnelSheetType, SystemRole } from "@prisma/client";
+import {
+  FunnelColumnFieldType,
+  Prisma,
+  Role,
+  SalesFunnelSheetType,
+  SystemRole,
+} from "@prisma/client";
 import { getBranchKey } from "@/lib/constants/branches";
 import { getIstComponents } from "@/lib/hrms/attendance-rules";
 import {
+  buildHighValueTierNotifications,
+  canManageFunnelWorkspace,
+  CORE_SYSTEM_COLUMN_KEYS,
+  ensureCommonHighValueSheet,
+  ensureOpenPoolSheet,
+  ensureSalesFunnelDefaultColumns,
+  ensureSalesFunnelSheetForEmployee,
+  EscalationRunSummary,
   FUNNEL_ENTRY_STATUSES,
   FunnelEntryStatus,
-  canManageFunnelWorkspace,
-  ensureCommonMissedFollowupSheet,
   funnelEntryUpdateSchema,
   getMissedEscalationTier,
   isBranchManagerTitle,
+  isSalesDepartmentEmployee,
   isSalesHodEmployee,
   parseFollowUpDateInput,
+  RemarkLogItem,
   runSalesFunnelEscalationEngine,
-  EscalationRunSummary,
+  splitCityAndState,
+  syncAllSalesFunnelSheets,
 } from "@/lib/hrms/sales-funnel";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
   data?: T;
   error?: string;
+}
+
+export interface SerializedFunnelColumn {
+  id: string;
+  key: string;
+  label: string;
+  fieldType: FunnelColumnFieldType;
+  options: string[] | null;
+  isRequired: boolean;
+  isSystem: boolean;
+  isVisible: boolean;
+  sortOrder: number;
 }
 
 export interface SerializedFunnelSheet {
@@ -37,6 +64,7 @@ export interface SerializedFunnelSheet {
   ownerBdmEmail: string | null;
   ownerBdmBranch: string | null;
   sharedWithEmployeeIds: string[];
+  shareWithAllSales: boolean;
   entriesCount: number;
   updatedAt: string;
 }
@@ -52,15 +80,34 @@ export interface SerializedFunnelEntry {
   contactPersonName: string;
   phone: string;
   email: string | null;
+  city: string | null;
+  state: string | null;
   cityState: string | null;
   serviceInquired: string;
   ticketSize: number;
+  ticketTier: string;
+  assignedTlId: string | null;
+  assignedBmId: string | null;
+  assignedHodId: string | null;
   firstStatus: string | null;
   talkTimeMinutes: number;
   status: string;
   notInterestedReason: string | null;
   followUpDate: string | null; // YYYY-MM-DD
   remark: string | null;
+  tlRemark: string | null;
+  bmRemark: string | null;
+  hodRemark: string | null;
+  remarkLog: RemarkLogItem[];
+  remarkUpdatedAt: string | null;
+  customFields: Record<string, unknown>;
+  isOpenPool: boolean;
+  movedToOpenAt: string | null;
+  previousBdmId: string | null;
+  previousBdmName: string | null;
+  claimedByBdmId: string | null;
+  claimedByBdmName: string | null;
+  claimedAt: string | null;
   isMissedFollowUp: boolean;
   missedEscalationTier: string | null;
   missedTierLabel: string | null;
@@ -82,23 +129,221 @@ export interface FunnelEmployeeOption {
 
 export interface SalesFunnelWorkspacePayload {
   sheets: SerializedFunnelSheet[];
+  columns: SerializedFunnelColumn[];
   activeSheet: SerializedFunnelSheet | null;
   entries: SerializedFunnelEntry[];
   canManageWorkspace: boolean;
   canRunEscalations: boolean;
   canEditActiveSheet: boolean;
+  userFunnelRole: "ADMIN" | "HOD" | "BM" | "TL" | "BDM";
   currentUserId: string;
+  highValueCount: number;
+  openPoolCount: number;
   missedFollowUpCount: number;
   dueTodayCount: number;
   employees: FunnelEmployeeOption[];
 }
 
+function serializeColumn(col: {
+  id: string;
+  key: string;
+  label: string;
+  fieldType: FunnelColumnFieldType;
+  options: Prisma.JsonValue | null;
+  isRequired: boolean;
+  isSystem: boolean;
+  isVisible: boolean;
+  sortOrder: number;
+}): SerializedFunnelColumn {
+  return {
+    id: col.id,
+    key: col.key,
+    label: col.label,
+    fieldType: col.fieldType,
+    options: Array.isArray(col.options) ? col.options.map(String) : null,
+    isRequired: col.isRequired,
+    isSystem: col.isSystem,
+    isVisible: col.isVisible,
+    sortOrder: col.sortOrder,
+  };
+}
+
+function serializeEntry(
+  e: {
+    id: string;
+    sheetId: string;
+    bdmId: string;
+    bdm: {
+      id: string;
+      firstName: string;
+      lastName: string;
+      workEmail: string;
+      branch: string;
+    };
+    bdmEmail?: string | null;
+    companyName: string;
+    contactPersonName: string;
+    phone: string;
+    email: string | null;
+    city: string | null;
+    state: string | null;
+    cityState: string | null;
+    serviceInquired: string;
+    ticketSize: number;
+    ticketTier: string;
+    assignedTlId: string | null;
+    assignedBmId: string | null;
+    assignedHodId: string | null;
+    firstStatus: string | null;
+    talkTimeMinutes: number;
+    status: string;
+    notInterestedReason: string | null;
+    followUpDate: Date | null;
+    remark: string | null;
+    tlRemark: string | null;
+    bmRemark: string | null;
+    hodRemark: string | null;
+    remarkLog: Prisma.JsonValue;
+    remarkUpdatedAt: Date | null;
+    customFields: Prisma.JsonValue;
+    isOpenPool: boolean;
+    movedToOpenAt: Date | null;
+    previousBdmId: string | null;
+    claimedByBdmId: string | null;
+    claimedAt: Date | null;
+    isMissedFollowUp: boolean;
+    missedEscalationTier: string | null;
+    missedDetectedAt: Date | null;
+    importedAt: Date;
+    updatedAt: Date;
+  },
+  empNameMap: Map<string, string>
+): SerializedFunnelEntry {
+  const followUpKey = e.followUpDate
+    ? new Date(e.followUpDate).toISOString().slice(0, 10)
+    : null;
+  const tierMeta = getMissedEscalationTier(Number(e.ticketSize || 0));
+  const loc = splitCityAndState(e.city, e.state, e.cityState);
+
+  return {
+    id: e.id,
+    sheetId: e.sheetId,
+    bdmId: e.bdmId,
+    bdmName: `${e.bdm.firstName} ${e.bdm.lastName}`.trim(),
+    bdmEmail: e.bdmEmail || e.bdm.workEmail,
+    bdmBranch: e.bdm.branch,
+    companyName: e.companyName,
+    contactPersonName: e.contactPersonName,
+    phone: e.phone,
+    email: e.email,
+    city: loc.city,
+    state: loc.state,
+    cityState: loc.cityState,
+    serviceInquired: e.serviceInquired,
+    ticketSize: Number(e.ticketSize || 0),
+    ticketTier: e.ticketTier || tierMeta.tier,
+    assignedTlId: e.assignedTlId || null,
+    assignedBmId: e.assignedBmId || null,
+    assignedHodId: e.assignedHodId || null,
+    firstStatus: e.firstStatus,
+    talkTimeMinutes: Number(e.talkTimeMinutes || 0),
+    status: e.status,
+    notInterestedReason: e.notInterestedReason,
+    followUpDate: followUpKey,
+    remark: e.remark,
+    tlRemark: e.tlRemark,
+    bmRemark: e.bmRemark,
+    hodRemark: e.hodRemark,
+    remarkLog: Array.isArray(e.remarkLog)
+      ? (e.remarkLog as unknown as RemarkLogItem[])
+      : [],
+    remarkUpdatedAt: e.remarkUpdatedAt ? e.remarkUpdatedAt.toISOString() : null,
+    customFields:
+      e.customFields && typeof e.customFields === "object" && !Array.isArray(e.customFields)
+        ? (e.customFields as Record<string, unknown>)
+        : {},
+    isOpenPool: Boolean(e.isOpenPool),
+    movedToOpenAt: e.movedToOpenAt ? e.movedToOpenAt.toISOString() : null,
+    previousBdmId: e.previousBdmId || null,
+    previousBdmName: e.previousBdmId ? empNameMap.get(e.previousBdmId) || null : null,
+    claimedByBdmId: e.claimedByBdmId || null,
+    claimedByBdmName: e.claimedByBdmId ? empNameMap.get(e.claimedByBdmId) || null : null,
+    claimedAt: e.claimedAt ? e.claimedAt.toISOString() : null,
+    isMissedFollowUp: Boolean(e.isMissedFollowUp),
+    missedEscalationTier: e.missedEscalationTier,
+    missedTierLabel: tierMeta.badge,
+    missedDetectedAt: e.missedDetectedAt ? e.missedDetectedAt.toISOString() : null,
+    importedAt: e.importedAt.toISOString(),
+    updatedAt: e.updatedAt.toISOString(),
+  };
+}
+
 /**
- * Fetches the Sales Funnel workspace enforcing strict server-side RBAC:
- * - Super Admin / Sales HOD / Lead Handler / Marketing: full org visibility & sheet management
- * - Branch Manager (BM): visibility across BDMs in their branch + Common sheet
- * - Team Leader (TL): visibility across assigned team's BDM sheets + shared Common sheet
- * - BDM (TM): sees & edits only their own BDM sheet + Common sheet only if explicitly shared
+ * Resolves whether a user can view a specific high-value entry inside HIGH_VALUE_COMMON
+ * based on ticket tier (>10K -> TL, >50K -> TL + BM, >1L -> TL + BM + Sales HOD) or workspace admin rights.
+ */
+function canViewHighValueEntry(params: {
+  entry: {
+    bdmId: string;
+    ticketSize: number;
+    assignedTlId: string | null;
+    assignedBmId: string | null;
+    assignedHodId: string | null;
+    bdm: { branch: string };
+  };
+  userId: string;
+  isFullAdminOrLeadHandler: boolean;
+  isPureSalesHod: boolean;
+  isBranchManager: boolean;
+  userBranchKey: string;
+  isTeamLeader: boolean;
+  allowedTeamUserIds: string[] | null;
+}): boolean {
+  const {
+    entry,
+    userId,
+    isFullAdminOrLeadHandler,
+    isPureSalesHod,
+    isBranchManager,
+    userBranchKey,
+    isTeamLeader,
+    allowedTeamUserIds,
+  } = params;
+
+  const ticket = Number(entry.ticketSize || 0);
+  if (ticket <= 10000) return false;
+
+  if (isFullAdminOrLeadHandler) return true;
+
+  if (isPureSalesHod) {
+    // Sales HOD sees > ₹1,00,000 across org, OR > ₹10,000 if they also directly manage the BDM
+    if (ticket > 100000) return true;
+    if (allowedTeamUserIds?.includes(entry.bdmId)) return true;
+    return false;
+  }
+
+  if (isBranchManager) {
+    return (
+      ticket > 50000 &&
+      (entry.assignedBmId === userId || getBranchKey(entry.bdm.branch) === userBranchKey)
+    );
+  }
+
+  if (isTeamLeader) {
+    return (
+      ticket > 10000 &&
+      (entry.assignedTlId === userId ||
+        Boolean(allowedTeamUserIds?.includes(entry.bdmId)))
+    );
+  }
+
+  return entry.bdmId === userId;
+}
+
+/**
+ * Fetches the upgraded Sales Funnel workspace:
+ * - Auto-provisions missing Sales BDM sheets, High-Value Common Sheet, Open Pool Sheet & default columns.
+ * - Filters HIGH_VALUE_COMMON and OPEN_POOL dynamically by role, branch, TL team, and ticket tier.
  */
 export async function getSalesFunnelWorkspaceAction(params?: {
   sheetId?: string;
@@ -112,97 +357,176 @@ export async function getSalesFunnelWorkspaceAction(params?: {
 
     const scope = await getCrmUserScope(user, "sales_funnel");
 
-    const [currentEmp, allEmployees, missedCount] = await Promise.all([
-      db.employee.findUnique({
-        where: { id: user.id },
-        select: {
-          id: true,
-          designation: true,
-          jobTitle: true,
-          department: true,
-          branch: true,
-          systemRole: true,
-        },
-      }),
-      db.employee.findMany({
-        where: { status: { not: "TERMINATED" } },
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          workEmail: true,
-          department: true,
-          designation: true,
-          jobTitle: true,
-          branch: true,
-          systemRole: true,
-          teamLeaderId: true,
-          reportingManagerId: true,
-          branchManagerId: true,
-        },
-        orderBy: [{ firstName: "asc" }],
-      }),
-      db.salesFunnelEntry.count({
-        where: {
-          isMissedFollowUp: true,
-          status: { notIn: ["Converted", "Not Interested"] },
-        },
-      }),
-    ]);
+    // Auto-provision singleton sheets, default dynamic columns, and missing active Sales BDM sheets
+    await syncAllSalesFunnelSheets(user.id);
 
-    const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
-    const isSuperAdmin =
-      user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
-    const isSalesHod = currentEmp ? isSalesHodEmployee(currentEmp) : false;
-    const isBranchManager = currentEmp
-      ? isBranchManagerTitle(currentEmp.designation, currentEmp.jobTitle)
-      : false;
-
-    const commonSheetRecord = await ensureCommonMissedFollowupSheet(user.id);
-    void commonSheetRecord;
-
-    const allSheetsRaw = await db.salesFunnelSheet.findMany({
-      include: {
-        ownerBdm: {
+    const [currentEmp, allEmployees, columnsRaw, allSheetsRaw, highValueEntriesAll, openPoolCount] =
+      await Promise.all([
+        db.employee.findUnique({
+          where: { id: user.id },
+          select: {
+            id: true,
+            designation: true,
+            jobTitle: true,
+            department: true,
+            branch: true,
+            systemRole: true,
+            status: true,
+          },
+        }),
+        db.employee.findMany({
+          where: { status: { not: "TERMINATED" } },
           select: {
             id: true,
             firstName: true,
             lastName: true,
             workEmail: true,
+            department: true,
+            designation: true,
+            jobTitle: true,
             branch: true,
+            systemRole: true,
+            teamLeaderId: true,
+            reportingManagerId: true,
+            branchManagerId: true,
           },
-        },
-        _count: {
-          select: { entries: true },
-        },
-      },
-      orderBy: [{ sheetType: "asc" }, { name: "asc" }],
+          orderBy: [{ firstName: "asc" }],
+        }),
+        db.salesFunnelColumn.findMany({
+          orderBy: { sortOrder: "asc" },
+        }),
+        db.salesFunnelSheet.findMany({
+          include: {
+            ownerBdm: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                workEmail: true,
+                branch: true,
+                status: true,
+              },
+            },
+          },
+          orderBy: [{ sheetType: "asc" }, { name: "asc" }],
+        }),
+        db.salesFunnelEntry.findMany({
+          where: {
+            isOpenPool: false,
+            status: { notIn: ["Converted", "Not Interested"] },
+            ticketSize: { gt: 10000 },
+          },
+          include: {
+            bdm: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                workEmail: true,
+                branch: true,
+              },
+            },
+          },
+          orderBy: [{ ticketSize: "desc" }, { followUpDate: "asc" }],
+        }),
+        db.salesFunnelEntry.count({
+          where: {
+            isOpenPool: true,
+            status: { notIn: ["Converted", "Not Interested"] },
+          },
+        }),
+      ]);
+
+    const bdmActiveCountsRaw = await db.salesFunnelEntry.groupBy({
+      by: ["sheetId"],
+      where: { isOpenPool: false },
+      _count: { id: true },
     });
+    const activeCountBySheet = new Map(
+      bdmActiveCountsRaw.map((g) => [g.sheetId, g._count.id])
+    );
+
+    const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
+    const isSuperAdmin =
+      user.role === Role.Admin ||
+      user.systemRole === SystemRole.SUPER_ADMIN ||
+      user.systemRole === SystemRole.ADMIN;
+    const isLeadHandlerOrMarketing =
+      /lead\s*handler|leads\s*handler|marketing/i.test(
+        `${user.jobTitle || ""} ${currentEmp?.designation || ""}`
+      ) ||
+      (currentEmp?.department || "").toLowerCase().includes("lead") ||
+      (currentEmp?.department || "").toLowerCase().includes("marketing");
+
+    const isFullAdminOrLeadHandler = isSuperAdmin || isLeadHandlerOrMarketing;
+    const isSalesHod = currentEmp ? isSalesHodEmployee(currentEmp) : false;
+    const isPureSalesHod = isSalesHod && !isFullAdminOrLeadHandler;
+    const isBranchManager = currentEmp
+      ? isBranchManagerTitle(currentEmp.designation, currentEmp.jobTitle)
+      : false;
+
+    const userFunnelRole: SalesFunnelWorkspacePayload["userFunnelRole"] =
+      isFullAdminOrLeadHandler
+        ? "ADMIN"
+        : isSalesHod
+          ? "HOD"
+          : isBranchManager
+            ? "BM"
+            : scope.isTeamLeader
+              ? "TL"
+              : "BDM";
 
     const userBranchKey = getBranchKey(currentEmp?.branch);
+    const isSalesEmp = currentEmp ? isSalesDepartmentEmployee(currentEmp) : false;
+
+    // Scoped high-value entries visible to the current user inside HIGH_VALUE_COMMON
+    const scopedHighValueEntries = highValueEntriesAll.filter((entry) =>
+      canViewHighValueEntry({
+        entry,
+        userId: user.id,
+        isFullAdminOrLeadHandler,
+        isPureSalesHod,
+        isBranchManager,
+        userBranchKey,
+        isTeamLeader: scope.isTeamLeader,
+        allowedTeamUserIds: scope.allowedUserIds,
+      })
+    );
 
     const visibleSheetsRaw = allSheetsRaw.filter((sheet) => {
-      if (canManage || isSuperAdmin || isSalesHod) {
-        return true;
+      if (sheet.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON) {
+        return (
+          canManage ||
+          isFullAdminOrLeadHandler ||
+          isSalesHod ||
+          isBranchManager ||
+          scope.isTeamLeader ||
+          sheet.sharedWithEmployeeIds.includes(user.id)
+        );
       }
 
-      if (sheet.sheetType === SalesFunnelSheetType.MISSED_FOLLOWUP_COMMON) {
-        if (isBranchManager) return true;
-        return sheet.sharedWithEmployeeIds.includes(user.id);
+      if (sheet.sheetType === SalesFunnelSheetType.OPEN_POOL) {
+        return (
+          canManage ||
+          isFullAdminOrLeadHandler ||
+          isSalesHod ||
+          isBranchManager ||
+          scope.isTeamLeader ||
+          sheet.sharedWithEmployeeIds.includes(user.id) ||
+          (sheet.shareWithAllSales && isSalesEmp)
+        );
       }
 
-      // BDM_SHEET access check
+      // BDM_SHEET
+      if (canManage || isFullAdminOrLeadHandler || isSalesHod) return true;
       if (sheet.ownerBdmId === user.id) return true;
       if (sheet.sharedWithEmployeeIds.includes(user.id)) return true;
-
       if (isBranchManager && sheet.ownerBdm) {
         return getBranchKey(sheet.ownerBdm.branch) === userBranchKey;
       }
-
       if (scope.isTeamLeader && sheet.ownerBdmId && scope.allowedUserIds) {
         return scope.allowedUserIds.includes(sheet.ownerBdmId);
       }
-
       return false;
     });
 
@@ -217,10 +541,13 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       ownerBdmEmail: s.ownerBdm?.workEmail || null,
       ownerBdmBranch: s.ownerBdm?.branch || null,
       sharedWithEmployeeIds: s.sharedWithEmployeeIds || [],
+      shareWithAllSales: Boolean(s.shareWithAllSales),
       entriesCount:
-        s.sheetType === SalesFunnelSheetType.MISSED_FOLLOWUP_COMMON
-          ? missedCount
-          : s._count.entries,
+        s.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON
+          ? scopedHighValueEntries.length
+          : s.sheetType === SalesFunnelSheetType.OPEN_POOL
+            ? openPoolCount
+            : activeCountBySheet.get(s.id) || 0,
       updatedAt: s.updatedAt.toISOString(),
     }));
 
@@ -228,17 +555,25 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       (params?.sheetId
         ? serializedSheets.find((s) => s.id === params.sheetId)
         : null) ||
+      serializedSheets.find(
+        (s) => s.sheetType === SalesFunnelSheetType.BDM_SHEET && s.ownerBdmId === user.id
+      ) ||
       serializedSheets.find((s) => s.sheetType === SalesFunnelSheetType.BDM_SHEET) ||
       serializedSheets[0] ||
       null;
 
-    let entriesRaw: any[] = [];
+    const empNameMap = new Map(
+      allEmployees.map((emp) => [emp.id, `${emp.firstName} ${emp.lastName}`.trim()])
+    );
+
+    let entriesRaw: Parameters<typeof serializeEntry>[0][] = [];
     if (activeSheet) {
-      if (activeSheet.sheetType === SalesFunnelSheetType.MISSED_FOLLOWUP_COMMON) {
-        // Common Missed Follow-Ups dynamically mirrors all missed entries (scoped for BM if applicable)
+      if (activeSheet.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON) {
+        entriesRaw = scopedHighValueEntries;
+      } else if (activeSheet.sheetType === SalesFunnelSheetType.OPEN_POOL) {
         entriesRaw = await db.salesFunnelEntry.findMany({
           where: {
-            isMissedFollowUp: true,
+            isOpenPool: true,
             status: { notIn: ["Converted", "Not Interested"] },
           },
           include: {
@@ -252,17 +587,14 @@ export async function getSalesFunnelWorkspaceAction(params?: {
               },
             },
           },
-          orderBy: [{ followUpDate: "asc" }, { ticketSize: "desc" }],
+          orderBy: [{ movedToOpenAt: "desc" }, { ticketSize: "desc" }],
         });
-
-        if (!canManage && !isSuperAdmin && !isSalesHod && isBranchManager) {
-          entriesRaw = entriesRaw.filter(
-            (e) => getBranchKey(e.bdm.branch) === userBranchKey
-          );
-        }
       } else {
         entriesRaw = await db.salesFunnelEntry.findMany({
-          where: { sheetId: activeSheet.id },
+          where: {
+            sheetId: activeSheet.id,
+            isOpenPool: false,
+          },
           include: {
             bdm: {
               select: {
@@ -283,6 +615,7 @@ export async function getSalesFunnelWorkspaceAction(params?: {
     const todayKey = ist.normalizedDate.toISOString().slice(0, 10);
 
     let dueTodayCount = 0;
+    let missedFollowUpCount = 0;
     const serializedEntries: SerializedFunnelEntry[] = entriesRaw.map((e) => {
       const followUpKey = e.followUpDate
         ? new Date(e.followUpDate).toISOString().slice(0, 10)
@@ -294,48 +627,25 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       ) {
         dueTodayCount += 1;
       }
+      if (
+        e.isMissedFollowUp &&
+        e.status !== "Converted" &&
+        e.status !== "Not Interested"
+      ) {
+        missedFollowUpCount += 1;
+      }
 
-      const tierMeta = e.isMissedFollowUp
-        ? getMissedEscalationTier(Number(e.ticketSize || 0))
-        : null;
-
-      return {
-        id: e.id,
-        sheetId: e.sheetId,
-        bdmId: e.bdmId,
-        bdmName: `${e.bdm.firstName} ${e.bdm.lastName}`.trim(),
-        bdmEmail: e.bdm.workEmail,
-        bdmBranch: e.bdm.branch,
-        companyName: e.companyName,
-        contactPersonName: e.contactPersonName,
-        phone: e.phone,
-        email: e.email,
-        cityState: e.cityState,
-        serviceInquired: e.serviceInquired,
-        ticketSize: Number(e.ticketSize || 0),
-        firstStatus: e.firstStatus,
-        talkTimeMinutes: Number(e.talkTimeMinutes || 0),
-        status: e.status,
-        notInterestedReason: e.notInterestedReason,
-        followUpDate: followUpKey,
-        remark: e.remark,
-        isMissedFollowUp: Boolean(e.isMissedFollowUp),
-        missedEscalationTier: e.missedEscalationTier,
-        missedTierLabel: tierMeta?.badge || null,
-        missedDetectedAt: e.missedDetectedAt ? e.missedDetectedAt.toISOString() : null,
-        importedAt: e.importedAt.toISOString(),
-        updatedAt: e.updatedAt.toISOString(),
-      };
+      return serializeEntry(e, empNameMap);
     });
 
-    // Can edit rows on active sheet?
-    // BDMs can edit their own BDM_SHEET rows; Managers/TLs/Lead Handlers/Super Admin can edit BDM sheets & update missed entries
     const canEditActiveSheet = Boolean(
       activeSheet &&
+        activeSheet.sheetType !== SalesFunnelSheetType.OPEN_POOL &&
         (canManage ||
-          isSuperAdmin ||
+          isFullAdminOrLeadHandler ||
           isSalesHod ||
           isBranchManager ||
+          activeSheet.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON ||
           (activeSheet.sheetType === SalesFunnelSheetType.BDM_SHEET &&
             (activeSheet.ownerBdmId === user.id ||
               (scope.isTeamLeader &&
@@ -358,13 +668,17 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       success: true,
       data: {
         sheets: serializedSheets,
+        columns: columnsRaw.map(serializeColumn),
         activeSheet,
         entries: serializedEntries,
         canManageWorkspace: canManage,
-        canRunEscalations: canManage || isSuperAdmin || isSalesHod,
+        canRunEscalations: canManage || isFullAdminOrLeadHandler || isSalesHod,
         canEditActiveSheet,
+        userFunnelRole,
         currentUserId: user.id,
-        missedFollowUpCount: missedCount,
+        highValueCount: scopedHighValueEntries.length,
+        openPoolCount,
+        missedFollowUpCount,
         dueTodayCount,
         employees,
       },
@@ -378,9 +692,204 @@ export async function getSalesFunnelWorkspaceAction(params?: {
   }
 }
 
-/**
- * Creates a dedicated BDM Sales Funnel Sheet tab (auto-shared with the BDM).
- */
+// ==========================================
+// DYNAMIC COLUMN SCHEMA ACTIONS
+// ==========================================
+
+export async function createSalesFunnelColumnAction(params: {
+  label: string;
+  fieldType: FunnelColumnFieldType;
+  options?: string[];
+  isRequired?: boolean;
+}): Promise<ActionResult<SerializedFunnelColumn>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const empRecord = await db.employee.findUnique({
+      where: { id: user.id },
+      select: { designation: true },
+    });
+    if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
+      return {
+        success: false,
+        error: "Forbidden: Only Lead Handler, Sales HOD, Admin, or Super Admin can manage columns.",
+      };
+    }
+
+    const label = params.label.trim();
+    if (!label) return { success: false, error: "Column label cannot be empty." };
+
+    const baseKey = label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/(^_|_$)/g, "");
+    const key = `${baseKey || "custom"}_${Date.now().toString().slice(-4)}`;
+
+    const maxOrder = await db.salesFunnelColumn.aggregate({
+      _max: { sortOrder: true },
+    });
+
+    const created = await db.salesFunnelColumn.create({
+      data: {
+        key,
+        label,
+        fieldType: params.fieldType || FunnelColumnFieldType.TEXT,
+        options:
+          params.options && params.options.length > 0 ? params.options : undefined,
+        isRequired: Boolean(params.isRequired),
+        isSystem: false,
+        isVisible: true,
+        sortOrder: (maxOrder._max.sortOrder ?? 11) + 1,
+        createdById: user.id,
+      },
+    });
+
+    revalidatePath("/crm/sales-funnel");
+    return { success: true, data: serializeColumn(created) };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to create column.",
+    };
+  }
+}
+
+export async function updateSalesFunnelColumnAction(params: {
+  id: string;
+  label?: string;
+  fieldType?: FunnelColumnFieldType;
+  options?: string[] | null;
+  isRequired?: boolean;
+  isVisible?: boolean;
+}): Promise<ActionResult<SerializedFunnelColumn>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const empRecord = await db.employee.findUnique({
+      where: { id: user.id },
+      select: { designation: true },
+    });
+    if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
+      return {
+        success: false,
+        error: "Forbidden: Only Lead Handler, Sales HOD, Admin, or Super Admin can modify columns.",
+      };
+    }
+
+    const existing = await db.salesFunnelColumn.findUnique({ where: { id: params.id } });
+    if (!existing) return { success: false, error: "Column not found." };
+
+    const isCore = existing.isSystem || CORE_SYSTEM_COLUMN_KEYS.has(existing.key);
+
+    const updated = await db.salesFunnelColumn.update({
+      where: { id: params.id },
+      data: {
+        ...(params.label !== undefined && params.label.trim()
+          ? { label: params.label.trim() }
+          : {}),
+        ...(!isCore && params.fieldType !== undefined
+          ? { fieldType: params.fieldType }
+          : {}),
+        ...(params.options !== undefined
+          ? {
+              options:
+                params.options && params.options.length > 0
+                  ? params.options
+                  : Prisma.JsonNull,
+            }
+          : {}),
+        ...(!isCore && params.isRequired !== undefined
+          ? { isRequired: params.isRequired }
+          : {}),
+        ...(!isCore && params.isVisible !== undefined
+          ? { isVisible: params.isVisible }
+          : {}),
+      },
+    });
+
+    revalidatePath("/crm/sales-funnel");
+    return { success: true, data: serializeColumn(updated) };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to update column.",
+    };
+  }
+}
+
+export async function reorderSalesFunnelColumnsAction(
+  orderedIds: string[]
+): Promise<ActionResult> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const empRecord = await db.employee.findUnique({
+      where: { id: user.id },
+      select: { designation: true },
+    });
+    if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
+      return { success: false, error: "Forbidden." };
+    }
+
+    await db.$transaction(
+      orderedIds.map((id, idx) =>
+        db.salesFunnelColumn.update({
+          where: { id },
+          data: { sortOrder: idx },
+        })
+      )
+    );
+
+    revalidatePath("/crm/sales-funnel");
+    return { success: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to reorder columns.",
+    };
+  }
+}
+
+export async function deleteSalesFunnelColumnAction(id: string): Promise<ActionResult> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const empRecord = await db.employee.findUnique({
+      where: { id: user.id },
+      select: { designation: true },
+    });
+    if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
+      return { success: false, error: "Forbidden." };
+    }
+
+    const col = await db.salesFunnelColumn.findUnique({ where: { id } });
+    if (!col) return { success: false, error: "Column not found." };
+    if (col.isSystem || CORE_SYSTEM_COLUMN_KEYS.has(col.key)) {
+      return {
+        success: false,
+        error: `System workflow column "${col.label}" cannot be deleted.`,
+      };
+    }
+
+    await db.salesFunnelColumn.delete({ where: { id } });
+    revalidatePath("/crm/sales-funnel");
+    return { success: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to delete column.",
+    };
+  }
+}
+
+// ==========================================
+// SHEET CREATION, SHARING & DELETION
+// ==========================================
+
 export async function createBdmFunnelSheetAction(params: {
   ownerBdmId: string;
   name?: string;
@@ -411,7 +920,7 @@ export async function createBdmFunnelSheetAction(params: {
     }
 
     const bdmName = `${ownerBdm.firstName} ${ownerBdm.lastName}`.trim();
-    const sheetName = (params.name || "").trim() || `${bdmName}`;
+    const sheetName = (params.name || "").trim() || bdmName;
     const shares = Array.from(
       new Set([ownerBdm.id, ...(params.sharedWithEmployeeIds || [])])
     );
@@ -422,23 +931,23 @@ export async function createBdmFunnelSheetAction(params: {
 
     const saved = existing
       ? await db.salesFunnelSheet.update({
-          where: { id: existing.id },
-          data: {
-            name: sheetName,
-            sharedWithEmployeeIds: shares,
-          },
-          include: { _count: { select: { entries: true } } },
-        })
+        where: { id: existing.id },
+        data: {
+          name: sheetName,
+          sharedWithEmployeeIds: shares,
+        },
+        include: { _count: { select: { entries: true } } },
+      })
       : await db.salesFunnelSheet.create({
-          data: {
-            name: sheetName,
-            sheetType: SalesFunnelSheetType.BDM_SHEET,
-            ownerBdmId: ownerBdm.id,
-            createdById: user.id,
-            sharedWithEmployeeIds: shares,
-          },
-          include: { _count: { select: { entries: true } } },
-        });
+        data: {
+          name: sheetName,
+          sheetType: SalesFunnelSheetType.BDM_SHEET,
+          ownerBdmId: ownerBdm.id,
+          createdById: user.id,
+          sharedWithEmployeeIds: shares,
+        },
+        include: { _count: { select: { entries: true } } },
+      });
 
     revalidatePath("/crm/sales-funnel");
 
@@ -453,6 +962,7 @@ export async function createBdmFunnelSheetAction(params: {
         ownerBdmEmail: ownerBdm.workEmail,
         ownerBdmBranch: ownerBdm.branch,
         sharedWithEmployeeIds: saved.sharedWithEmployeeIds,
+        shareWithAllSales: Boolean(saved.shareWithAllSales),
         entriesCount: saved._count.entries,
         updatedAt: saved.updatedAt.toISOString(),
       },
@@ -465,13 +975,11 @@ export async function createBdmFunnelSheetAction(params: {
   }
 }
 
-/**
- * Updates who has access to a Sales Funnel sheet (including the Common Missed Follow-ups sheet).
- */
 export async function updateFunnelSheetSharesAction(params: {
   sheetId: string;
   name?: string;
   sharedWithEmployeeIds: string[];
+  shareWithAllSales?: boolean;
 }): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
@@ -506,6 +1014,9 @@ export async function updateFunnelSheetSharesAction(params: {
       data: {
         ...(params.name && params.name.trim() ? { name: params.name.trim() } : {}),
         sharedWithEmployeeIds: shares,
+        ...(params.shareWithAllSales !== undefined
+          ? { shareWithAllSales: params.shareWithAllSales }
+          : {}),
       },
     });
 
@@ -519,9 +1030,6 @@ export async function updateFunnelSheetSharesAction(params: {
   }
 }
 
-/**
- * Deletes a BDM funnel sheet (blocks deleting the Common Missed Follow-ups sheet).
- */
 export async function deleteFunnelSheetAction(sheetId: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
@@ -539,8 +1047,11 @@ export async function deleteFunnelSheetAction(sheetId: string): Promise<ActionRe
       where: { id: sheetId },
     });
     if (!sheet) return { success: false, error: "Sheet not found." };
-    if (sheet.sheetType === SalesFunnelSheetType.MISSED_FOLLOWUP_COMMON) {
-      return { success: false, error: "Cannot delete the Common Missed Follow-ups sheet." };
+    if (sheet.sheetType !== SalesFunnelSheetType.BDM_SHEET) {
+      return {
+        success: false,
+        error: "Cannot delete singleton Common High-Value or Open Pool sheets.",
+      };
     }
 
     await db.salesFunnelSheet.delete({ where: { id: sheetId } });
@@ -554,16 +1065,28 @@ export async function deleteFunnelSheetAction(sheetId: string): Promise<ActionRe
   }
 }
 
-/**
- * Updates BDM editable working columns with strict conditional Not Interested validation
- * and automatic missed-follow-up alert clearing when rescheduled or closed.
- */
+// ==========================================
+// ENTRY MUTATIONS & TIERED COLLABORATION
+// ==========================================
+
 export async function updateFunnelEntryAction(raw: {
   entryId: string;
+  companyName?: string;
+  contactPersonName?: string;
+  phone?: string;
+  email?: string | null;
+  city?: string | null;
+  state?: string | null;
+  serviceInquired?: string;
+  ticketSize?: number;
   status: FunnelEntryStatus;
   notInterestedReason?: string | null;
   followUpDate?: string | null;
   remark?: string | null;
+  tlRemark?: string | null;
+  bmRemark?: string | null;
+  hodRemark?: string | null;
+  customFields?: Record<string, unknown>;
 }): Promise<ActionResult<SerializedFunnelEntry>> {
   try {
     const user = await getCurrentUser();
@@ -577,30 +1100,60 @@ export async function updateFunnelEntryAction(raw: {
       };
     }
 
-    const { entryId, status, notInterestedReason, followUpDate, remark } = parsed.data;
+    const d = parsed.data;
 
-    const existing = await db.salesFunnelEntry.findUnique({
-      where: { id: entryId },
-      include: {
-        bdm: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            workEmail: true,
-            branch: true,
+    const [existing, allEmployees, highValueSheet] = await Promise.all([
+      db.salesFunnelEntry.findUnique({
+        where: { id: d.entryId },
+        include: {
+          bdm: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              workEmail: true,
+              branch: true,
+              department: true,
+              designation: true,
+              jobTitle: true,
+              systemRole: true,
+              teamLeaderId: true,
+              reportingManagerId: true,
+              branchManagerId: true,
+            },
           },
         },
-      },
-    });
+      }),
+      db.employee.findMany({
+        where: { status: { not: "TERMINATED" } },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          workEmail: true,
+          branch: true,
+          department: true,
+          designation: true,
+          jobTitle: true,
+          systemRole: true,
+          teamLeaderId: true,
+          reportingManagerId: true,
+          branchManagerId: true,
+        },
+      }),
+      ensureCommonHighValueSheet(user.id),
+    ]);
+
     if (!existing) return { success: false, error: "Sales Funnel entry not found." };
 
     const scope = await getCrmUserScope(user);
-    const currentEmp = await db.employee.findUnique({
-      where: { id: user.id },
-      select: { designation: true, jobTitle: true, branch: true, department: true, systemRole: true },
-    });
+    const currentEmp = allEmployees.find((e) => e.id === user.id);
     const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
+    const isSuperAdmin =
+      user.role === Role.Admin ||
+      user.systemRole === SystemRole.SUPER_ADMIN ||
+      user.systemRole === SystemRole.ADMIN;
+    const isSalesHod = currentEmp ? isSalesHodEmployee(currentEmp) : false;
     const isBmSameBranch =
       currentEmp &&
       isBranchManagerTitle(currentEmp.designation, currentEmp.jobTitle) &&
@@ -608,43 +1161,173 @@ export async function updateFunnelEntryAction(raw: {
 
     const canEditRow =
       canManage ||
+      isSuperAdmin ||
+      isSalesHod ||
       existing.bdmId === user.id ||
-      isBmSameBranch ||
-      (scope.allowedUserIds ? scope.allowedUserIds.includes(existing.bdmId) : false);
+      existing.assignedTlId === user.id ||
+      existing.assignedBmId === user.id ||
+      existing.assignedHodId === user.id ||
+      Boolean(isBmSameBranch) ||
+      Boolean(scope.allowedUserIds?.includes(existing.bdmId));
 
     if (!canEditRow) {
       return {
         success: false,
-        error: "Forbidden: You can only update your own assigned Sales Funnel entries.",
+        error: "Forbidden: You are not authorized to update this Sales Funnel entry.",
       };
     }
 
-    const parsedDate = parseFollowUpDateInput(followUpDate);
+    const parsedDate =
+      d.followUpDate !== undefined
+        ? parseFollowUpDateInput(d.followUpDate)
+        : existing.followUpDate;
     const ist = getIstComponents(new Date());
     const todayKey = ist.normalizedDate.toISOString().slice(0, 10);
     const followUpKey = parsedDate ? parsedDate.toISOString().slice(0, 10) : null;
 
-    // Automatically clear missed follow-up state when moved to today/future OR resolved
     const shouldClearMissed =
-      status === "Converted" ||
-      status === "Not Interested" ||
+      d.status === "Converted" ||
+      d.status === "Not Interested" ||
       (followUpKey !== null && followUpKey >= todayKey) ||
       followUpKey === null;
 
+    const nextTicketSize =
+      d.ticketSize !== undefined ? Number(d.ticketSize || 0) : existing.ticketSize;
+    const nextCompanyName = d.companyName ?? existing.companyName;
+    const nextContactPerson = d.contactPersonName ?? existing.contactPersonName;
+    const nextServiceInquired = d.serviceInquired ?? existing.serviceInquired;
+    const loc = splitCityAndState(
+      d.city !== undefined ? d.city : existing.city,
+      d.state !== undefined ? d.state : existing.state,
+      existing.cityState
+    );
+
+    const tierEval = await buildHighValueTierNotifications({
+      entryId: existing.id,
+      companyName: nextCompanyName,
+      contactPersonName: nextContactPerson,
+      serviceInquired: nextServiceInquired,
+      ticketSize: nextTicketSize,
+      bdm: existing.bdm,
+      allEmployees,
+      highValueSheetId: highValueSheet.id,
+      previousNotifiedTier: existing.lastHighValueNotifiedTier,
+    });
+
+    // Track remark changes strictly (only update remarkUpdatedAt if a remark changed)
+    const now = new Date();
+    const normStr = (v?: string | null) => (v ? v.trim() : null);
+    const nextRemark = d.remark !== undefined ? normStr(d.remark) : existing.remark;
+    const nextTlRemark = d.tlRemark !== undefined ? normStr(d.tlRemark) : existing.tlRemark;
+    const nextBmRemark = d.bmRemark !== undefined ? normStr(d.bmRemark) : existing.bmRemark;
+    const nextHodRemark =
+      d.hodRemark !== undefined ? normStr(d.hodRemark) : existing.hodRemark;
+
+    const bdmChanged = d.remark !== undefined && nextRemark !== existing.remark;
+    const tlChanged = d.tlRemark !== undefined && nextTlRemark !== existing.tlRemark;
+    const bmChanged = d.bmRemark !== undefined && nextBmRemark !== existing.bmRemark;
+    const hodChanged = d.hodRemark !== undefined && nextHodRemark !== existing.hodRemark;
+    const anyRemarkEdited = bdmChanged || tlChanged || bmChanged || hodChanged;
+
+    const existingLog: RemarkLogItem[] = Array.isArray(existing.remarkLog)
+      ? (existing.remarkLog as unknown as RemarkLogItem[])
+      : [];
+    const actorName = currentEmp
+      ? `${currentEmp.firstName} ${currentEmp.lastName}`.trim()
+      : user.name || "User";
+    const actorRole: RemarkLogItem["authorRole"] = isSalesHod
+      ? "HOD"
+      : isBmSameBranch
+        ? "BM"
+        : scope.isTeamLeader
+          ? "TL"
+          : isSuperAdmin || canManage
+            ? "ADMIN"
+            : "BDM";
+
+    const nextLog = [...existingLog];
+    if (bdmChanged && nextRemark) {
+      nextLog.push({
+        authorId: user.id,
+        authorName: actorName,
+        authorRole: existing.bdmId === user.id ? "BDM" : actorRole,
+        text: nextRemark,
+        updatedAt: now.toISOString(),
+      });
+    }
+    if (tlChanged && nextTlRemark) {
+      nextLog.push({
+        authorId: user.id,
+        authorName: actorName,
+        authorRole: "TL",
+        text: nextTlRemark,
+        updatedAt: now.toISOString(),
+      });
+    }
+    if (bmChanged && nextBmRemark) {
+      nextLog.push({
+        authorId: user.id,
+        authorName: actorName,
+        authorRole: "BM",
+        text: nextBmRemark,
+        updatedAt: now.toISOString(),
+      });
+    }
+    if (hodChanged && nextHodRemark) {
+      nextLog.push({
+        authorId: user.id,
+        authorName: actorName,
+        authorRole: "HOD",
+        text: nextHodRemark,
+        updatedAt: now.toISOString(),
+      });
+    }
+
+    const existingCustomFields =
+      existing.customFields &&
+      typeof existing.customFields === "object" &&
+      !Array.isArray(existing.customFields)
+        ? (existing.customFields as Record<string, unknown>)
+        : {};
+    const mergedCustomFields =
+      d.customFields !== undefined
+        ? { ...existingCustomFields, ...d.customFields }
+        : existingCustomFields;
+
     const updated = await db.salesFunnelEntry.update({
-      where: { id: entryId },
+      where: { id: d.entryId },
       data: {
-        status,
+        companyName: nextCompanyName,
+        contactPersonName: nextContactPerson,
+        phone: d.phone ?? existing.phone,
+        email: d.email !== undefined ? normStr(d.email) : existing.email,
+        city: loc.city,
+        state: loc.state,
+        cityState: loc.cityState,
+        serviceInquired: nextServiceInquired,
+        ticketSize: nextTicketSize,
+        ticketTier: tierEval.tierMeta.tier,
+        assignedTlId: tierEval.assignedTlId,
+        assignedBmId: tierEval.assignedBmId,
+        assignedHodId: tierEval.assignedHodId,
+        lastHighValueNotifiedTier: tierEval.newLastHighValueNotifiedTier,
+        status: d.status,
         notInterestedReason:
-          status === "Not Interested" ? (notInterestedReason || "").trim() : null,
+          d.status === "Not Interested" ? (d.notInterestedReason || "").trim() : null,
         followUpDate: parsedDate,
-        remark: remark !== undefined ? (remark ? remark.trim() : null) : existing.remark,
+        remark: nextRemark,
+        tlRemark: nextTlRemark,
+        bmRemark: nextBmRemark,
+        hodRemark: nextHodRemark,
+        remarkLog: nextLog as unknown as Prisma.InputJsonValue,
+        customFields: mergedCustomFields as unknown as Prisma.InputJsonValue,
+        ...(anyRemarkEdited ? { remarkUpdatedAt: now } : {}),
         ...(shouldClearMissed
           ? {
-              isMissedFollowUp: false,
-              missedEscalationTier: null,
-              missedDetectedAt: null,
-            }
+            isMissedFollowUp: false,
+            missedEscalationTier: null,
+            missedDetectedAt: null,
+          }
           : {}),
       },
       include: {
@@ -660,41 +1343,21 @@ export async function updateFunnelEntryAction(raw: {
       },
     });
 
+    if (tierEval.notifications.length > 0 && !existing.isOpenPool) {
+      await db.notification.createMany({
+        data: tierEval.notifications,
+      });
+    }
+
     revalidatePath("/crm/sales-funnel");
 
-    const tierMeta = updated.isMissedFollowUp
-      ? getMissedEscalationTier(Number(updated.ticketSize || 0))
-      : null;
+    const empNameMap = new Map(
+      allEmployees.map((emp) => [emp.id, `${emp.firstName} ${emp.lastName}`.trim()])
+    );
 
     return {
       success: true,
-      data: {
-        id: updated.id,
-        sheetId: updated.sheetId,
-        bdmId: updated.bdmId,
-        bdmName: `${updated.bdm.firstName} ${updated.bdm.lastName}`.trim(),
-        bdmEmail: updated.bdm.workEmail,
-        bdmBranch: updated.bdm.branch,
-        companyName: updated.companyName,
-        contactPersonName: updated.contactPersonName,
-        phone: updated.phone,
-        email: updated.email,
-        cityState: updated.cityState,
-        serviceInquired: updated.serviceInquired,
-        ticketSize: Number(updated.ticketSize || 0),
-        firstStatus: updated.firstStatus,
-        talkTimeMinutes: Number(updated.talkTimeMinutes || 0),
-        status: updated.status,
-        notInterestedReason: updated.notInterestedReason,
-        followUpDate: followUpKey,
-        remark: updated.remark,
-        isMissedFollowUp: updated.isMissedFollowUp,
-        missedEscalationTier: updated.missedEscalationTier,
-        missedTierLabel: tierMeta?.badge || null,
-        missedDetectedAt: updated.missedDetectedAt ? updated.missedDetectedAt.toISOString() : null,
-        importedAt: updated.importedAt.toISOString(),
-        updatedAt: updated.updatedAt.toISOString(),
-      },
+      data: serializeEntry(updated, empNameMap),
     };
   } catch (err: unknown) {
     return {
@@ -704,22 +1367,23 @@ export async function updateFunnelEntryAction(raw: {
   }
 }
 
-/**
- * Adds a manual Sales Funnel prospect row directly into a BDM sheet.
- */
 export async function createManualFunnelEntryAction(params: {
   sheetId: string;
   companyName: string;
   contactPersonName: string;
   phone: string;
   email?: string;
+  city?: string;
+  state?: string;
   cityState?: string;
   serviceInquired: string;
   ticketSize: number;
+  status?: FunnelEntryStatus;
   firstStatus?: string;
   talkTimeMinutes?: number;
   followUpDate?: string;
   remark?: string;
+  customFields?: Record<string, unknown>;
 }): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
@@ -732,12 +1396,34 @@ export async function createManualFunnelEntryAction(params: {
       return { success: false, error: "Select a valid BDM Sheet to add a row." };
     }
 
-    const empRecord = await db.employee.findUnique({
-      where: { id: user.id },
-      select: { designation: true },
-    });
-    const canManage = canManageFunnelWorkspace(user, empRecord?.designation);
+    const [allEmployees, highValueSheet] = await Promise.all([
+      db.employee.findMany({
+        where: { status: { not: "TERMINATED" } },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          workEmail: true,
+          branch: true,
+          department: true,
+          designation: true,
+          jobTitle: true,
+          systemRole: true,
+          teamLeaderId: true,
+          reportingManagerId: true,
+          branchManagerId: true,
+        },
+      }),
+      ensureCommonHighValueSheet(user.id),
+    ]);
 
+    const currentEmp = allEmployees.find((e) => e.id === user.id);
+    const ownerBdm = allEmployees.find((e) => e.id === sheet.ownerBdmId);
+    if (!ownerBdm) {
+      return { success: false, error: "Sheet owner BDM does not exist." };
+    }
+
+    const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
     if (!canManage && sheet.ownerBdmId !== user.id) {
       return { success: false, error: "Forbidden." };
     }
@@ -745,28 +1431,80 @@ export async function createManualFunnelEntryAction(params: {
     if (!params.companyName.trim() || !params.contactPersonName.trim() || !params.phone.trim()) {
       return {
         success: false,
-        error: "Company Name, Contact Person Name, and Phone Number are required.",
+        error: "Name, Company, and Phone Number are required.",
       };
     }
 
-    await db.salesFunnelEntry.create({
+    const ticketSize = Math.max(0, Number(params.ticketSize || 0));
+    const loc = splitCityAndState(params.city, params.state, params.cityState);
+    const cleanRemark = params.remark?.trim() || null;
+    const now = new Date();
+
+    const tierMeta = getMissedEscalationTier(ticketSize);
+
+    const created = await db.salesFunnelEntry.create({
       data: {
         sheetId: sheet.id,
-        bdmId: sheet.ownerBdmId,
+        bdmId: ownerBdm.id,
+        bdmEmail: ownerBdm.workEmail,
         companyName: params.companyName.trim(),
         contactPersonName: params.contactPersonName.trim(),
         phone: params.phone.trim(),
         email: params.email?.trim() || null,
-        cityState: params.cityState?.trim() || null,
+        city: loc.city,
+        state: loc.state,
+        cityState: loc.cityState,
         serviceInquired: params.serviceInquired.trim() || "General Consultation",
-        ticketSize: Number(params.ticketSize || 0),
+        ticketSize,
+        ticketTier: tierMeta.tier,
         firstStatus: params.firstStatus?.trim() || "Dialed",
         talkTimeMinutes: Number(params.talkTimeMinutes || 0),
-        status: "Pending",
+        status: params.status || "Pending",
         followUpDate: parseFollowUpDateInput(params.followUpDate),
-        remark: params.remark?.trim() || null,
+        remark: cleanRemark,
+        remarkUpdatedAt: cleanRemark ? now : null,
+        remarkLog: (cleanRemark
+          ? [
+              {
+                authorId: user.id,
+                authorName: currentEmp
+                  ? `${currentEmp.firstName} ${currentEmp.lastName}`.trim()
+                  : user.name || "User",
+                authorRole: ownerBdm.id === user.id ? "BDM" : "ADMIN",
+                text: cleanRemark,
+                updatedAt: now.toISOString(),
+              },
+            ]
+          : []) as unknown as Prisma.InputJsonValue,
+        customFields: (params.customFields || {}) as unknown as Prisma.InputJsonValue,
       },
     });
+
+    const tierEval = await buildHighValueTierNotifications({
+      entryId: created.id,
+      companyName: created.companyName,
+      contactPersonName: created.contactPersonName,
+      serviceInquired: created.serviceInquired,
+      ticketSize,
+      bdm: ownerBdm,
+      allEmployees,
+      highValueSheetId: highValueSheet.id,
+      previousNotifiedTier: null,
+    });
+
+    await db.salesFunnelEntry.update({
+      where: { id: created.id },
+      data: {
+        assignedTlId: tierEval.assignedTlId,
+        assignedBmId: tierEval.assignedBmId,
+        assignedHodId: tierEval.assignedHodId,
+        lastHighValueNotifiedTier: tierEval.newLastHighValueNotifiedTier,
+      },
+    });
+
+    if (tierEval.notifications.length > 0) {
+      await db.notification.createMany({ data: tierEval.notifications });
+    }
 
     revalidatePath("/crm/sales-funnel");
     return { success: true };
@@ -779,8 +1517,141 @@ export async function createManualFunnelEntryAction(params: {
 }
 
 /**
- * Deletes a Sales Funnel row (Super Admin / Sales HOD / Lead Handler only).
+ * Allows any Sales team member with access to the Open Sheet to claim a 3-day inactive lead,
+ * transferring ownership cleanly into their own personal BDM Sheet and re-applying tier sharing.
  */
+export async function claimOpenPoolLeadAction(
+  entryId: string
+): Promise<ActionResult<{ newSheetId: string }>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "sales_funnel", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error };
+
+    const [entry, openSheet, allEmployees, highValueSheet] = await Promise.all([
+      db.salesFunnelEntry.findUnique({ where: { id: entryId } }),
+      ensureOpenPoolSheet(user.id),
+      db.employee.findMany({
+        where: { status: { not: "TERMINATED" } },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          workEmail: true,
+          branch: true,
+          department: true,
+          designation: true,
+          jobTitle: true,
+          systemRole: true,
+          teamLeaderId: true,
+          reportingManagerId: true,
+          branchManagerId: true,
+        },
+      }),
+      ensureCommonHighValueSheet(user.id),
+    ]);
+
+    if (!entry || !entry.isOpenPool) {
+      return {
+        success: false,
+        error: "Lead is no longer in the Open Sheet (it may have already been claimed).",
+      };
+    }
+
+    const scope = await getCrmUserScope(user, "sales_funnel");
+    const claimerEmp = allEmployees.find((e) => e.id === user.id);
+    if (!claimerEmp) {
+      return { success: false, error: "Active employee profile not found." };
+    }
+
+    const canManage = canManageFunnelWorkspace(user, claimerEmp.designation);
+    const isSalesHod = isSalesHodEmployee(claimerEmp);
+    const isBm = isBranchManagerTitle(claimerEmp.designation, claimerEmp.jobTitle);
+    const isSalesEmp = isSalesDepartmentEmployee(claimerEmp);
+
+    const hasOpenAccess =
+      canManage ||
+      isSalesHod ||
+      isBm ||
+      scope.isTeamLeader ||
+      openSheet.sharedWithEmployeeIds.includes(user.id) ||
+      (openSheet.shareWithAllSales && isSalesEmp);
+
+    if (!hasOpenAccess) {
+      return {
+        success: false,
+        error: "Forbidden: You do not have shared access to claim leads from the Open Sheet.",
+      };
+    }
+
+    const claimerSheet = await ensureSalesFunnelSheetForEmployee(claimerEmp.id, user.id);
+    if (!claimerSheet) {
+      return { success: false, error: "Could not provision personal BDM sheet." };
+    }
+
+    const tierEval = await buildHighValueTierNotifications({
+      entryId: entry.id,
+      companyName: entry.companyName,
+      contactPersonName: entry.contactPersonName,
+      serviceInquired: entry.serviceInquired,
+      ticketSize: entry.ticketSize,
+      bdm: claimerEmp,
+      allEmployees,
+      highValueSheetId: highValueSheet.id,
+      previousNotifiedTier: null,
+    });
+
+    const now = new Date();
+    const claimerName = `${claimerEmp.firstName} ${claimerEmp.lastName}`.trim();
+
+    await db.salesFunnelEntry.update({
+      where: { id: entry.id },
+      data: {
+        isOpenPool: false,
+        sheetId: claimerSheet.id,
+        bdmId: claimerEmp.id,
+        bdmEmail: claimerEmp.workEmail,
+        claimedByBdmId: claimerEmp.id,
+        claimedAt: now,
+        ticketTier: tierEval.tierMeta.tier,
+        assignedTlId: tierEval.assignedTlId,
+        assignedBmId: tierEval.assignedBmId,
+        assignedHodId: tierEval.assignedHodId,
+        lastHighValueNotifiedTier: tierEval.newLastHighValueNotifiedTier,
+        isMissedFollowUp: false,
+        missedEscalationTier: null,
+        missedDetectedAt: null,
+        status: entry.status === "Pending" ? "Follow-Up" : entry.status,
+      },
+    });
+
+    if (tierEval.notifications.length > 0) {
+      await db.notification.createMany({ data: tierEval.notifications });
+    }
+
+    if (entry.previousBdmId && entry.previousBdmId !== claimerEmp.id) {
+      await db.notification.create({
+        data: {
+          recipientId: entry.previousBdmId,
+          title: `Open Pool Lead Claimed: ${entry.companyName}`,
+          message: `${claimerName} claimed "${entry.companyName}" from the Open Sheet.`,
+          actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(claimerSheet.id)}`,
+        },
+      });
+    }
+
+    revalidatePath("/crm/sales-funnel");
+    return { success: true, data: { newSheetId: claimerSheet.id } };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to claim Open Pool lead.",
+    };
+  }
+}
+
 export async function deleteFunnelEntryAction(entryId: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
@@ -791,7 +1662,10 @@ export async function deleteFunnelEntryAction(entryId: string): Promise<ActionRe
       select: { designation: true },
     });
     if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
-      return { success: false, error: "Forbidden: Only Lead Handler, Sales HOD, or Super Admin can delete funnel entries." };
+      return {
+        success: false,
+        error: "Forbidden: Only Lead Handler, Sales HOD, or Super Admin can delete funnel entries.",
+      };
     }
 
     await db.salesFunnelEntry.delete({ where: { id: entryId } });
@@ -805,10 +1679,6 @@ export async function deleteFunnelEntryAction(entryId: string): Promise<ActionRe
   }
 }
 
-/**
- * Explicitly assigns a Branch Manager to a BDM so Tier 3/4 escalations work reliably
- * alongside automatic branch matching.
- */
 export async function assignBdmBranchManagerAction(params: {
   bdmId: string;
   branchManagerId: string | null;
@@ -840,10 +1710,6 @@ export async function assignBdmBranchManagerAction(params: {
   }
 }
 
-/**
- * Runs Follow-Up Reminders & Tiered Missed Follow-Up Escalation Engine immediately
- * (for Super Admin / Sales HOD / Lead Handler verification & manual trigger).
- */
 export async function runSalesFunnelEscalationsAction(): Promise<
   ActionResult<EscalationRunSummary>
 > {

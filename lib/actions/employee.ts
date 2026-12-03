@@ -18,6 +18,7 @@ import bcrypt from "bcryptjs";
 import { decryptPassword } from "@/lib/security/encryption";
 import { standardizeBranchLabel } from "@/lib/constants/branches";
 import { ensureOnboardingChecklist } from "@/lib/hrms/lifecycle-helpers";
+import { ensureSalesFunnelSheetForEmployee } from "@/lib/hrms/sales-funnel";
 import { getIstBoundsForRange } from "@/lib/dashboard/revenue";
 import { normalizeDepartmentLabel } from "@/lib/dashboard/org-hierarchy";
 
@@ -213,6 +214,13 @@ export async function createEmployeeAction(
     });
 
     await ensureOnboardingChecklist(employee.id, `${employee.firstName} ${employee.lastName}`);
+
+    // Auto-provision personal Sales Funnel BDM Sheet when employee is in Sales department
+    if ((data.department || "").trim().toLowerCase().includes("sales")) {
+      await ensureSalesFunnelSheetForEmployee(employee.id, user.id).catch((err) =>
+        console.error("Failed to auto-provision Sales Funnel sheet:", err)
+      );
+    }
 
     // Send Welcome Notification
     await createNotification({
@@ -696,6 +704,13 @@ export async function updateEmployeeAction(
         passportPhotoUrl: data.passportPhotoUrl ?? existing.passportPhotoUrl ?? null,
       },
     });
+
+    // Auto-provision Sales Funnel BDM Sheet when existing employee enters or belongs to Sales
+    if ((updated.department || "").trim().toLowerCase().includes("sales")) {
+      await ensureSalesFunnelSheetForEmployee(updated.id, user.id).catch((err) =>
+        console.error("Failed to auto-provision Sales Funnel sheet on update:", err)
+      );
+    }
 
     // Targeted Notification Triggers:
     // 1. Notify the employee that their profile/role has been updated

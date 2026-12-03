@@ -61,12 +61,16 @@ export default async function SalesFunnelPage({
       >
         <SalesFunnelView
           initialSheets={d.sheets}
+          initialColumns={d.columns}
           initialActiveSheet={d.activeSheet}
           initialEntries={d.entries}
           canManageWorkspace={d.canManageWorkspace}
           canRunEscalations={d.canRunEscalations}
           canEditActiveSheet={d.canEditActiveSheet}
+          userFunnelRole={d.userFunnelRole}
           currentUserId={d.currentUserId}
+          initialHighValueCount={d.highValueCount}
+          initialOpenPoolCount={d.openPoolCount}
           initialMissedCount={d.missedFollowUpCount}
           initialDueTodayCount={d.dueTodayCount}
           employees={d.employees}
