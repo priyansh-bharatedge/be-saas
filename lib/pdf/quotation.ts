@@ -1101,7 +1101,7 @@ export async function generateQuotationPdf(data: QuotationPdfData): Promise<Buff
     font: fontBold,
     color: COLOR_ORANGE_DARK,
   });
-  safeDrawText(page, "A/C Name: BharatEdge Services Private Limited (BSPL)", {
+  safeDrawText(page, "A/C Name: BSPL", {
     x: CONTENT_X + 12,
     y: curY - 26,
     size: 8.2,
@@ -1119,7 +1119,7 @@ export async function generateQuotationPdf(data: QuotationPdfData): Promise<Buff
       color: COLOR_SLATE_BODY,
     }
   );
-  safeDrawText(page, "Alternate Entity: BharatEdge Allied Platforms LLP (BSAPL)", {
+  safeDrawText(page, "Alternate Entity: BSAPL", {
     x: CONTENT_X + 12,
     y: curY - 49,
     size: 7.6,

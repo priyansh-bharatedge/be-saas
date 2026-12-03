@@ -1829,14 +1829,14 @@ model SalesFunnelEntry {
   bdmId                  String
   bdm                    Employee         @relation("BdmFunnelEntries", fields: [bdmId], references: [id], onDelete: Cascade)
   bdmEmail               String?
-  companyName            String
-  contactPersonName      String
-  phone                  String
+  companyName            String?
+  contactPersonName      String?
+  phone                  String?
   email                  String?
   city                   String?
   state                  String?
   cityState              String?
-  serviceInquired        String
+  serviceInquired        String?
   ticketSize             Float            @default(0)
   ticketTier             String           @default("UP_TO_10K")
   assignedTlId           String?

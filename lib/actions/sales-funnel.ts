@@ -26,6 +26,7 @@ import {
   FUNNEL_ENTRY_STATUSES,
   FunnelEntryStatus,
   funnelEntryUpdateSchema,
+  getFunnelDisplayLabel,
   getMissedEscalationTier,
   isBranchManagerTitle,
   isSalesDepartmentEmployee,
@@ -35,6 +36,7 @@ import {
   runSalesFunnelEscalationEngine,
   splitCityAndState,
   syncAllSalesFunnelSheets,
+  validateFunnelRowAgainstColumns,
 } from "@/lib/hrms/sales-funnel";
 
 export interface ActionResult<T = unknown> {
@@ -181,14 +183,14 @@ function serializeEntry(
       branch: string;
     };
     bdmEmail?: string | null;
-    companyName: string;
-    contactPersonName: string;
-    phone: string;
+    companyName: string | null;
+    contactPersonName: string | null;
+    phone: string | null;
     email: string | null;
     city: string | null;
     state: string | null;
     cityState: string | null;
-    serviceInquired: string;
+    serviceInquired: string | null;
     ticketSize: number;
     ticketTier: string;
     assignedTlId: string | null;
@@ -232,14 +234,14 @@ function serializeEntry(
     bdmName: `${e.bdm.firstName} ${e.bdm.lastName}`.trim(),
     bdmEmail: e.bdmEmail || e.bdm.workEmail,
     bdmBranch: e.bdm.branch,
-    companyName: e.companyName,
-    contactPersonName: e.contactPersonName,
-    phone: e.phone,
+    companyName: e.companyName || "",
+    contactPersonName: e.contactPersonName || "",
+    phone: e.phone || "",
     email: e.email,
     city: loc.city,
     state: loc.state,
     cityState: loc.cityState,
-    serviceInquired: e.serviceInquired,
+    serviceInquired: e.serviceInquired || "",
     ticketSize: Number(e.ticketSize || 0),
     ticketTier: e.ticketTier || tierMeta.tier,
     assignedTlId: e.assignedTlId || null,
@@ -800,7 +802,7 @@ export async function updateSalesFunnelColumnAction(params: {
                   : Prisma.JsonNull,
             }
           : {}),
-        ...(!isCore && params.isRequired !== undefined
+        ...(existing.key !== "bdmEmail" && params.isRequired !== undefined
           ? { isRequired: params.isRequired }
           : {}),
         ...(!isCore && params.isVisible !== undefined
@@ -1102,7 +1104,7 @@ export async function updateFunnelEntryAction(raw: {
 
     const d = parsed.data;
 
-    const [existing, allEmployees, highValueSheet] = await Promise.all([
+    const [existing, allEmployees, highValueSheet, columns] = await Promise.all([
       db.salesFunnelEntry.findUnique({
         where: { id: d.entryId },
         include: {
@@ -1142,6 +1144,7 @@ export async function updateFunnelEntryAction(raw: {
         },
       }),
       ensureCommonHighValueSheet(user.id),
+      db.salesFunnelColumn.findMany({ orderBy: { sortOrder: "asc" } }),
     ]);
 
     if (!existing) return { success: false, error: "Sales Funnel entry not found." };
@@ -1191,16 +1194,75 @@ export async function updateFunnelEntryAction(raw: {
       (followUpKey !== null && followUpKey >= todayKey) ||
       followUpKey === null;
 
+    const normStr = (v?: string | null) => {
+      const s = v ? v.trim() : "";
+      return s.length > 0 ? s : null;
+    };
+
     const nextTicketSize =
       d.ticketSize !== undefined ? Number(d.ticketSize || 0) : existing.ticketSize;
-    const nextCompanyName = d.companyName ?? existing.companyName;
-    const nextContactPerson = d.contactPersonName ?? existing.contactPersonName;
-    const nextServiceInquired = d.serviceInquired ?? existing.serviceInquired;
+    const nextCompanyName =
+      d.companyName !== undefined ? normStr(d.companyName) : existing.companyName;
+    const nextContactPerson =
+      d.contactPersonName !== undefined
+        ? normStr(d.contactPersonName)
+        : existing.contactPersonName;
+    const nextPhone = d.phone !== undefined ? normStr(d.phone) : existing.phone;
+    const nextEmail = d.email !== undefined ? normStr(d.email) : existing.email;
+    const nextServiceInquired =
+      d.serviceInquired !== undefined
+        ? normStr(d.serviceInquired)
+        : existing.serviceInquired;
     const loc = splitCityAndState(
-      d.city !== undefined ? d.city : existing.city,
-      d.state !== undefined ? d.state : existing.state,
-      existing.cityState
+      d.city !== undefined ? normStr(d.city) : existing.city,
+      d.state !== undefined ? normStr(d.state) : existing.state,
+      d.city === undefined && d.state === undefined ? existing.cityState : null
     );
+
+    const existingCustomFields =
+      existing.customFields &&
+      typeof existing.customFields === "object" &&
+      !Array.isArray(existing.customFields)
+        ? (existing.customFields as Record<string, unknown>)
+        : {};
+    const mergedCustomFields =
+      d.customFields !== undefined
+        ? { ...existingCustomFields, ...d.customFields }
+        : existingCustomFields;
+
+    // Track remark changes strictly (only update remarkUpdatedAt if a remark changed)
+    const now = new Date();
+    const nextRemark = d.remark !== undefined ? normStr(d.remark) : existing.remark;
+    const nextTlRemark = d.tlRemark !== undefined ? normStr(d.tlRemark) : existing.tlRemark;
+    const nextBmRemark = d.bmRemark !== undefined ? normStr(d.bmRemark) : existing.bmRemark;
+    const nextHodRemark =
+      d.hodRemark !== undefined ? normStr(d.hodRemark) : existing.hodRemark;
+
+    // Validate resulting row against live SalesFunnelColumn settings (excluding bdmEmail)
+    const dynamicCheck = validateFunnelRowAgainstColumns(
+      {
+        companyName: nextCompanyName,
+        contactPersonName: nextContactPerson,
+        phone: nextPhone,
+        email: nextEmail,
+        city: loc.city,
+        state: loc.state,
+        serviceInquired: nextServiceInquired,
+        ticketSize: nextTicketSize,
+        status: d.status,
+        followUpDate: followUpKey || null,
+        remark: nextRemark,
+        customFields: mergedCustomFields,
+      },
+      columns,
+      { requireBdmEmail: false }
+    );
+    if (!dynamicCheck.valid) {
+      return {
+        success: false,
+        error: dynamicCheck.firstError || "Row failed dynamic column validation.",
+      };
+    }
 
     const tierEval = await buildHighValueTierNotifications({
       entryId: existing.id,
@@ -1213,15 +1275,6 @@ export async function updateFunnelEntryAction(raw: {
       highValueSheetId: highValueSheet.id,
       previousNotifiedTier: existing.lastHighValueNotifiedTier,
     });
-
-    // Track remark changes strictly (only update remarkUpdatedAt if a remark changed)
-    const now = new Date();
-    const normStr = (v?: string | null) => (v ? v.trim() : null);
-    const nextRemark = d.remark !== undefined ? normStr(d.remark) : existing.remark;
-    const nextTlRemark = d.tlRemark !== undefined ? normStr(d.tlRemark) : existing.tlRemark;
-    const nextBmRemark = d.bmRemark !== undefined ? normStr(d.bmRemark) : existing.bmRemark;
-    const nextHodRemark =
-      d.hodRemark !== undefined ? normStr(d.hodRemark) : existing.hodRemark;
 
     const bdmChanged = d.remark !== undefined && nextRemark !== existing.remark;
     const tlChanged = d.tlRemark !== undefined && nextTlRemark !== existing.tlRemark;
@@ -1283,24 +1336,13 @@ export async function updateFunnelEntryAction(raw: {
       });
     }
 
-    const existingCustomFields =
-      existing.customFields &&
-      typeof existing.customFields === "object" &&
-      !Array.isArray(existing.customFields)
-        ? (existing.customFields as Record<string, unknown>)
-        : {};
-    const mergedCustomFields =
-      d.customFields !== undefined
-        ? { ...existingCustomFields, ...d.customFields }
-        : existingCustomFields;
-
     const updated = await db.salesFunnelEntry.update({
       where: { id: d.entryId },
       data: {
         companyName: nextCompanyName,
         contactPersonName: nextContactPerson,
-        phone: d.phone ?? existing.phone,
-        email: d.email !== undefined ? normStr(d.email) : existing.email,
+        phone: nextPhone,
+        email: nextEmail,
         city: loc.city,
         state: loc.state,
         cityState: loc.cityState,
@@ -1320,7 +1362,7 @@ export async function updateFunnelEntryAction(raw: {
         bmRemark: nextBmRemark,
         hodRemark: nextHodRemark,
         remarkLog: nextLog as unknown as Prisma.InputJsonValue,
-        customFields: mergedCustomFields as unknown as Prisma.InputJsonValue,
+        customFields: dynamicCheck.normalized.customFields as unknown as Prisma.InputJsonValue,
         ...(anyRemarkEdited ? { remarkUpdatedAt: now } : {}),
         ...(shouldClearMissed
           ? {
@@ -1369,16 +1411,17 @@ export async function updateFunnelEntryAction(raw: {
 
 export async function createManualFunnelEntryAction(params: {
   sheetId: string;
-  companyName: string;
-  contactPersonName: string;
-  phone: string;
+  companyName?: string;
+  contactPersonName?: string;
+  phone?: string;
   email?: string;
   city?: string;
   state?: string;
   cityState?: string;
-  serviceInquired: string;
-  ticketSize: number;
+  serviceInquired?: string;
+  ticketSize?: number | string;
   status?: FunnelEntryStatus;
+  notInterestedReason?: string;
   firstStatus?: string;
   talkTimeMinutes?: number;
   followUpDate?: string;
@@ -1396,7 +1439,8 @@ export async function createManualFunnelEntryAction(params: {
       return { success: false, error: "Select a valid BDM Sheet to add a row." };
     }
 
-    const [allEmployees, highValueSheet] = await Promise.all([
+    await ensureSalesFunnelDefaultColumns(user.id);
+    const [allEmployees, highValueSheet, columns] = await Promise.all([
       db.employee.findMany({
         where: { status: { not: "TERMINATED" } },
         select: {
@@ -1415,6 +1459,7 @@ export async function createManualFunnelEntryAction(params: {
         },
       }),
       ensureCommonHighValueSheet(user.id),
+      db.salesFunnelColumn.findMany({ orderBy: { sortOrder: "asc" } }),
     ]);
 
     const currentEmp = allEmployees.find((e) => e.id === user.id);
@@ -1428,42 +1473,79 @@ export async function createManualFunnelEntryAction(params: {
       return { success: false, error: "Forbidden." };
     }
 
-    if (!params.companyName.trim() || !params.contactPersonName.trim() || !params.phone.trim()) {
+    const validation = validateFunnelRowAgainstColumns(
+      {
+        bdmEmail: ownerBdm.workEmail,
+        companyName: params.companyName,
+        contactPersonName: params.contactPersonName,
+        phone: params.phone,
+        email: params.email,
+        city: params.city,
+        state: params.state,
+        cityState: params.cityState,
+        serviceInquired: params.serviceInquired,
+        ticketSize: params.ticketSize,
+        firstStatus: params.firstStatus,
+        talkTimeMinutes: params.talkTimeMinutes,
+        status: params.status || "Pending",
+        notInterestedReason: params.notInterestedReason,
+        followUpDate: params.followUpDate,
+        remark: params.remark,
+        customFields: params.customFields,
+      },
+      columns,
+      { requireBdmEmail: false }
+    );
+
+    if (!validation.valid) {
       return {
         success: false,
-        error: "Name, Company, and Phone Number are required.",
+        error: validation.firstError || "Required columns must be filled.",
       };
     }
 
-    const ticketSize = Math.max(0, Number(params.ticketSize || 0));
-    const loc = splitCityAndState(params.city, params.state, params.cityState);
-    const cleanRemark = params.remark?.trim() || null;
-    const now = new Date();
+    const n = validation.normalized;
+    if (n.status === "Not Interested") {
+      if (!n.notInterestedReason || n.notInterestedReason.length < 2) {
+        return {
+          success: false,
+          error: "Not Interested Reason is mandatory when status is Not Interested.",
+        };
+      }
+      if (!n.remark || n.remark.length < 2) {
+        return {
+          success: false,
+          error: "Remark is mandatory when marking a prospect Not Interested.",
+        };
+      }
+    }
 
-    const tierMeta = getMissedEscalationTier(ticketSize);
+    const now = new Date();
+    const tierMeta = getMissedEscalationTier(n.ticketSize);
 
     const created = await db.salesFunnelEntry.create({
       data: {
         sheetId: sheet.id,
         bdmId: ownerBdm.id,
         bdmEmail: ownerBdm.workEmail,
-        companyName: params.companyName.trim(),
-        contactPersonName: params.contactPersonName.trim(),
-        phone: params.phone.trim(),
-        email: params.email?.trim() || null,
-        city: loc.city,
-        state: loc.state,
-        cityState: loc.cityState,
-        serviceInquired: params.serviceInquired.trim() || "General Consultation",
-        ticketSize,
+        companyName: n.companyName,
+        contactPersonName: n.contactPersonName,
+        phone: n.phone,
+        email: n.email,
+        city: n.city,
+        state: n.state,
+        cityState: n.cityState,
+        serviceInquired: n.serviceInquired,
+        ticketSize: n.ticketSize,
         ticketTier: tierMeta.tier,
         firstStatus: params.firstStatus?.trim() || "Dialed",
         talkTimeMinutes: Number(params.talkTimeMinutes || 0),
-        status: params.status || "Pending",
-        followUpDate: parseFollowUpDateInput(params.followUpDate),
-        remark: cleanRemark,
-        remarkUpdatedAt: cleanRemark ? now : null,
-        remarkLog: (cleanRemark
+        status: n.status,
+        notInterestedReason: n.status === "Not Interested" ? n.notInterestedReason : null,
+        followUpDate: n.followUpDate,
+        remark: n.remark,
+        remarkUpdatedAt: n.remark ? now : null,
+        remarkLog: (n.remark
           ? [
               {
                 authorId: user.id,
@@ -1471,12 +1553,12 @@ export async function createManualFunnelEntryAction(params: {
                   ? `${currentEmp.firstName} ${currentEmp.lastName}`.trim()
                   : user.name || "User",
                 authorRole: ownerBdm.id === user.id ? "BDM" : "ADMIN",
-                text: cleanRemark,
+                text: n.remark,
                 updatedAt: now.toISOString(),
               },
             ]
           : []) as unknown as Prisma.InputJsonValue,
-        customFields: (params.customFields || {}) as unknown as Prisma.InputJsonValue,
+        customFields: n.customFields as unknown as Prisma.InputJsonValue,
       },
     });
 
@@ -1485,7 +1567,7 @@ export async function createManualFunnelEntryAction(params: {
       companyName: created.companyName,
       contactPersonName: created.contactPersonName,
       serviceInquired: created.serviceInquired,
-      ticketSize,
+      ticketSize: n.ticketSize,
       bdm: ownerBdm,
       allEmployees,
       highValueSheetId: highValueSheet.id,
@@ -1632,11 +1714,12 @@ export async function claimOpenPoolLeadAction(
     }
 
     if (entry.previousBdmId && entry.previousBdmId !== claimerEmp.id) {
+      const displayClaimLabel = getFunnelDisplayLabel(entry);
       await db.notification.create({
         data: {
           recipientId: entry.previousBdmId,
-          title: `Open Pool Lead Claimed: ${entry.companyName}`,
-          message: `${claimerName} claimed "${entry.companyName}" from the Open Sheet.`,
+          title: `Open Pool Lead Claimed: ${displayClaimLabel}`,
+          message: `${claimerName} claimed "${displayClaimLabel}" from the Open Sheet.`,
           actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(claimerSheet.id)}`,
         },
       });

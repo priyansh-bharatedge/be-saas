@@ -703,7 +703,7 @@ export async function getSuperAdminDashboardData(
   const bankWiseBreakdown = [
     {
       bankKey: "BSPL",
-      bankName: "BSPL (Kotak Mahindra Bank)",
+      bankName: "BSPL",
       accountNumber: "A/C 9412084532",
       count: bsplVerified.length,
       receivedAmount: Math.round(bsplReceivedSum),
@@ -712,7 +712,7 @@ export async function getSuperAdminDashboardData(
     },
     {
       bankKey: "BSAPL",
-      bankName: "BSAPL (ICICI Bank)",
+      bankName: "BSAPL",
       accountNumber: "A/C 4021008891",
       count: bsaplVerified.length,
       receivedAmount: Math.round(bsaplReceivedSum),

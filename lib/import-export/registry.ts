@@ -676,7 +676,7 @@ export const MODULE_REGISTRY: Record<string, ModuleConfig> = {
         key: "bankType",
         label: "Receiving Bank Entity",
         type: "enum",
-        enumValues: ["BSPL", "BJSH"],
+        enumValues: ["BSPL", "BSAPL"],
         aliases: ["bank", "entity", "bank account"],
         sampleValue: "BSPL",
       },

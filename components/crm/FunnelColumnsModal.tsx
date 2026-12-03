@@ -138,7 +138,7 @@ export default function FunnelColumnsModal({
         label: editLabel.trim(),
         fieldType: col.isSystem ? undefined : editType,
         options: editType === "SELECT" ? parsedOptions : undefined,
-        isRequired: col.isSystem ? undefined : editRequired,
+        isRequired: col.key !== "bdmEmail" ? editRequired : undefined,
       });
       if (!res.success) {
         toast.error(res.error || "Failed to update column.");
@@ -316,7 +316,7 @@ export default function FunnelColumnsModal({
                           ))}
                         </select>
                         <div className="sm:col-span-3 flex items-center justify-end gap-1">
-                          {!col.isSystem && (
+                          {col.key !== "bdmEmail" && (
                             <label className="flex items-center gap-1 text-[11px] mr-1 cursor-pointer">
                               <input
                                 type="checkbox"

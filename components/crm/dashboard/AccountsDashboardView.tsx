@@ -179,9 +179,9 @@ export default function AccountsDashboardView({
               </div>
               <div>
                 <h4 className="text-sm font-bold text-slate-900">
-                  BSPL Entity (Kotak Mahindra Bank)
+                  BSPL
                 </h4>
-                <p className="text-[11px] text-slate-500">BharatEdge Solutions Private Limited</p>
+                <p className="text-[11px] text-slate-500">Corporate Entity Account</p>
               </div>
             </div>
             <Badge variant="outline" className="bg-sky-50 text-sky-800 border-sky-300">
@@ -220,9 +220,9 @@ export default function AccountsDashboardView({
               </div>
               <div>
                 <h4 className="text-sm font-bold text-slate-900">
-                  BSAPL Entity (ICICI Bank)
+                  BSAPL
                 </h4>
-                <p className="text-[11px] text-slate-500">BharatEdge Advisory Private Limited</p>
+                <p className="text-[11px] text-slate-500">Corporate Entity Account</p>
               </div>
             </div>
             <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300">

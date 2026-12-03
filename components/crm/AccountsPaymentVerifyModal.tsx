@@ -199,12 +199,8 @@ export default function AccountsPaymentVerifyModal({
                   onChange={(e) => setSelectedBankType(e.target.value as SalaryEntity)}
                   className="w-full mt-1.5 h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 shadow-xs focus:ring-2 focus:ring-emerald-200"
                 >
-                  <option value={SalaryEntity.BSPL}>
-                    BSPL — BharatEdge Services Pvt Ltd (Kotak Mahindra Bank A/C)
-                  </option>
-                  <option value={SalaryEntity.BSAPL}>
-                    BSAPL — BharatEdge Allied Platforms LLP (ICICI Bank A/C)
-                  </option>
+                  <option value={SalaryEntity.BSPL}>BSPL</option>
+                  <option value={SalaryEntity.BSAPL}>BSAPL</option>
                 </select>
                 <p className="text-[11px] text-slate-400 mt-1">
                   Selecting and verifying will update the verified revenue tally for this entity.

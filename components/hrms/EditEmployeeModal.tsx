@@ -593,8 +593,8 @@ export default function EditEmployeeModal({
                   disabled={isLockedSelfMode}
                   className="mt-1 w-full h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 font-semibold disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 >
-                  <option value={SalaryEntity.BSPL}>BharatEdge Services Pvt Ltd (BSPL)</option>
-                  <option value={SalaryEntity.BSAPL}>BharatEdge Advisory Pvt Ltd (BSAPL)</option>
+                  <option value={SalaryEntity.BSPL}>BSPL</option>
+                  <option value={SalaryEntity.BSAPL}>BSAPL</option>
                 </select>
               </div>
             </div>

@@ -453,8 +453,8 @@ export default function PaymentsView({
             className="h-9 rounded-md border border-slate-200 bg-white/90 px-3 text-xs text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#F0944D]/20"
           >
             <option value="ALL">All Bank Entities</option>
-            <option value={SalaryEntity.BSPL}>BSPL (Kotak Mahindra)</option>
-            <option value={SalaryEntity.BSAPL}>BSAPL (ICICI Bank)</option>
+            <option value={SalaryEntity.BSPL}>BSPL</option>
+            <option value={SalaryEntity.BSAPL}>BSAPL</option>
           </select>
         </div>
 
@@ -600,11 +600,11 @@ export default function PaymentsView({
                     <td className="px-4 py-3.5">
                       {p.bankType === SalaryEntity.BSPL ? (
                         <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-200">
-                          BSPL (Kotak)
+                          BSPL
                         </Badge>
                       ) : (
                         <Badge variant="outline" className="bg-sky-50 text-sky-800 border-sky-200">
-                          BSAPL (ICICI)
+                          BSAPL
                         </Badge>
                       )}
                     </td>

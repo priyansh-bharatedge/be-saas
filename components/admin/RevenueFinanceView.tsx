@@ -280,7 +280,7 @@ export function RevenueFinanceView({ financials }: RevenueFinanceViewProps) {
                 Bank-Wise Amount Breakdown
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Distribution between BSPL (Kotak) & BSAPL (ICICI) corporate bank accounts
+                Distribution between BSPL & BSAPL corporate bank accounts
               </p>
             </div>
 
@@ -310,7 +310,7 @@ export function RevenueFinanceView({ financials }: RevenueFinanceViewProps) {
                   <div className="flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-sky-700" />
                     <span className="text-xs font-bold text-sky-950">
-                      BSPL (Kotak Mahindra Bank)
+                      BSPL
                     </span>
                   </div>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-200/70 text-sky-800">
@@ -332,7 +332,7 @@ export function RevenueFinanceView({ financials }: RevenueFinanceViewProps) {
                   <div className="flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-amber-700" />
                     <span className="text-xs font-bold text-amber-950">
-                      BSAPL (ICICI Bank)
+                      BSAPL
                     </span>
                   </div>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-200/70 text-amber-800">

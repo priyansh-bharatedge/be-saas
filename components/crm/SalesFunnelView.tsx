@@ -244,22 +244,10 @@ export default function SalesFunnelView({
   const [isSavingShares, setIsSavingShares] = useState(false);
 
   const [isAddRowOpen, setIsAddRowOpen] = useState(false);
-  const [manualForm, setManualForm] = useState({
-    companyName: "",
-    contactPersonName: "",
-    phone: "",
-    email: "",
-    city: "",
-    state: "",
-    serviceInquired: "",
-    ticketSize: "",
-    status: "Pending" as FunnelEntryStatus,
-    firstStatus: "Dialed",
-    talkTimeMinutes: "0",
-    followUpDate: "",
-    remark: "",
-    customFields: {} as Record<string, string>,
+  const [manualValues, setManualValues] = useState<Record<string, string>>({
+    status: "Pending",
   });
+  const [manualNotInterestedReason, setManualNotInterestedReason] = useState("");
   const [isCreatingRow, setIsCreatingRow] = useState(false);
 
   const [editingEntry, setEditingEntry] = useState<SerializedFunnelEntry | null>(null);
@@ -330,12 +318,16 @@ export default function SalesFunnelView({
 
   const todayKey = useMemo(() => getTodayIstKey(), []);
   const visibleColumns = useMemo(
-    () => columns.filter((col) => col.isVisible),
+    () =>
+      [...columns]
+        .filter((col) => col.isVisible)
+        .sort((a, b) => a.sortOrder - b.sortOrder),
     [columns]
   );
-  const customColumns = useMemo(
-    () => columns.filter((col) => !STANDARD_FUNNEL_KEYS.has(col.key)),
-    [columns]
+
+  const addRowColumns = useMemo(
+    () => visibleColumns.filter((col) => col.key !== "bdmEmail"),
+    [visibleColumns]
   );
 
   const highValueSheet = useMemo(
@@ -501,17 +493,36 @@ export default function SalesFunnelView({
       }
     }
 
+    for (const col of visibleColumns) {
+      if (col.key === "bdmEmail" || !col.isRequired) continue;
+      const val = STANDARD_FUNNEL_KEYS.has(col.key)
+        ? String((draft as unknown as Record<string, unknown>)[col.key] ?? "").trim()
+        : String(draft.customFields?.[col.key] ?? "").trim();
+
+      if (!val) {
+        setDrafts((prev) => ({
+          ...prev,
+          [entry.id]: {
+            ...draft,
+            errorMsg: `${col.label} is required before saving.`,
+          },
+        }));
+        toast.error(`${col.label} is required.`);
+        return;
+      }
+    }
+
     setSavingRowId(entry.id);
     try {
       const res = await updateFunnelEntryAction({
         entryId: entry.id,
-        companyName: draft.companyName.trim() || entry.companyName,
-        contactPersonName: draft.contactPersonName.trim() || entry.contactPersonName,
-        phone: draft.phone.trim() || entry.phone,
+        companyName: draft.companyName.trim(),
+        contactPersonName: draft.contactPersonName.trim(),
+        phone: draft.phone.trim(),
         email: draft.email.trim() || null,
         city: draft.city.trim() || null,
         state: draft.state.trim() || null,
-        serviceInquired: draft.serviceInquired.trim() || entry.serviceInquired,
+        serviceInquired: draft.serviceInquired.trim(),
         ticketSize: Number(draft.ticketSize || 0),
         status: draft.status,
         notInterestedReason:
@@ -529,7 +540,9 @@ export default function SalesFunnelView({
         return;
       }
 
-      toast.success(`Updated ${draft.companyName || entry.companyName}`);
+      toast.success(
+        `Updated ${draft.companyName || draft.contactPersonName || entry.companyName || entry.contactPersonName || "Prospect"}`
+      );
       reloadWorkspace(activeSheet?.id);
     } catch {
       toast.error("Network error saving entry.");
@@ -546,7 +559,9 @@ export default function SalesFunnelView({
         toast.error(res.error || "Failed to claim Open Sheet lead.");
         return;
       }
-      toast.success(`Claimed "${entry.companyName}" into your BDM Sheet!`);
+      toast.success(
+        `Claimed "${entry.companyName || entry.contactPersonName || "Prospect"}" into your BDM Sheet!`
+      );
       reloadWorkspace(res.data.newSheetId);
     } catch {
       toast.error("Network error claiming lead.");
@@ -703,33 +718,24 @@ export default function SalesFunnelView({
     const exportRows = source.map((e) => {
       const row: Record<string, unknown> = {
         "BDM Name": e.bdmName,
-        "BDM Email": e.bdmEmail,
-        "Contact Person": e.contactPersonName,
-        "Company Name": e.companyName,
-        Number: e.phone,
-        Email: e.email || "",
-        City: e.city || "",
-        State: e.state || "",
-        "Service Inquired": e.serviceInquired,
-        "Ticket Size (INR)": e.ticketSize,
-        "Escalation Tier": getMissedEscalationTier(e.ticketSize).badge,
-        "First Status": e.firstStatus || "",
-        "Talk Time (mins)": e.talkTimeMinutes,
-        Status: e.status,
-        "Not Interested Reason": e.notInterestedReason || "",
-        "Follow-Up Date": e.followUpDate || "",
-        "Missed Follow-Up": e.isMissedFollowUp ? "Yes" : "No",
-        "In Open Pool": e.isOpenPool ? "Yes" : "No",
-        "Previous BDM": e.previousBdmName || "",
-        "Claimed By": e.claimedByBdmName || "",
-        "BDM Remark": e.remark || "",
-        "TL Remark": e.tlRemark || "",
-        "BM Remark": e.bmRemark || "",
-        "HOD Remark": e.hodRemark || "",
       };
-      for (const col of customColumns) {
-        row[col.label] = e.customFields?.[col.key] ?? "";
+      for (const col of visibleColumns) {
+        if (STANDARD_FUNNEL_KEYS.has(col.key)) {
+          const val = (e as unknown as Record<string, unknown>)[col.key];
+          row[col.label] = val ?? "";
+        } else {
+          row[col.label] = e.customFields?.[col.key] ?? "";
+        }
       }
+      row["Escalation Tier"] = getMissedEscalationTier(e.ticketSize).badge;
+      row["Not Interested Reason"] = e.notInterestedReason || "";
+      row["Missed Follow-Up"] = e.isMissedFollowUp ? "Yes" : "No";
+      row["In Open Pool"] = e.isOpenPool ? "Yes" : "No";
+      row["Previous BDM"] = e.previousBdmName || "";
+      row["Claimed By"] = e.claimedByBdmName || "";
+      row["TL Remark"] = e.tlRemark || "";
+      row["BM Remark"] = e.bmRemark || "";
+      row["HOD Remark"] = e.hodRemark || "";
       return row;
     });
 
@@ -744,24 +750,52 @@ export default function SalesFunnelView({
 
   const handleCreateManualEntry = async () => {
     if (!activeSheet || activeSheet.sheetType !== "BDM_SHEET") return;
+
+    for (const col of addRowColumns) {
+      if (col.isRequired && !(manualValues[col.key] || "").trim()) {
+        toast.error(`${col.label} is required.`);
+        return;
+      }
+    }
+
+    const chosenStatus = (manualValues.status || "Pending") as FunnelEntryStatus;
+    if (chosenStatus === "Not Interested") {
+      if (manualNotInterestedReason.trim().length < 2) {
+        toast.error("Not Interested Reason is required when Status is Not Interested.");
+        return;
+      }
+      if ((manualValues.remark || "").trim().length < 2) {
+        toast.error("Remark is required when marking a prospect Not Interested.");
+        return;
+      }
+    }
+
+    const customFields: Record<string, unknown> = {};
+    for (const col of addRowColumns) {
+      if (!STANDARD_FUNNEL_KEYS.has(col.key)) {
+        const val = (manualValues[col.key] || "").trim();
+        if (val) customFields[col.key] = val;
+      }
+    }
+
     setIsCreatingRow(true);
     try {
       const res = await createManualFunnelEntryAction({
         sheetId: activeSheet.id,
-        companyName: manualForm.companyName,
-        contactPersonName: manualForm.contactPersonName,
-        phone: manualForm.phone,
-        email: manualForm.email,
-        city: manualForm.city,
-        state: manualForm.state,
-        serviceInquired: manualForm.serviceInquired,
-        ticketSize: Number(manualForm.ticketSize || 0),
-        status: manualForm.status,
-        firstStatus: manualForm.firstStatus,
-        talkTimeMinutes: Number(manualForm.talkTimeMinutes || 0),
-        followUpDate: manualForm.followUpDate,
-        remark: manualForm.remark,
-        customFields: manualForm.customFields,
+        companyName: manualValues.companyName || "",
+        contactPersonName: manualValues.contactPersonName || "",
+        phone: manualValues.phone || "",
+        email: manualValues.email || "",
+        city: manualValues.city || "",
+        state: manualValues.state || "",
+        serviceInquired: manualValues.serviceInquired || "",
+        ticketSize: manualValues.ticketSize || "",
+        status: chosenStatus,
+        notInterestedReason:
+          chosenStatus === "Not Interested" ? manualNotInterestedReason.trim() : "",
+        followUpDate: manualValues.followUpDate || "",
+        remark: manualValues.remark || "",
+        customFields,
       });
       if (!res.success) {
         toast.error(res.error || "Failed to add funnel prospect.");
@@ -769,22 +803,8 @@ export default function SalesFunnelView({
       }
       toast.success("Prospect added to sheet.");
       setIsAddRowOpen(false);
-      setManualForm({
-        companyName: "",
-        contactPersonName: "",
-        phone: "",
-        email: "",
-        city: "",
-        state: "",
-        serviceInquired: "",
-        ticketSize: "",
-        status: "Pending",
-        firstStatus: "Dialed",
-        talkTimeMinutes: "0",
-        followUpDate: "",
-        remark: "",
-        customFields: {},
-      });
+      setManualValues({ status: "Pending" });
+      setManualNotInterestedReason("");
       reloadWorkspace(activeSheet.id);
     } finally {
       setIsCreatingRow(false);
@@ -873,6 +893,7 @@ export default function SalesFunnelView({
               <input
                 type="text"
                 value={draft.contactPersonName}
+                placeholder="—"
                 onChange={(e) =>
                   updateRowDraft(entry, { contactPersonName: e.target.value })
                 }
@@ -880,7 +901,7 @@ export default function SalesFunnelView({
               />
             ) : (
               <span className="font-medium text-slate-800 dark:text-slate-200">
-                {entry.contactPersonName}
+                {entry.contactPersonName || "—"}
               </span>
             )}
           </td>
@@ -895,6 +916,7 @@ export default function SalesFunnelView({
                 <input
                   type="text"
                   value={draft.companyName}
+                  placeholder="—"
                   onChange={(e) => updateRowDraft(entry, { companyName: e.target.value })}
                   className="w-full h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
                 />
@@ -902,7 +924,7 @@ export default function SalesFunnelView({
             ) : (
               <div className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-[#F0944D] shrink-0" />
-                <span>{entry.companyName}</span>
+                <span>{entry.companyName || "—"}</span>
               </div>
             )}
           </td>
@@ -915,13 +937,14 @@ export default function SalesFunnelView({
               <input
                 type="tel"
                 value={draft.phone}
+                placeholder="—"
                 onChange={(e) => updateRowDraft(entry, { phone: e.target.value })}
                 className="w-full h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
               />
             ) : (
               <div className="font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1 font-mono">
                 <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                <span>{entry.phone}</span>
+                <span>{entry.phone || "—"}</span>
               </div>
             )}
           </td>
@@ -991,6 +1014,7 @@ export default function SalesFunnelView({
               <input
                 type="text"
                 value={draft.serviceInquired}
+                placeholder="—"
                 onChange={(e) =>
                   updateRowDraft(entry, { serviceInquired: e.target.value })
                 }
@@ -998,7 +1022,7 @@ export default function SalesFunnelView({
               />
             ) : (
               <span className="font-medium text-slate-800 dark:text-slate-200">
-                {entry.serviceInquired}
+                {entry.serviceInquired || "—"}
               </span>
             )}
             {(entry.firstStatus || entry.talkTimeMinutes > 0) && (
@@ -1404,7 +1428,7 @@ export default function SalesFunnelView({
           </div>
         </div>
 
-        {/* Phase 3: Clean Sheet Selector Dropdown + Pinned Open Sheet Pill */}
+        {/* Sheet Selector Dropdown + Pinned Open Sheet Pill */}
         <div className="relative z-40 flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-white/80 dark:bg-[#0E131F]/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
           <div className="flex flex-wrap items-center gap-2.5">
             <div ref={sheetMenuRef} className="relative">
@@ -1706,7 +1730,11 @@ export default function SalesFunnelView({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => setIsAddRowOpen(true)}
+                    onClick={() => {
+                      setManualValues({ status: "Pending" });
+                      setManualNotInterestedReason("");
+                      setIsAddRowOpen(true);
+                    }}
                     className="h-8 text-xs gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Row
@@ -1959,6 +1987,7 @@ export default function SalesFunnelView({
           </div>
         </div>
 
+        {/* Manage Dynamic Columns Modal */}
         <FunnelColumnsModal
           open={isColumnsModalOpen}
           onOpenChange={setIsColumnsModalOpen}
@@ -1966,6 +1995,7 @@ export default function SalesFunnelView({
           onColumnsChanged={() => reloadWorkspace(activeSheet?.id)}
         />
 
+        {/* Create New BDM Tab Modal */}
         <Dialog open={isAddSheetOpen} onOpenChange={setIsAddSheetOpen}>
           <DialogContent className="max-w-md bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
             <DialogHeader>
@@ -2029,6 +2059,7 @@ export default function SalesFunnelView({
           </DialogContent>
         </Dialog>
 
+        {/* Share Sheet Multi-Select Modal */}
         <Dialog open={isShareModalOpen} onOpenChange={setIsShareModalOpen}>
           <DialogContent className="max-w-lg bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
             <DialogHeader>
@@ -2137,6 +2168,7 @@ export default function SalesFunnelView({
           </DialogContent>
         </Dialog>
 
+        {/* Branch Manager Link Modal */}
         <Dialog open={isBmModalOpen} onOpenChange={setIsBmModalOpen}>
           <DialogContent className="max-w-md bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
             <DialogHeader>
@@ -2207,6 +2239,7 @@ export default function SalesFunnelView({
           </DialogContent>
         </Dialog>
 
+        {/* Dynamic + Add Row Modal */}
         <Dialog open={isAddRowOpen} onOpenChange={setIsAddRowOpen}>
           <DialogContent className="max-w-2xl bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl max-h-[88vh] overflow-y-auto">
             <DialogHeader>
@@ -2215,172 +2248,86 @@ export default function SalesFunnelView({
               </DialogTitle>
             </DialogHeader>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2">
-              <div>
-                <label className="text-[11px] font-semibold">Name (Contact Person) *</label>
-                <Input
-                  value={manualForm.contactPersonName}
-                  onChange={(e) =>
-                    setManualForm((p) => ({ ...p, contactPersonName: e.target.value }))
-                  }
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">Company Name *</label>
-                <Input
-                  value={manualForm.companyName}
-                  onChange={(e) =>
-                    setManualForm((p) => ({ ...p, companyName: e.target.value }))
-                  }
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">Number *</label>
-                <Input
-                  value={manualForm.phone}
-                  onChange={(e) => setManualForm((p) => ({ ...p, phone: e.target.value }))}
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">Email</label>
-                <Input
-                  value={manualForm.email}
-                  onChange={(e) => setManualForm((p) => ({ ...p, email: e.target.value }))}
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">City</label>
-                <Input
-                  value={manualForm.city}
-                  onChange={(e) => setManualForm((p) => ({ ...p, city: e.target.value }))}
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">State</label>
-                <Input
-                  value={manualForm.state}
-                  onChange={(e) => setManualForm((p) => ({ ...p, state: e.target.value }))}
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">Service Inquired *</label>
-                <Input
-                  value={manualForm.serviceInquired}
-                  onChange={(e) =>
-                    setManualForm((p) => ({ ...p, serviceInquired: e.target.value }))
-                  }
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">Ticket Size (₹)</label>
-                <Input
-                  type="number"
-                  value={manualForm.ticketSize}
-                  onChange={(e) =>
-                    setManualForm((p) => ({ ...p, ticketSize: e.target.value }))
-                  }
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">Status</label>
-                <select
-                  value={manualForm.status}
-                  onChange={(e) =>
-                    setManualForm((p) => ({
-                      ...p,
-                      status: e.target.value as FunnelEntryStatus,
-                    }))
-                  }
-                  className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
-                >
-                  {FUNNEL_ENTRY_STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold">Follow-Up Date</label>
-                <Input
-                  type="date"
-                  value={manualForm.followUpDate}
-                  onChange={(e) =>
-                    setManualForm((p) => ({ ...p, followUpDate: e.target.value }))
-                  }
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="text-[11px] font-semibold">Initial BDM Remark</label>
-                <Input
-                  value={manualForm.remark}
-                  onChange={(e) =>
-                    setManualForm((p) => ({ ...p, remark: e.target.value }))
-                  }
-                  placeholder="Call notes or next steps..."
-                  className="h-8 text-xs mt-1"
-                />
-              </div>
+              {addRowColumns.map((col) => {
+                const val = manualValues[col.key] ?? "";
+                const updateField = (nextVal: string) =>
+                  setManualValues((prev) => ({ ...prev, [col.key]: nextVal }));
+                const isStatusCol = col.key === "status";
+                const isLongCol =
+                  col.fieldType === "TEXTAREA" || col.key === "remark";
 
-              {customColumns.map((col) => (
-                <div key={col.id}>
-                  <label className="text-[11px] font-semibold">
-                    {col.label}
-                    {col.isRequired && <span className="text-rose-500 ml-0.5">*</span>}
+                return (
+                  <div
+                    key={col.id}
+                    className={isLongCol ? "sm:col-span-2" : undefined}
+                  >
+                    <label className="text-[11px] font-semibold">
+                      {col.label}
+                      {col.isRequired && (
+                        <span className="text-rose-500 ml-0.5">*</span>
+                      )}
+                    </label>
+                    {isStatusCol ? (
+                      <select
+                        value={val || "Pending"}
+                        onChange={(e) => updateField(e.target.value)}
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
+                      >
+                        {FUNNEL_ENTRY_STATUSES.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    ) : col.fieldType === "SELECT" ? (
+                      <select
+                        value={val}
+                        onChange={(e) => updateField(e.target.value)}
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
+                      >
+                        <option value="">-- Select --</option>
+                        {(col.options || []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Input
+                        type={
+                          col.fieldType === "NUMBER"
+                            ? "number"
+                            : col.fieldType === "DATE"
+                              ? "date"
+                              : col.fieldType === "EMAIL"
+                                ? "email"
+                                : col.fieldType === "PHONE"
+                                  ? "tel"
+                                  : "text"
+                        }
+                        value={val}
+                        placeholder={col.label}
+                        onChange={(e) => updateField(e.target.value)}
+                        className="h-8 text-xs mt-1"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+
+              {(manualValues.status || "Pending") === "Not Interested" && (
+                <div className="sm:col-span-2 p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1">
+                  <label className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                    Not Interested Reason *
                   </label>
-                  {col.fieldType === "SELECT" ? (
-                    <select
-                      value={manualForm.customFields[col.key] || ""}
-                      onChange={(e) =>
-                        setManualForm((p) => ({
-                          ...p,
-                          customFields: {
-                            ...p.customFields,
-                            [col.key]: e.target.value,
-                          },
-                        }))
-                      }
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
-                    >
-                      <option value="">-- Select --</option>
-                      {(col.options || []).map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <Input
-                      type={
-                        col.fieldType === "NUMBER"
-                          ? "number"
-                          : col.fieldType === "DATE"
-                            ? "date"
-                            : "text"
-                      }
-                      value={manualForm.customFields[col.key] || ""}
-                      onChange={(e) =>
-                        setManualForm((p) => ({
-                          ...p,
-                          customFields: {
-                            ...p.customFields,
-                            [col.key]: e.target.value,
-                          },
-                        }))
-                      }
-                      className="h-8 text-xs mt-1"
-                    />
-                  )}
+                  <Input
+                    value={manualNotInterestedReason}
+                    onChange={(e) => setManualNotInterestedReason(e.target.value)}
+                    placeholder="Specific reason why prospect declined..."
+                    className="h-8 text-xs bg-white dark:bg-slate-900 border-rose-300"
+                  />
                 </div>
-              ))}
+              )}
             </div>
             <div className="flex justify-end gap-2">
               <Button
@@ -2405,20 +2352,31 @@ export default function SalesFunnelView({
           </DialogContent>
         </Dialog>
 
+        {/* Focused Entry Inspect & Collaborative Notes Modal */}
         <Dialog open={Boolean(editingEntry)} onOpenChange={(o) => !o && setEditingEntry(null)}>
           <DialogContent className="max-w-2xl bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl max-h-[90vh] overflow-y-auto">
             {editingEntry && (
               <>
                 <DialogHeader>
                   <DialogTitle className="text-base font-bold flex items-center justify-between gap-2">
-                    <span>{editingEntry.companyName}</span>
+                    <span>
+                      {editingEntry.companyName ||
+                        editingEntry.contactPersonName ||
+                        editingEntry.phone ||
+                        "Prospect"}
+                    </span>
                     <Badge variant="outline" className="text-[11px]">
                       {getMissedEscalationTier(Number(modalForm.ticketSize || 0)).badge}
                     </Badge>
                   </DialogTitle>
                   <DialogDescription className="text-xs text-slate-500">
-                    {editingEntry.contactPersonName} • {editingEntry.phone} •{" "}
-                    {editingEntry.serviceInquired}
+                    {[
+                      editingEntry.contactPersonName,
+                      editingEntry.phone,
+                      editingEntry.serviceInquired,
+                    ]
+                      .filter(Boolean)
+                      .join(" • ") || "No contact metadata"}
                   </DialogDescription>
                 </DialogHeader>
 

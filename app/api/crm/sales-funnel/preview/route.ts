@@ -4,31 +4,17 @@ import { db } from "@/lib/db";
 import { SalesFunnelSheetType } from "@prisma/client";
 import { parseTalkTimeToMinutes } from "@/lib/hrms/sales-reports";
 import {
+  buildFunnelDedupeKeys,
   canManageFunnelWorkspace,
-  FUNNEL_ENTRY_STATUSES,
+  ensureSalesFunnelDefaultColumns,
   FunnelEntryStatus,
-  funnelImportRowSchema,
+  getIstDateKey,
   getMissedEscalationTier,
   MissedEscalationTier,
-  normalizeFunnelPhoneKey,
-  parseFollowUpDateInput,
-  splitCityAndState,
+  validateFunnelRowAgainstColumns,
 } from "@/lib/hrms/sales-funnel";
 
 export const dynamic = "force-dynamic";
-
-function normalizeFunnelStatusInput(raw: unknown): FunnelEntryStatus {
-  const clean = String(raw ?? "").trim().toLowerCase();
-  if (!clean) return "Pending";
-  const matched = FUNNEL_ENTRY_STATUSES.find((s) => s.toLowerCase() === clean);
-  if (matched) return matched;
-  if (clean.includes("follow")) return "Follow-Up";
-  if (clean.includes("not") && clean.includes("interest")) return "Not Interested";
-  if (clean.includes("interest")) return "Interested";
-  if (clean.includes("proposal")) return "Proposal Sent";
-  if (clean.includes("convert") || clean.includes("won")) return "Converted";
-  return "Pending";
-}
 
 export interface FunnelPreviewRowResult {
   rowIndex: number;
@@ -90,7 +76,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const [allEmployees, allBdmSheets, openEntries] = await Promise.all([
+    await ensureSalesFunnelDefaultColumns(user.id);
+
+    const [columns, allEmployees, allBdmSheets, openEntries] = await Promise.all([
+      db.salesFunnelColumn.findMany({ orderBy: { sortOrder: "asc" } }),
       db.employee.findMany({
         where: { status: { not: "TERMINATED" } },
         select: {
@@ -112,7 +101,9 @@ export async function POST(req: NextRequest) {
           bdmId: true,
           phone: true,
           email: true,
-          serviceInquired: true,
+          contactPersonName: true,
+          companyName: true,
+          importedAt: true,
         },
       }),
     ]);
@@ -126,14 +117,20 @@ export async function POST(req: NextRequest) {
         .map((s) => [s.ownerBdmId!, s])
     );
 
-    // Deduplication index: bdmId|phoneOrEmail|serviceInquired
+    const todayKey = getIstDateKey();
     const existingEntryKeys = new Set<string>();
     for (const entry of openEntries) {
-      const svc = entry.serviceInquired.trim().toLowerCase();
-      const phoneKey = normalizeFunnelPhoneKey(entry.phone);
-      const emailKey = (entry.email || "").trim().toLowerCase();
-      if (phoneKey) existingEntryKeys.add(`${entry.bdmId}|P:${phoneKey}|${svc}`);
-      if (emailKey) existingEntryKeys.add(`${entry.bdmId}|E:${emailKey}|${svc}`);
+      const entryDateKey = getIstDateKey(entry.importedAt);
+      for (const k of buildFunnelDedupeKeys({
+        bdmId: entry.bdmId,
+        istDateKey: entryDateKey,
+        phone: entry.phone,
+        email: entry.email,
+        contactPersonName: entry.contactPersonName,
+        companyName: entry.companyName,
+      })) {
+        existingEntryKeys.add(k);
+      }
     }
 
     const previewRows: FunnelPreviewRowResult[] = [];
@@ -150,72 +147,83 @@ export async function POST(req: NextRequest) {
     >();
 
     for (let i = 0; i < rawRows.length; i++) {
-      const r = rawRows[i] || {};
-      const parsedTt = parseTalkTimeToMinutes(r.talkTime ?? r.talkTimeMinutes ?? r.tt ?? 0);
-      const parsedTicket = Number(
-        String(r.ticketSize ?? 0).replace(/[^0-9.-]/g, "") || 0
+      const r = (rawRows[i] || {}) as Record<string, unknown>;
+      const parsedTt = parseTalkTimeToMinutes(
+        (r.talkTime ?? r.talkTimeMinutes ?? r.tt ?? 0) as string | number
       );
-      const splitLoc = splitCityAndState(
-        typeof r.city === "string" ? r.city : String(r.city ?? ""),
-        typeof r.state === "string" ? r.state : String(r.state ?? ""),
-        typeof r.cityState === "string" ? r.cityState : String(r.cityState ?? "")
-      );
-      const parsedFollowUp = parseFollowUpDateInput(r.followUpDate);
-      const followUpIso = parsedFollowUp ? parsedFollowUp.toISOString().slice(0, 10) : "";
       const customFields =
         r.customFields && typeof r.customFields === "object" && !Array.isArray(r.customFields)
           ? (r.customFields as Record<string, unknown>)
           : {};
 
-      const candidate = {
-        companyName: String(r.companyName ?? ""),
-        contactPersonName: String(r.contactPersonName ?? ""),
-        phone: String(r.phone ?? ""),
-        email: String(r.email ?? ""),
-        city: splitLoc.city || "",
-        state: splitLoc.state || "",
-        cityState: splitLoc.cityState || "",
-        serviceInquired: String(r.serviceInquired ?? ""),
-        ticketSize: isNaN(parsedTicket) ? 0 : Math.max(0, parsedTicket),
-        firstStatus: String(r.firstStatus ?? ""),
-        talkTimeMinutes: parsedTt === null ? 0 : parsedTt,
-        status: normalizeFunnelStatusInput(r.status),
-        followUpDate: followUpIso,
-        remark: String(r.remark ?? ""),
-        bdmEmail: String(r.bdmEmail ?? "").trim().toLowerCase(),
-        customFields,
+      const validation = validateFunnelRowAgainstColumns(
+        {
+          bdmEmail: r.bdmEmail as string | undefined,
+          companyName: r.companyName as string | undefined,
+          contactPersonName: r.contactPersonName as string | undefined,
+          phone: r.phone !== undefined ? String(r.phone) : undefined,
+          email: r.email !== undefined ? String(r.email) : undefined,
+          city: r.city !== undefined ? String(r.city) : undefined,
+          state: r.state !== undefined ? String(r.state) : undefined,
+          cityState: r.cityState !== undefined ? String(r.cityState) : undefined,
+          serviceInquired: r.serviceInquired !== undefined ? String(r.serviceInquired) : undefined,
+          ticketSize: r.ticketSize,
+          firstStatus: r.firstStatus !== undefined ? String(r.firstStatus) : undefined,
+          talkTimeMinutes: parsedTt === null ? 0 : parsedTt,
+          status: r.status !== undefined ? String(r.status) : undefined,
+          followUpDate: r.followUpDate as string | number | Date | undefined,
+          remark: r.remark !== undefined ? String(r.remark) : undefined,
+          customFields,
+        },
+        columns,
+        { requireBdmEmail: true }
+      );
+
+      const n = validation.normalized;
+      const tierMeta = getMissedEscalationTier(n.ticketSize);
+      const basePreviewRow = {
+        rowIndex: i + 1,
+        companyName: n.companyName || "",
+        contactPersonName: n.contactPersonName || "",
+        phone: n.phone || "",
+        email: n.email || "",
+        city: n.city || "",
+        state: n.state || "",
+        cityState: n.cityState || "",
+        serviceInquired: n.serviceInquired || "",
+        ticketSize: n.ticketSize,
+        ticketTier: tierMeta.tier,
+        firstStatus: n.firstStatus || "",
+        talkTimeMinutes: n.talkTimeMinutes,
+        status: n.status,
+        followUpDate: n.followUpDateIso,
+        remark: n.remark || "",
+        bdmEmail: n.bdmEmail,
+        customFields: n.customFields,
+        rawRow: r,
       };
 
-      const tierMeta = getMissedEscalationTier(candidate.ticketSize);
-      const validation = funnelImportRowSchema.safeParse(candidate);
-      if (!validation.success) {
+      if (!validation.valid) {
         previewRows.push({
-          rowIndex: i + 1,
-          ...candidate,
-          ticketTier: tierMeta.tier,
+          ...basePreviewRow,
           matchedBdmId: null,
           matchedBdmName: null,
           sheetExists: false,
           action: "ERROR",
-          error: validation.error.issues[0]?.message || "Invalid row fields",
-          rawRow: r,
+          error: validation.firstError || "Invalid row fields",
         });
         continue;
       }
 
-      const valid = validation.data;
-      const matchedEmp = empByEmail.get(valid.bdmEmail);
+      const matchedEmp = empByEmail.get(n.bdmEmail);
       if (!matchedEmp) {
         previewRows.push({
-          rowIndex: i + 1,
-          ...valid,
-          ticketTier: tierMeta.tier,
+          ...basePreviewRow,
           matchedBdmId: null,
           matchedBdmName: null,
           sheetExists: false,
           action: "ERROR",
-          error: `Unmatched BDM Email: "${valid.bdmEmail}" not found in employees`,
-          rawRow: r,
+          error: `Unmatched BDM Email: "${n.bdmEmail}" not found in employees`,
         });
         continue;
       }
@@ -223,34 +231,33 @@ export async function POST(req: NextRequest) {
       const sheetExists = sheetByBdmId.has(matchedEmp.id);
       if (!sheetExists && !autoCreateSheets) {
         previewRows.push({
-          rowIndex: i + 1,
-          ...valid,
-          ticketTier: tierMeta.tier,
+          ...basePreviewRow,
           matchedBdmId: matchedEmp.id,
           matchedBdmName: `${matchedEmp.firstName} ${matchedEmp.lastName}`.trim(),
           sheetExists: false,
           action: "ERROR",
           error: `BDM Sheet missing for ${matchedEmp.firstName} ${matchedEmp.lastName} (enable auto-create tab)`,
-          rawRow: r,
         });
         continue;
       }
 
-      const svc = valid.serviceInquired.trim().toLowerCase();
-      const phoneKey = normalizeFunnelPhoneKey(valid.phone);
-      const emailKey = (valid.email || "").trim().toLowerCase();
+      const dedupeKeys = buildFunnelDedupeKeys({
+        bdmId: matchedEmp.id,
+        istDateKey: todayKey,
+        phone: n.phone,
+        email: n.email,
+        contactPersonName: n.contactPersonName,
+        companyName: n.companyName,
+      });
 
-      const isDuplicate =
-        (phoneKey && existingEntryKeys.has(`${matchedEmp.id}|P:${phoneKey}|${svc}`)) ||
-        (emailKey && existingEntryKeys.has(`${matchedEmp.id}|E:${emailKey}|${svc}`));
-
+      const isDuplicate = dedupeKeys.some((k) => existingEntryKeys.has(k));
       const action: "INSERT" | "UPDATE_CALL_STATS" = isDuplicate
         ? "UPDATE_CALL_STATS"
         : "INSERT";
 
-      // Register in-batch key so duplicate rows in same file also count cleanly
-      if (phoneKey) existingEntryKeys.add(`${matchedEmp.id}|P:${phoneKey}|${svc}`);
-      if (emailKey) existingEntryKeys.add(`${matchedEmp.id}|E:${emailKey}|${svc}`);
+      for (const k of dedupeKeys) {
+        existingEntryKeys.add(k);
+      }
 
       const bdmName = `${matchedEmp.firstName} ${matchedEmp.lastName}`.trim();
       const group = groupedMap.get(matchedEmp.id) || {
@@ -266,14 +273,11 @@ export async function POST(req: NextRequest) {
       groupedMap.set(matchedEmp.id, group);
 
       previewRows.push({
-        rowIndex: i + 1,
-        ...valid,
-        ticketTier: tierMeta.tier,
+        ...basePreviewRow,
         matchedBdmId: matchedEmp.id,
         matchedBdmName: bdmName,
         sheetExists,
         action,
-        rawRow: r,
       });
     }
 

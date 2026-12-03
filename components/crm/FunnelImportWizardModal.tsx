@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import * as XLSX from "xlsx";
 import {
   Dialog,
@@ -29,27 +29,10 @@ interface FunnelImportWizardModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onImportSuccess: () => void;
-  columns?: SerializedFunnelColumn[];
+  columns: SerializedFunnelColumn[];
 }
 
-type SystemFieldKey =
-  | "companyName"
-  | "contactPersonName"
-  | "phone"
-  | "email"
-  | "city"
-  | "state"
-  | "cityState"
-  | "serviceInquired"
-  | "ticketSize"
-  | "firstStatus"
-  | "talkTime"
-  | "status"
-  | "followUpDate"
-  | "remark"
-  | "bdmEmail";
-
-const CORE_MAPPED_KEYS = new Set([
+const STANDARD_KEYS = new Set([
   "bdmEmail",
   "contactPersonName",
   "companyName",
@@ -57,113 +40,42 @@ const CORE_MAPPED_KEYS = new Set([
   "email",
   "city",
   "state",
-  "cityState",
   "serviceInquired",
   "ticketSize",
-  "firstStatus",
-  "talkTime",
   "status",
   "followUpDate",
   "remark",
 ]);
 
-const SYSTEM_FIELDS: Array<{
-  key: SystemFieldKey;
-  label: string;
-  required: boolean;
-  aliases: string[];
-}> = [
-  {
-    key: "bdmEmail",
-    label: "BDM Email (Routing Key)",
-    required: true,
-    aliases: ["bdm email", "owner email", "sales email", "assignee email", "bdm work email"],
-  },
-  {
-    key: "contactPersonName",
-    label: "Name (Contact Person)",
-    required: true,
-    aliases: ["contact person name", "contact person", "contact name", "client name", "person name", "name"],
-  },
-  {
-    key: "companyName",
-    label: "Company Name",
-    required: true,
-    aliases: ["company name", "company", "organization", "firm", "business name"],
-  },
-  {
-    key: "phone",
-    label: "Number (Phone)",
-    required: true,
-    aliases: ["number", "phone", "phone number", "mobile", "contact number", "tel"],
-  },
-  {
-    key: "email",
-    label: "Email",
-    required: false,
-    aliases: ["email", "client email", "contact email", "mail"],
-  },
-  {
-    key: "city",
-    label: "City",
-    required: false,
-    aliases: ["city", "town"],
-  },
-  {
-    key: "state",
-    label: "State",
-    required: false,
-    aliases: ["state", "province", "region"],
-  },
-  {
-    key: "cityState",
-    label: "City / State (Combined Fallback)",
-    required: false,
-    aliases: ["city / state", "city/state", "city state", "location"],
-  },
-  {
-    key: "serviceInquired",
-    label: "Service Inquired",
-    required: true,
-    aliases: ["service inquired", "service", "product", "scheme", "requirement"],
-  },
-  {
-    key: "ticketSize",
-    label: "Ticket Size (₹)",
-    required: false,
-    aliases: ["ticket size", "ticket", "amount", "deal value", "budget", "value"],
-  },
-  {
-    key: "firstStatus",
-    label: "First Status",
-    required: false,
-    aliases: ["first status", "initial status", "call status", "dialer status"],
-  },
-  {
-    key: "talkTime",
-    label: "TT (Talk Time)",
-    required: false,
-    aliases: ["tt", "talk time", "talktime", "duration", "call duration", "talk time (mins)"],
-  },
-  {
-    key: "status",
-    label: "Funnel Status",
-    required: false,
-    aliases: ["status", "funnel status", "lead status"],
-  },
-  {
-    key: "followUpDate",
-    label: "Follow-Up Date",
-    required: false,
-    aliases: ["follow-up date", "follow up date", "followup date", "followupdate"],
-  },
-  {
-    key: "remark",
-    label: "Remark",
-    required: false,
-    aliases: ["remark", "remarks", "notes", "comment"],
-  },
-];
+const ALIAS_BY_KEY: Record<string, string[]> = {
+  bdmEmail: ["bdm email", "owner email", "sales email", "assignee email", "bdm work email"],
+  contactPersonName: ["contact person name", "contact person", "contact name", "client name", "person name", "name"],
+  companyName: ["company name", "company", "organization", "firm", "business name"],
+  phone: ["number", "phone", "phone number", "mobile", "contact number", "tel"],
+  email: ["email", "client email", "contact email", "mail"],
+  city: ["city", "town"],
+  state: ["state", "province", "region"],
+  serviceInquired: ["service inquired", "service", "product", "scheme", "requirement"],
+  ticketSize: ["ticket size", "ticket", "amount", "deal value", "budget", "value"],
+  status: ["status", "funnel status", "lead status"],
+  followUpDate: ["follow-up date", "follow up date", "followup date", "followupdate"],
+  remark: ["remark", "remarks", "notes", "comment"],
+};
+
+const SAMPLE_VALUES_BY_KEY: Record<string, [string, string]> = {
+  bdmEmail: ["bdm1@bharat-edge.com", "bdm2@bharat-edge.com"],
+  contactPersonName: ["Rohan Mehta", "Priya Nair"],
+  companyName: ["Apex Tech Ventures Pvt Ltd", "Sunrise Foods LLP"],
+  phone: ["9876543210", "9811223344"],
+  email: ["rohan@apextech.in", "priya@sunrisefoods.com"],
+  city: ["Ahmedabad", "Jaipur"],
+  state: ["Gujarat", "Rajasthan"],
+  serviceInquired: ["Company Registration", "Trademark Registration"],
+  ticketSize: ["25000", "120000"],
+  status: ["Follow-Up", "Interested"],
+  followUpDate: ["2026-12-08", "2026-12-10"],
+  remark: ["Requested GST & incorporation quote", "High value retainer lead"],
+};
 
 interface PreviewResponse {
   success: boolean;
@@ -207,32 +119,46 @@ interface PreviewResponse {
   }>;
 }
 
-const EMPTY_MAPPING: Record<SystemFieldKey, string> = {
-  companyName: "",
-  contactPersonName: "",
-  phone: "",
-  email: "",
-  city: "",
-  state: "",
-  cityState: "",
-  serviceInquired: "",
-  ticketSize: "",
-  firstStatus: "",
-  talkTime: "",
-  status: "",
-  followUpDate: "",
-  remark: "",
-  bdmEmail: "",
-};
+function autoMapColumns(
+  activeCols: SerializedFunnelColumn[],
+  detectedHeaders: string[]
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const col of activeCols) {
+    const labelNorm = col.label.trim().toLowerCase();
+    const keyNorm = col.key.trim().toLowerCase();
+    const aliases = Array.from(
+      new Set([labelNorm, keyNorm, ...(ALIAS_BY_KEY[col.key] || [])])
+    );
+
+    const exactMatch = detectedHeaders.find((h) =>
+      aliases.includes(h.trim().toLowerCase())
+    );
+    if (exactMatch) {
+      result[col.key] = exactMatch;
+      continue;
+    }
+
+    const fuzzyMatch = detectedHeaders.find((h) => {
+      const norm = h.trim().toLowerCase();
+      return aliases.some((alias) => alias.length >= 3 && norm.includes(alias));
+    });
+    result[col.key] = fuzzyMatch || "";
+  }
+  return result;
+}
 
 export function FunnelImportWizardModal({
   open,
   onOpenChange,
   onImportSuccess,
-  columns = [],
+  columns,
 }: FunnelImportWizardModalProps) {
-  const customColumns = useMemo(
-    () => columns.filter((col) => !CORE_MAPPED_KEYS.has(col.key)),
+  const activeColumns = useMemo(
+    () =>
+      [...columns]
+        .filter((col) => col.isVisible || col.key === "bdmEmail")
+        .sort((a, b) => a.sortOrder - b.sortOrder),
     [columns]
   );
 
@@ -240,14 +166,28 @@ export function FunnelImportWizardModal({
   const [fileName, setFileName] = useState("");
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRecords, setRawRecords] = useState<Record<string, unknown>[]>([]);
-  const [mapping, setMapping] = useState<Record<SystemFieldKey, string>>({
-    ...EMPTY_MAPPING,
-  });
-  const [customMapping, setCustomMapping] = useState<Record<string, string>>({});
+  const [mapping, setMapping] = useState<Record<string, string>>({});
   const [autoCreateSheets, setAutoCreateSheets] = useState(true);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewData, setPreviewData] = useState<PreviewResponse | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+
+  // Sync mapping cleanly whenever activeColumns change in Manage Columns
+  useEffect(() => {
+    if (headers.length > 0) {
+      setMapping((prev) => {
+        const auto = autoMapColumns(activeColumns, headers);
+        const next: Record<string, string> = {};
+        for (const col of activeColumns) {
+          next[col.key] =
+            prev[col.key] && headers.includes(prev[col.key])
+              ? prev[col.key]
+              : auto[col.key] || "";
+        }
+        return next;
+      });
+    }
+  }, [activeColumns, headers]);
 
   const resetWizard = () => {
     setStep(1);
@@ -255,66 +195,23 @@ export function FunnelImportWizardModal({
     setHeaders([]);
     setRawRecords([]);
     setPreviewData(null);
-    setMapping({ ...EMPTY_MAPPING });
-    setCustomMapping({});
+    setMapping({});
   };
 
   const handleDownloadSampleTemplate = () => {
-    const customHeaders = customColumns.map((c) => c.label);
-    const csvRows = [
-      [
-        "BDM Email",
-        "Name",
-        "Company Name",
-        "Number",
-        "Email",
-        "City",
-        "State",
-        "Service Inquired",
-        "Ticket Size",
-        "First Status",
-        "TT",
-        "Status",
-        "Follow-Up Date",
-        "Remark",
-        ...customHeaders,
-      ],
-      [
-        "bdm1@bharat-edge.com",
-        "Rohan Mehta",
-        "Apex Tech Ventures Pvt Ltd",
-        "9876543210",
-        "rohan@apextech.in",
-        "Ahmedabad",
-        "Gujarat",
-        "Company Registration",
-        "25000",
-        "Connected - Interested",
-        "00:12:45",
-        "Follow-Up",
-        "2026-12-08",
-        "Requested GST & incorporation quote",
-        ...customColumns.map(() => ""),
-      ],
-      [
-        "bdm2@bharat-edge.com",
-        "Priya Nair",
-        "Sunrise Foods LLP",
-        "9811223344",
-        "priya@sunrisefoods.com",
-        "Jaipur",
-        "Rajasthan",
-        "Trademark Registration",
-        "120000",
-        "Asked Proposal",
-        "18:30",
-        "Interested",
-        "2026-12-10",
-        "High value retainer lead",
-        ...customColumns.map(() => ""),
-      ],
-    ];
-    const ws = XLSX.utils.aoa_to_sheet(csvRows);
+    const headerRow = activeColumns.map((col) => col.label);
+    const sample1 = activeColumns.map((col) => {
+      if (SAMPLE_VALUES_BY_KEY[col.key]) return SAMPLE_VALUES_BY_KEY[col.key][0];
+      if (col.fieldType === "SELECT" && col.options?.length) return col.options[0];
+      return "";
+    });
+    const sample2 = activeColumns.map((col) => {
+      if (SAMPLE_VALUES_BY_KEY[col.key]) return SAMPLE_VALUES_BY_KEY[col.key][1];
+      if (col.fieldType === "SELECT" && col.options?.length) return col.options[0];
+      return "";
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet([headerRow, sample1, sample2]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "SalesFunnelTemplate");
     XLSX.writeFile(wb, "Sales_Funnel_Daily_Import_Template.xlsx");
@@ -341,42 +238,12 @@ export function FunnelImportWizardModal({
       }
 
       const detectedHeaders = Object.keys(rows[0] || {});
-      const autoMapped: Record<SystemFieldKey, string> = { ...EMPTY_MAPPING };
-
-      for (const field of SYSTEM_FIELDS) {
-        const exactMatch = detectedHeaders.find((h) => {
-          const norm = h.trim().toLowerCase();
-          return field.aliases.includes(norm);
-        });
-        if (exactMatch) {
-          autoMapped[field.key] = exactMatch;
-        } else {
-          const fuzzyMatch = detectedHeaders.find((h) => {
-            const norm = h.trim().toLowerCase();
-            return field.aliases.some((alias) => norm.includes(alias));
-          });
-          if (fuzzyMatch) autoMapped[field.key] = fuzzyMatch;
-        }
-      }
-
-      const autoCustomMap: Record<string, string> = {};
-      for (const col of customColumns) {
-        const labelLower = col.label.trim().toLowerCase();
-        const keyLower = col.key.trim().toLowerCase();
-        const matchedHeader = detectedHeaders.find((h) => {
-          const norm = h.trim().toLowerCase();
-          return norm === labelLower || norm === keyLower;
-        });
-        if (matchedHeader) {
-          autoCustomMap[col.key] = matchedHeader;
-        }
-      }
+      const autoMapped = autoMapColumns(activeColumns, detectedHeaders);
 
       setFileName(file.name);
       setHeaders(detectedHeaders);
       setRawRecords(rows);
       setMapping(autoMapped);
-      setCustomMapping(autoCustomMap);
       setStep(2);
     } catch {
       toast.error("Failed to parse spreadsheet. Ensure valid CSV or XLSX format.");
@@ -385,50 +252,37 @@ export function FunnelImportWizardModal({
 
   const mappedPayloadRows = useMemo(() => {
     return rawRecords.map((row) => {
+      const payload: Record<string, unknown> = {};
       const customFields: Record<string, unknown> = {};
-      for (const col of customColumns) {
-        const headerName = customMapping[col.key];
-        if (headerName) {
-          const val = row[headerName];
-          if (val !== undefined && val !== null && String(val).trim() !== "") {
-            customFields[col.key] = val;
-          }
+
+      for (const col of activeColumns) {
+        const headerName = mapping[col.key];
+        const rawVal = headerName ? row[headerName] : undefined;
+
+        if (STANDARD_KEYS.has(col.key)) {
+          payload[col.key] = rawVal ?? "";
+        } else if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== "") {
+          customFields[col.key] = rawVal;
         }
       }
 
-      return {
-        companyName: mapping.companyName ? String(row[mapping.companyName] ?? "") : "",
-        contactPersonName: mapping.contactPersonName
-          ? String(row[mapping.contactPersonName] ?? "")
-          : "",
-        phone: mapping.phone ? String(row[mapping.phone] ?? "") : "",
-        email: mapping.email ? String(row[mapping.email] ?? "") : "",
-        city: mapping.city ? String(row[mapping.city] ?? "") : "",
-        state: mapping.state ? String(row[mapping.state] ?? "") : "",
-        cityState: mapping.cityState ? String(row[mapping.cityState] ?? "") : "",
-        serviceInquired: mapping.serviceInquired
-          ? String(row[mapping.serviceInquired] ?? "")
-          : "",
-        ticketSize: mapping.ticketSize ? row[mapping.ticketSize] : 0,
-        firstStatus: mapping.firstStatus ? String(row[mapping.firstStatus] ?? "") : "",
-        talkTime: mapping.talkTime ? row[mapping.talkTime] : 0,
-        status: mapping.status ? String(row[mapping.status] ?? "") : "",
-        followUpDate: mapping.followUpDate ? String(row[mapping.followUpDate] ?? "") : "",
-        remark: mapping.remark ? String(row[mapping.remark] ?? "") : "",
-        bdmEmail: mapping.bdmEmail ? String(row[mapping.bdmEmail] ?? "") : "",
-        customFields,
-      };
+      payload.customFields = customFields;
+      return payload;
     });
-  }, [rawRecords, mapping, customColumns, customMapping]);
+  }, [rawRecords, mapping, activeColumns]);
 
-  const missingRequiredMappings = SYSTEM_FIELDS.filter(
-    (f) => f.required && !mapping[f.key]
+  const missingRequiredMappings = useMemo(
+    () =>
+      activeColumns.filter(
+        (col) => (col.isRequired || col.key === "bdmEmail") && !mapping[col.key]
+      ),
+    [activeColumns, mapping]
   );
 
   const handleRunDryPreview = async () => {
     if (missingRequiredMappings.length > 0) {
       toast.error(
-        `Please map required fields: ${missingRequiredMappings.map((m) => m.label).join(", ")}`
+        `Please map required columns: ${missingRequiredMappings.map((m) => m.label).join(", ")}`
       );
       return;
     }
@@ -461,10 +315,10 @@ export function FunnelImportWizardModal({
     if (!previewData || previewData.errorRows.length === 0) return;
     const rows = previewData.errorRows.map((e) => ({
       Row: e.rowIndex,
-      CompanyName: e.companyName,
+      BdmEmail: e.bdmEmail,
+      Company: e.companyName,
       ContactPerson: e.contactPersonName,
       Number: e.phone,
-      BdmEmail: e.bdmEmail,
       Error: e.error || "Invalid row",
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
@@ -501,8 +355,7 @@ export function FunnelImportWizardModal({
       }
 
       toast.success(
-        `Imported ${data.insertedCount} new leads, updated ${data.updatedCount} existing rows${
-          data.highValueRoutedCount ? ` (${data.highValueRoutedCount} high-value tiered)` : ""
+        `Imported ${data.insertedCount} new leads, updated ${data.updatedCount} existing rows${data.highValueRoutedCount ? ` (${data.highValueRoutedCount} high-value tiered)` : ""
         }.`
       );
       resetWizard();
@@ -530,7 +383,7 @@ export function FunnelImportWizardModal({
             Import Sales Funnel Sheet (Auto-Routed by BDM Email)
           </DialogTitle>
           <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
-            Upload a daily multi-BDM CSV/XLSX sheet. Rows automatically route into each BDM&apos;s sheet tab via their work email with safe same-day deduplication.
+            Upload a multi-BDM CSV/XLSX sheet. Column mappings and required validations automatically sync with Manage Sales Funnel Columns.
           </DialogDescription>
         </DialogHeader>
 
@@ -543,13 +396,12 @@ export function FunnelImportWizardModal({
           ].map((s) => (
             <div
               key={s.num}
-              className={`px-3 py-1 rounded-full border ${
-                step === s.num
-                  ? "bg-[#F0944D] text-white border-[#F0944D]"
-                  : step > s.num
-                  ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
-                  : "bg-slate-50 dark:bg-slate-800/60 text-slate-400 border-slate-200 dark:border-slate-700"
-              }`}
+              className={`px-3 py-1 rounded-full border ${step === s.num
+                ? "bg-[#F0944D] text-white border-[#F0944D]"
+                : step > s.num
+                    ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                    : "bg-slate-50 dark:bg-slate-800/60 text-slate-400 border-slate-200 dark:border-slate-700"
+                }`}
             >
               {s.label}
             </div>
@@ -568,7 +420,7 @@ export function FunnelImportWizardModal({
                     Select Daily Sales Funnel Excel / CSV File
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    Includes Company Name, Contact Person Name, Number, Email, City / State, Service Inquired, Ticket Size, First Status, TT, and BDM Email.
+                    Active columns: {activeColumns.map((c) => (c.isRequired ? `${c.label}*` : c.label)).join(", ")}
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#F0944D] hover:bg-[#e08239] text-white text-xs font-semibold cursor-pointer shadow-xs transition-colors">
@@ -586,10 +438,10 @@ export function FunnelImportWizardModal({
               <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
                 <div>
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                    Need the standard multi-BDM upload format?
+                    Download Live Template ({activeColumns.length} columns)
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Download the ready-to-use Excel template with sample HH:MM:SS Talk Time &amp; BDM Email routing.
+                    Matches your current Manage Sales Funnel Columns layout &amp; custom fields.
                   </p>
                 </div>
                 <Button
@@ -603,50 +455,6 @@ export function FunnelImportWizardModal({
                   Sample Template
                 </Button>
               </div>
-
-              {customColumns.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Dynamic Custom Columns
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {customColumns.map((col) => (
-                      <div
-                        key={col.key}
-                        className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/40 space-y-1"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                            {col.label}
-                          </span>
-                          {customMapping[col.key] && (
-                            <Badge variant="outline" className="text-[10px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
-                              Mapped
-                            </Badge>
-                          )}
-                        </div>
-                        <select
-                          value={customMapping[col.key] || ""}
-                          onChange={(e) =>
-                            setCustomMapping((prev) => ({
-                              ...prev,
-                              [col.key]: e.target.value,
-                            }))
-                          }
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
-                        >
-                          <option value="">-- Skip / Not Mapped --</option>
-                          {headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
@@ -669,89 +477,56 @@ export function FunnelImportWizardModal({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {SYSTEM_FIELDS.map((field) => (
-                  <div
-                    key={field.key}
-                    className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/40 space-y-1"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        {field.label}
-                        {field.required && <span className="text-rose-500 ml-1">*</span>}
-                      </span>
-                      {mapping[field.key] && (
-                        <Badge variant="outline" className="text-[10px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
-                          Mapped
-                        </Badge>
-                      )}
-                    </div>
-                    <select
-                      value={mapping[field.key]}
-                      onChange={(e) =>
-                        setMapping((prev) => ({ ...prev, [field.key]: e.target.value }))
-                      }
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                {activeColumns.map((col) => {
+                  const isReq = col.isRequired || col.key === "bdmEmail";
+                  const selectedHeader = mapping[col.key] || "";
+                  return (
+                    <div
+                      key={col.key}
+                      className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/40 space-y-1"
                     >
-                      <option value="">-- Skip / Not Mapped --</option>
-                      {headers.map((h) => (
-                        <option key={h} value={h}>
-                          {h}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-
-              {customColumns.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Dynamic Custom Columns
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {customColumns.map((col) => (
-                      <div
-                        key={col.key}
-                        className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/40 space-y-1"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                            {col.label}
-                          </span>
-                          {customMapping[col.key] && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          {col.label}
+                          {col.key === "bdmEmail" ? " (Routing Key)" : ""}
+                          {isReq && <span className="text-rose-500 ml-1">*</span>}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!STANDARD_KEYS.has(col.key) && (
+                            <Badge variant="outline" className="text-[9px] uppercase px-1 py-0">
+                              Custom
+                            </Badge>
+                          )}
+                          {selectedHeader && (
                             <Badge variant="outline" className="text-[10px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
                               Mapped
                             </Badge>
                           )}
                         </div>
-                        <select
-                          value={customMapping[col.key] || ""}
-                          onChange={(e) =>
-                            setCustomMapping((prev) => ({
-                              ...prev,
-                              [col.key]: e.target.value,
-                            }))
-                          }
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
-                        >
-                          <option value="">-- Skip / Not Mapped --</option>
-                          {headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                      <select
+                        value={selectedHeader}
+                        onChange={(e) =>
+                          setMapping((prev) => ({ ...prev, [col.key]: e.target.value }))
+                        }
+                        className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                      >
+                        <option value="">-- Skip / Not Mapped --</option>
+                        {headers.map((h) => (
+                          <option key={h} value={h}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {step === 3 && previewData && (
             <div className="space-y-4">
-              {/* Grouped BDM Summary */}
               <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#ACCAD5]/20 via-white to-[#F0944D]/10 dark:from-slate-800/70 dark:to-slate-900 border border-slate-200/80 dark:border-slate-700 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
@@ -808,15 +583,13 @@ export function FunnelImportWizardModal({
                 </div>
               </div>
 
-              {/* Row-level Preview Table */}
               <div className="border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden max-h-[300px] overflow-y-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-[11px] text-slate-500 uppercase">
                     <tr>
                       <th className="py-2 px-3">#</th>
-                      <th className="py-2 px-3">Company &amp; Contact</th>
+                      <th className="py-2 px-3">Prospect</th>
                       <th className="py-2 px-3">Service &amp; Ticket</th>
-                      <th className="py-2 px-3">TT</th>
                       <th className="py-2 px-3">BDM Route</th>
                       <th className="py-2 px-3">Action</th>
                     </tr>
@@ -834,22 +607,19 @@ export function FunnelImportWizardModal({
                         <td className="py-2 px-3 text-slate-400">{row.rowIndex}</td>
                         <td className="py-2 px-3">
                           <div className="font-semibold text-slate-800 dark:text-slate-100">
-                            {row.companyName || "—"}
+                            {row.companyName || row.contactPersonName || "—"}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            {row.contactPersonName} • {row.phone}
+                            {[row.contactPersonName, row.phone].filter(Boolean).join(" • ") || "—"}
                           </div>
                         </td>
                         <td className="py-2 px-3">
                           <div className="text-slate-700 dark:text-slate-200">
-                            {row.serviceInquired}
+                            {row.serviceInquired || "—"}
                           </div>
                           <div className="text-[11px] font-semibold text-emerald-600">
                             ₹{Number(row.ticketSize || 0).toLocaleString("en-IN")}
                           </div>
-                        </td>
-                        <td className="py-2 px-3 font-mono text-[11px]">
-                          {row.talkTimeMinutes}m
                         </td>
                         <td className="py-2 px-3">
                           <div className="font-semibold text-slate-800 dark:text-slate-100">
@@ -865,7 +635,7 @@ export function FunnelImportWizardModal({
                             </span>
                           ) : row.action === "UPDATE_CALL_STATS" ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600">
-                              <RefreshCw className="w-3 h-3" /> Update TT/Status
+                              <RefreshCw className="w-3 h-3" /> Update / Dedupe
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
@@ -878,50 +648,6 @@ export function FunnelImportWizardModal({
                   </tbody>
                 </table>
               </div>
-
-              {customColumns.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Dynamic Custom Columns
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {customColumns.map((col) => (
-                      <div
-                        key={col.key}
-                        className="p-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/40 space-y-1"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                            {col.label}
-                          </span>
-                          {customMapping[col.key] && (
-                            <Badge variant="outline" className="text-[10px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
-                              Mapped
-                            </Badge>
-                          )}
-                        </div>
-                        <select
-                          value={customMapping[col.key] || ""}
-                          onChange={(e) =>
-                            setCustomMapping((prev) => ({
-                              ...prev,
-                              [col.key]: e.target.value,
-                            }))
-                          }
-                          className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
-                        >
-                          <option value="">-- Skip / Not Mapped --</option>
-                          {headers.map((h) => (
-                            <option key={h} value={h}>
-                              {h}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
         </div>

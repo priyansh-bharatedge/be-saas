@@ -373,8 +373,8 @@ export default function PaymentRecordFormModal({
                 {...register("bankType")}
                 className="w-full mt-1 h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#F0944D]/20"
               >
-                <option value={SalaryEntity.BSPL}>BSPL — BharatEdge Services Pvt Ltd (Kotak)</option>
-                <option value={SalaryEntity.BSAPL}>BSAPL — BharatEdge Allied Platforms LLP (ICICI)</option>
+                <option value={SalaryEntity.BSPL}>BSPL</option>
+                <option value={SalaryEntity.BSAPL}>BSAPL</option>
               </select>
               <p className="text-[10px] text-slate-400 mt-1">
                 Accounts department will verify the bank statement against this entity.

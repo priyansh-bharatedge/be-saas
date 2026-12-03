@@ -1171,8 +1171,8 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                       {...register("salaryEntity")}
                       className="w-full px-4 py-2.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#F0944D] focus:ring-2 focus:ring-[#F0944D]/20 transition-all outline-none"
                     >
-                      <option value="BSPL">BSPL (BharatEdge Services Pvt Ltd)</option>
-                      <option value="BSAPL">BSAPL (BharatEdge Analytics Pvt Ltd)</option>
+                      <option value="BSPL">BSPL</option>
+                      <option value="BSAPL">BSAPL</option>
                     </select>
                   </div>
 

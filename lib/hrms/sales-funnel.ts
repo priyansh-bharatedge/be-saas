@@ -167,6 +167,326 @@ export const CORE_SYSTEM_COLUMN_KEYS = new Set([
   "remark",
 ]);
 
+export interface DynamicFunnelColumnDef {
+  id?: string;
+  key: string;
+  label: string;
+  fieldType: FunnelColumnFieldType;
+  options?: unknown;
+  isRequired: boolean;
+  isSystem: boolean;
+  isVisible: boolean;
+  sortOrder: number;
+}
+
+export function getIstDateKey(date: Date = new Date()): string {
+  return getIstComponents(date).normalizedDate.toISOString().slice(0, 10);
+}
+
+export function getFunnelDisplayLabel(entry: {
+  companyName?: string | null;
+  contactPersonName?: string | null;
+  phone?: string | null;
+}): string {
+  const company = (entry.companyName || "").trim();
+  const person = (entry.contactPersonName || "").trim();
+  const phone = (entry.phone || "").trim();
+  return company || person || phone || "Prospect";
+}
+
+export function normalizeFunnelStatusInput(raw: unknown): FunnelEntryStatus {
+  const clean = String(raw ?? "").trim().toLowerCase();
+  if (!clean) return "Pending";
+  const matched = FUNNEL_ENTRY_STATUSES.find((s) => s.toLowerCase() === clean);
+  if (matched) return matched;
+  if (clean.includes("follow")) return "Follow-Up";
+  if (clean.includes("not") && clean.includes("interest")) return "Not Interested";
+  if (clean.includes("interest")) return "Interested";
+  if (clean.includes("proposal")) return "Proposal Sent";
+  if (clean.includes("convert") || clean.includes("won")) return "Converted";
+  return "Pending";
+}
+
+const STANDARD_COLUMN_KEY_SET = new Set([
+  "bdmEmail",
+  "contactPersonName",
+  "companyName",
+  "phone",
+  "email",
+  "city",
+  "state",
+  "serviceInquired",
+  "ticketSize",
+  "status",
+  "followUpDate",
+  "remark",
+]);
+
+export interface DynamicFunnelCandidateInput {
+  bdmEmail?: string | null;
+  companyName?: string | null;
+  contactPersonName?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  city?: string | null;
+  state?: string | null;
+  cityState?: string | null;
+  serviceInquired?: string | null;
+  ticketSize?: unknown;
+  firstStatus?: string | null;
+  talkTimeMinutes?: unknown;
+  status?: string | null;
+  notInterestedReason?: string | null;
+  followUpDate?: string | number | Date | null;
+  remark?: string | null;
+  customFields?: Record<string, unknown> | null;
+}
+
+export interface DynamicFunnelValidationResult {
+  valid: boolean;
+  errors: string[];
+  firstError?: string;
+  normalized: {
+    bdmEmail: string;
+    companyName: string | null;
+    contactPersonName: string | null;
+    phone: string | null;
+    email: string | null;
+    city: string | null;
+    state: string | null;
+    cityState: string | null;
+    serviceInquired: string | null;
+    ticketSize: number;
+    firstStatus: string | null;
+    talkTimeMinutes: number;
+    status: FunnelEntryStatus;
+    notInterestedReason: string | null;
+    followUpDate: Date | null;
+    followUpDateIso: string;
+    remark: string | null;
+    customFields: Record<string, unknown>;
+  };
+}
+
+/**
+ * Validates and normalizes any Sales Funnel payload (import, add row, or edit)
+ * strictly against live SalesFunnelColumn records from PostgreSQL.
+ */
+export function validateFunnelRowAgainstColumns(
+  raw: DynamicFunnelCandidateInput,
+  columns: DynamicFunnelColumnDef[],
+  options: { requireBdmEmail?: boolean; enforcedKeys?: Set<string> } = {}
+): DynamicFunnelValidationResult {
+  const { requireBdmEmail = false, enforcedKeys } = options;
+  const errors: string[] = [];
+
+  const trimOrNull = (val: unknown): string | null => {
+    const s = String(val ?? "").trim();
+    return s.length > 0 ? s : null;
+  };
+
+  const bdmEmail = String(raw.bdmEmail ?? "").trim().toLowerCase();
+  const companyName = trimOrNull(raw.companyName);
+  const contactPersonName = trimOrNull(raw.contactPersonName);
+  const phone = trimOrNull(raw.phone);
+  const email = trimOrNull(raw.email);
+  const loc = splitCityAndState(
+    trimOrNull(raw.city),
+    trimOrNull(raw.state),
+    trimOrNull(raw.cityState)
+  );
+  const serviceInquired = trimOrNull(raw.serviceInquired);
+
+  const rawTicketStr =
+    raw.ticketSize === null || raw.ticketSize === undefined
+      ? ""
+      : String(raw.ticketSize).trim();
+  const parsedTicket = rawTicketStr
+    ? Number(rawTicketStr.replace(/[^0-9.-]/g, ""))
+    : 0;
+  const ticketSize = isNaN(parsedTicket) ? 0 : Math.max(0, parsedTicket);
+
+  const parsedFollowUp = parseFollowUpDateInput(raw.followUpDate);
+  const followUpDateIso = parsedFollowUp
+    ? parsedFollowUp.toISOString().slice(0, 10)
+    : "";
+  const rawFollowUpStr =
+    raw.followUpDate === null || raw.followUpDate === undefined
+      ? ""
+      : String(raw.followUpDate).trim();
+
+  const status = normalizeFunnelStatusInput(raw.status);
+  const remark = trimOrNull(raw.remark);
+  const notInterestedReason = trimOrNull(raw.notInterestedReason);
+  const firstStatus = trimOrNull(raw.firstStatus);
+  const talkTimeMinutes = Math.max(
+    0,
+    Number(raw.talkTimeMinutes ?? 0) || 0
+  );
+
+  const incomingCustom =
+    raw.customFields &&
+    typeof raw.customFields === "object" &&
+    !Array.isArray(raw.customFields)
+      ? { ...raw.customFields }
+      : {};
+
+  const standardValueMap: Record<string, string | null> = {
+    bdmEmail: bdmEmail || null,
+    companyName,
+    contactPersonName,
+    phone,
+    email,
+    city: loc.city,
+    state: loc.state,
+    serviceInquired,
+    ticketSize: rawTicketStr || null,
+    status,
+    followUpDate: followUpDateIso || rawFollowUpStr || null,
+    remark,
+  };
+
+  for (const col of columns) {
+    if (enforcedKeys && !enforcedKeys.has(col.key)) continue;
+
+    // Hidden columns are skipped unless bdmEmail is needed for routing
+    if (!col.isVisible && !(requireBdmEmail && col.key === "bdmEmail")) {
+      continue;
+    }
+
+    const isRequiredCol =
+      col.isRequired || (requireBdmEmail && col.key === "bdmEmail");
+
+    const rawVal = STANDARD_COLUMN_KEY_SET.has(col.key)
+      ? standardValueMap[col.key]
+      : trimOrNull(incomingCustom[col.key]);
+
+    const strVal = rawVal === null || rawVal === undefined ? "" : String(rawVal).trim();
+
+    if (isRequiredCol && !strVal) {
+      errors.push(`${col.label} is required`);
+      continue;
+    }
+
+    if (!strVal) continue;
+
+    switch (col.fieldType) {
+      case FunnelColumnFieldType.EMAIL: {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(strVal)) {
+          errors.push(`${col.label} must be a valid email address`);
+        }
+        break;
+      }
+      case FunnelColumnFieldType.PHONE: {
+        const digits = strVal.replace(/\D/g, "");
+        if (digits.length < 5 && strVal.length < 5) {
+          errors.push(`${col.label} must contain a valid phone number`);
+        }
+        break;
+      }
+      case FunnelColumnFieldType.NUMBER: {
+        const cleanNum = Number(strVal.replace(/[^0-9.-]/g, ""));
+        if (isNaN(cleanNum) || cleanNum < 0) {
+          errors.push(`${col.label} must be a valid non-negative number`);
+        } else if (!STANDARD_COLUMN_KEY_SET.has(col.key)) {
+          incomingCustom[col.key] = cleanNum;
+        }
+        break;
+      }
+      case FunnelColumnFieldType.DATE: {
+        const d = parseFollowUpDateInput(
+          col.key === "followUpDate" ? raw.followUpDate : strVal
+        );
+        if (!d) {
+          errors.push(`${col.label} must be a valid date (YYYY-MM-DD)`);
+        } else if (!STANDARD_COLUMN_KEY_SET.has(col.key)) {
+          incomingCustom[col.key] = d.toISOString().slice(0, 10);
+        }
+        break;
+      }
+      case FunnelColumnFieldType.SELECT: {
+        const opts = Array.isArray(col.options)
+          ? col.options.map((o) => String(o).trim()).filter(Boolean)
+          : [];
+        if (opts.length > 0 && col.key !== "status") {
+          const matchedOpt = opts.find(
+            (o) => o.toLowerCase() === strVal.toLowerCase()
+          );
+          if (!matchedOpt) {
+            errors.push(`${col.label} must be one of: ${opts.join(", ")}`);
+          } else {
+            incomingCustom[col.key] = matchedOpt;
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    firstError: errors[0],
+    normalized: {
+      bdmEmail,
+      companyName,
+      contactPersonName,
+      phone,
+      email,
+      city: loc.city,
+      state: loc.state,
+      cityState: loc.cityState,
+      serviceInquired,
+      ticketSize,
+      firstStatus,
+      talkTimeMinutes,
+      status,
+      notInterestedReason,
+      followUpDate: parsedFollowUp,
+      followUpDateIso,
+      remark,
+      customFields: incomingCustom,
+    },
+  };
+}
+
+/**
+ * Generates safe same-day deduplication keys keyed by:
+ * 1) bdmId + IST date + normalized phone
+ * 2) fallback to bdmId + IST date + email (if phone is blank)
+ * 3) fallback to bdmId + IST date + contactPersonName + companyName (only if phone & email are blank and at least one name is non-empty)
+ * Blank companies with distinct phones or contacts never collide.
+ */
+export function buildFunnelDedupeKeys(params: {
+  bdmId: string;
+  istDateKey: string;
+  phone?: string | null;
+  email?: string | null;
+  contactPersonName?: string | null;
+  companyName?: string | null;
+}): string[] {
+  const { bdmId, istDateKey, phone, email, contactPersonName, companyName } = params;
+  const phoneKey = normalizeFunnelPhoneKey(phone);
+  if (phoneKey) {
+    return [`${bdmId}|${istDateKey}|P:${phoneKey}`];
+  }
+
+  const emailKey = (email || "").trim().toLowerCase();
+  if (emailKey) {
+    return [`${bdmId}|${istDateKey}|E:${emailKey}`];
+  }
+
+  const contactKey = (contactPersonName || "").trim().toLowerCase();
+  const companyKey = (companyName || "").trim().toLowerCase();
+  if (contactKey || companyKey) {
+    return [`${bdmId}|${istDateKey}|N:${contactKey}|${companyKey}`];
+  }
+
+  return [];
+}
+
 /**
  * Classifies a ticket size (₹) into its exact 4-tier escalation & sharing bucket.
  */
@@ -229,13 +549,13 @@ export function getTierRankFromString(tier?: string | null): number {
 export const funnelEntryUpdateSchema = z
   .object({
     entryId: z.string().uuid("Valid entry ID is required"),
-    companyName: z.string().trim().min(1).optional(),
-    contactPersonName: z.string().trim().min(1).optional(),
-    phone: z.string().trim().min(3).optional(),
+    companyName: z.string().trim().optional().nullable(),
+    contactPersonName: z.string().trim().optional().nullable(),
+    phone: z.string().trim().optional().nullable(),
     email: z.string().trim().optional().nullable(),
     city: z.string().trim().optional().nullable(),
     state: z.string().trim().optional().nullable(),
-    serviceInquired: z.string().trim().min(1).optional(),
+    serviceInquired: z.string().trim().optional().nullable(),
     ticketSize: z.coerce.number().min(0).optional(),
     status: z.enum(FUNNEL_ENTRY_STATUSES),
     notInterestedReason: z.string().trim().optional().nullable(),
@@ -266,14 +586,14 @@ export const funnelEntryUpdateSchema = z
   });
 
 export const funnelImportRowSchema = z.object({
-  companyName: z.string().trim().min(1, "Company Name is required"),
-  contactPersonName: z.string().trim().min(1, "Name is required"),
-  phone: z.string().trim().min(5, "Phone Number is required"),
+  companyName: z.string().trim().optional().default(""),
+  contactPersonName: z.string().trim().optional().default(""),
+  phone: z.string().trim().optional().default(""),
   email: z.string().trim().optional().default(""),
   city: z.string().trim().optional().default(""),
   state: z.string().trim().optional().default(""),
   cityState: z.string().trim().optional().default(""),
-  serviceInquired: z.string().trim().min(1, "Service Inquired is required"),
+  serviceInquired: z.string().trim().optional().default(""),
   ticketSize: z.coerce.number().min(0, "Ticket Size must be >= 0").default(0),
   firstStatus: z.string().trim().optional().default(""),
   talkTimeMinutes: z.coerce.number().min(0, "Talk Time must be >= 0").default(0),
@@ -738,9 +1058,9 @@ export function resolveEscalationRecipients(
  */
 export async function buildHighValueTierNotifications(params: {
   entryId: string;
-  companyName: string;
-  contactPersonName: string;
-  serviceInquired: string;
+  companyName?: string | null;
+  contactPersonName?: string | null;
+  serviceInquired?: string | null;
   ticketSize: number;
   bdm: EmployeeEscalationCandidate;
   allEmployees: EmployeeEscalationCandidate[];
@@ -758,6 +1078,10 @@ export async function buildHighValueTierNotifications(params: {
     highValueSheetId,
     previousNotifiedTier,
   } = params;
+
+  const displayEntity = getFunnelDisplayLabel({ companyName, contactPersonName });
+  const displayContact = (contactPersonName || "").trim() || "Client";
+  const displayService = (serviceInquired || "").trim() || "Service Inquiry";
 
   const tierMeta = getMissedEscalationTier(ticketSize);
   const recipients = resolveEscalationRecipients(bdm, allEmployees, tierMeta.tier);
@@ -780,8 +1104,10 @@ export async function buildHighValueTierNotifications(params: {
     for (const recipientId of recipientIds) {
       notifications.push({
         recipientId,
-        title: `[${tierMeta.badge}] High-Value Funnel Lead: ${companyName}`,
-        message: `${bdmName} received a ${formattedTicket} lead (${companyName} — ${contactPersonName}, Service: ${serviceInquired}). Automatically shared in High-Value Follow-Ups (${tierMeta.audienceSummary}).`,
+        title: `[${tierMeta.badge}] High-Value Funnel Lead: ${displayEntity}`,
+        message: `${bdmName} received a ${formattedTicket} lead (${displayEntity}${
+          displayContact !== displayEntity ? ` — ${displayContact}` : ""
+        }, Service: ${displayService}). Automatically shared in High-Value Follow-Ups (${tierMeta.audienceSummary}).`,
         type: tierMeta.tier === "ABOVE_1L" ? NotificationType.WARNING : NotificationType.ACTION_REQUIRED,
         actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(highValueSheetId)}&entryId=${encodeURIComponent(entryId)}`,
       });
@@ -914,6 +1240,9 @@ export async function runSalesFunnelEscalationEngine(
     );
 
     const bdmFullName = `${entry.bdm.firstName} ${entry.bdm.lastName}`.trim();
+    const displayLabel = getFunnelDisplayLabel(entry);
+    const displayContact = (entry.contactPersonName || "").trim() || "Client";
+    const displayService = (entry.serviceInquired || "").trim() || "Service Inquiry";
     const formattedTicket = `₹${Number(entry.ticketSize || 0).toLocaleString("en-IN", {
       maximumFractionDigits: 0,
     })}`;
@@ -942,10 +1271,10 @@ export async function runSalesFunnelEscalationEngine(
           const targetSheetId = isBdmSelf || tierMeta.rank === 1 ? entry.sheetId : commonSheet.id;
           notificationsToCreate.push({
             recipientId,
-            title: `Follow-Up Due Today: ${entry.companyName}`,
+            title: `Follow-Up Due Today: ${displayLabel}`,
             message: `${
               isBdmSelf ? "Reminder" : `[${tierMeta.badge}] Stakeholder Reminder`
-            } (${bdmFullName}): Follow-up with ${entry.companyName} (${entry.contactPersonName} • ${entry.serviceInquired}, Ticket: ${formattedTicket}) is due today (${formattedFollowUpDate}).`,
+            } (${bdmFullName}): Follow-up with ${displayLabel} (${displayContact} • ${displayService}, Ticket: ${formattedTicket}) is due today (${formattedFollowUpDate}).`,
             type: NotificationType.INFO,
             actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(targetSheetId)}&entryId=${encodeURIComponent(entry.id)}`,
           });
@@ -999,8 +1328,8 @@ export async function runSalesFunnelEscalationEngine(
         for (const recipientId of recipients.allRecipientIds) {
           notificationsToCreate.push({
             recipientId,
-            title: `Moved to Open Sheet (3-Day Inactivity): ${entry.companyName}`,
-            message: `${entry.companyName} (${entry.serviceInquired}, Ticket: ${formattedTicket}) previously assigned to ${bdmFullName} was moved to the Open Sheet after 3+ days with no remark activity since Follow-Up Date (${formattedFollowUpDate}).`,
+            title: `Moved to Open Sheet (3-Day Inactivity): ${displayLabel}`,
+            message: `${displayLabel} (${displayService}, Ticket: ${formattedTicket}) previously assigned to ${bdmFullName} was moved to the Open Sheet after 3+ days with no remark activity since Follow-Up Date (${formattedFollowUpDate}).`,
             type: NotificationType.WARNING,
             actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(openPoolSheet.id)}&entryId=${encodeURIComponent(entry.id)}`,
           });
@@ -1032,9 +1361,9 @@ export async function runSalesFunnelEscalationEngine(
           notificationsToCreate.push({
             recipientId,
             title: isBdmSelf
-              ? `Missed Follow-Up Alert: ${entry.companyName}`
-              : `[${tierMeta.badge}] Missed Follow-Up Escalation: ${entry.companyName}`,
-            message: `${entry.companyName} (${entry.serviceInquired}) • BDM: ${bdmFullName} • Ticket Size: ${formattedTicket} • Follow-Up Date: ${formattedFollowUpDate}. Audience: ${tierMeta.audienceSummary}.`,
+              ? `Missed Follow-Up Alert: ${displayLabel}`
+              : `[${tierMeta.badge}] Missed Follow-Up Escalation: ${displayLabel}`,
+            message: `${displayLabel} (${displayService}) • BDM: ${bdmFullName} • Ticket Size: ${formattedTicket} • Follow-Up Date: ${formattedFollowUpDate}. Audience: ${tierMeta.audienceSummary}.`,
             type:
               tierMeta.tier === "ABOVE_1L" || tierMeta.tier === "50K_TO_1L"
                 ? NotificationType.WARNING

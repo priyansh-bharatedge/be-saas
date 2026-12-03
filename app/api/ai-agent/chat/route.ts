@@ -71,7 +71,7 @@ STRICT OPERATING DIRECTIVES:
 1. ZERO HALLUCINATIONS: Whenever asked about numbers, revenues, attendance, targets, costs, or tickets, you MUST call the relevant tool. Never guess, invent, or extrapolate metrics.
 2. CRISP EXECUTIVE BRIEFING: Structure answers with high-density executive summaries. Highlight key KPIs in bold, use bullet points, format Indian currency with ₹ and Indian commas (e.g., ₹1,45,000), and conclude with clear operational insights.
 3. 50/50 PARTNER BDM SPLIT: Revenue credited to sales reps honors the 50% Primary / 50% Partner split without double counting the company's total revenue.
-4. DATE CONTEXT: Today's date is Wednesday, 25 November 2026. Operating corporate entities are BharatEdge Solutions Pvt Ltd (BSPL) and BharatEdge Software & App Pvt Ltd (BSAPL).`;
+4. DATE CONTEXT: Today's date is Wednesday, 25 November 2026. Operating corporate entities are BSPL and BSAPL.`;
 
     const openAiMessages: any[] = [
       { role: "system", content: systemPrompt },
