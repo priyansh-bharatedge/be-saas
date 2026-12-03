@@ -22,6 +22,13 @@ import {
   NotificationType,
   DealStage,
 } from "@prisma/client";
+import {
+  formatPrismaFriendlyError,
+  generateNextDealNumber,
+  generateNextReceiptNumber,
+  getCurrentIstYear,
+  withUniqueCodeRetry,
+} from "@/lib/crm/deal-number";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -209,10 +216,6 @@ export async function createPaymentRecordAction(
       };
     }
 
-    // Generate unique sequential receipt number: RCP-YYYY-XXXX
-    const count = await db.paymentRecord.count();
-    const receiptNumber = `RCP-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
-
     const client = await db.client.findUnique({
       where: { id: parsed.clientId },
       select: { id: true, name: true, phone: true, email: true },
@@ -222,30 +225,39 @@ export async function createPaymentRecordAction(
       return { success: false, error: "Selected client not found in database." };
     }
 
-    const payment = await db.paymentRecord.create({
-      data: {
-        receiptNumber,
-        clientId: parsed.clientId,
-        dealId: parsed.dealId || null,
-        amount: new Prisma.Decimal(parsed.amount),
-        bankType: parsed.bankType,
-        paymentType: parsed.paymentType,
-        status: PaymentVerificationStatus.UNVERIFIED,
-        paymentMode: parsed.paymentMode || "BANK_TRANSFER",
-        transactionRef: parsed.transactionRef || null,
-        screenshotUrl: parsed.screenshotUrl || null,
-        screenshotKey: parsed.screenshotKey || null,
-        screenshotUrls: parsed.screenshotUrls && parsed.screenshotUrls.length > 0
-          ? parsed.screenshotUrls
-          : (parsed.screenshotUrl ? [parsed.screenshotUrl] : []),
-        paymentDate: new Date(parsed.paymentDate),
-        remarks: parsed.remarks || null,
-        recordedById: user.id,
-      },
-      include: {
-        deal: { select: { id: true, dealNumber: true, title: true } },
+    const istYear = getCurrentIstYear();
+    const payment = await withUniqueCodeRetry({
+      field: "receiptNumber",
+      maxRetries: 5,
+      run: async (attempt) => {
+        const receiptNumber = await generateNextReceiptNumber(db, istYear, attempt);
+        return db.paymentRecord.create({
+          data: {
+            receiptNumber,
+            clientId: parsed.clientId,
+            dealId: parsed.dealId || null,
+            amount: new Prisma.Decimal(parsed.amount),
+            bankType: parsed.bankType,
+            paymentType: parsed.paymentType,
+            status: PaymentVerificationStatus.UNVERIFIED,
+            paymentMode: parsed.paymentMode || "BANK_TRANSFER",
+            transactionRef: parsed.transactionRef || null,
+            screenshotUrl: parsed.screenshotUrl || null,
+            screenshotKey: parsed.screenshotKey || null,
+            screenshotUrls: parsed.screenshotUrls && parsed.screenshotUrls.length > 0
+              ? parsed.screenshotUrls
+              : (parsed.screenshotUrl ? [parsed.screenshotUrl] : []),
+            paymentDate: new Date(parsed.paymentDate),
+            remarks: parsed.remarks || null,
+            recordedById: user.id,
+          },
+          include: {
+            deal: { select: { id: true, dealNumber: true, title: true } },
+          },
+        });
       },
     });
+    const receiptNumber = payment.receiptNumber;
 
     // Notify Accounts Department members
     try {
@@ -555,61 +567,97 @@ export async function rejectPaymentRecordAction(
  */
 export async function convertPaymentToDraftDealAction(
   paymentId: string
-): Promise<ActionResult<{ dealId: string }>> {
+): Promise<ActionResult<{ dealId: string; dealNumber?: string; alreadyConverted?: boolean }>> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const payment = await db.paymentRecord.findUnique({
-      where: { id: paymentId },
-      include: { client: { include: { company: true } } },
-    });
+    const perm = await requirePermission(user, "CRM", "deals", "canCreate");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
-    if (!payment) return { success: false, error: "Payment record not found." };
+    const istYear = getCurrentIstYear();
 
-    // If already converted, return existing deal ID
-    if (payment.dealId) {
-      return { success: true, data: { dealId: payment.dealId } };
-    }
+    const conversion = await withUniqueCodeRetry({
+      field: "dealNumber",
+      maxRetries: 5,
+      run: async (attempt) =>
+        db.$transaction(async (tx) => {
+          const payment = await tx.paymentRecord.findUnique({
+            where: { id: paymentId },
+            include: {
+              client: { include: { company: true } },
+              deal: { select: { id: true, dealNumber: true } },
+            },
+          });
 
-    // Generate unique sequential deal number: DL-YYYY-XXXX
-    const count = await db.deal.count();
-    const dealNumber = `DL-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+          if (!payment) {
+            throw new Error("Payment record not found.");
+          }
 
-    const amount = Number(payment.amount);
+          // Idempotency: return linked deal cleanly if already converted
+          if (payment.dealId) {
+            return {
+              dealId: payment.dealId,
+              dealNumber: payment.deal?.dealNumber || undefined,
+              alreadyConverted: true,
+            };
+          }
 
-    const deal = await db.deal.create({
-      data: {
-        dealNumber,
-        title: `${payment.client.name} - Engagement Deal`,
-        clientId: payment.clientId,
-        companyName: payment.client.company?.name || payment.client.companyName || payment.client.name,
-        companyId: payment.client.companyId || null,
-        contactName: payment.client.name,
-        contactPhone: payment.client.phone,
-        contactEmail: payment.client.email,
-        value: new Prisma.Decimal(amount),
-        totalValue: new Prisma.Decimal(amount),
-        subTotal: new Prisma.Decimal(Math.round((amount / 1.18) * 100) / 100),
-        gstAmount: new Prisma.Decimal(Math.round((amount - amount / 1.18) * 100) / 100),
-        amountReceived: new Prisma.Decimal(amount),
-        amountPending: new Prisma.Decimal(0),
-        bookingDate: payment.paymentDate,
-        assignedEmployeeId: user.id,
-        stage: DealStage.LEAD,
-        accountsStatus: "DRAFT",
-        paymentScreenshotUrl: payment.screenshotUrl,
-        paymentScreenshotKey: payment.screenshotKey,
-      },
-    });
+          if (payment.status !== PaymentVerificationStatus.VERIFIED) {
+            throw new Error(
+              "Only Accounts-Verified payment receipts can be converted to a Deal."
+            );
+          }
 
-    // Mark payment as converted
-    await db.paymentRecord.update({
-      where: { id: paymentId },
-      data: {
-        dealId: deal.id,
-        isConvertedToDeal: true,
-      },
+          const dealNumber = await generateNextDealNumber(tx, istYear, attempt);
+          const amount = Number(payment.amount);
+          const subTotal = Math.round((amount / 1.18) * 100) / 100;
+          const gstAmount = Math.round((amount - subTotal) * 100) / 100;
+
+          const deal = await tx.deal.create({
+            data: {
+              dealNumber,
+              title: `${payment.client.name} - Engagement Deal`,
+              clientId: payment.clientId,
+              companyName:
+                payment.client.company?.name ||
+                payment.client.companyName ||
+                payment.client.name,
+              companyId: payment.client.companyId || null,
+              contactName: payment.client.name,
+              contactPhone: payment.client.phone,
+              contactEmail: payment.client.email,
+              value: new Prisma.Decimal(amount),
+              totalValue: new Prisma.Decimal(amount),
+              subTotal: new Prisma.Decimal(subTotal),
+              gstAmount: new Prisma.Decimal(gstAmount),
+              amountReceived: new Prisma.Decimal(amount),
+              amountPending: new Prisma.Decimal(0),
+              bookingDate: payment.paymentDate,
+              assignedEmployeeId:
+                payment.recordedById || payment.client.assignedEmployeeId || user.id,
+              stage: DealStage.LEAD,
+              accountsStatus: "DRAFT",
+              paymentScreenshotUrl: payment.screenshotUrl,
+              paymentScreenshotKey: payment.screenshotKey,
+              notes: `Converted from Payment ${payment.receiptNumber} (${payment.bankType}).`,
+            },
+          });
+
+          await tx.paymentRecord.update({
+            where: { id: paymentId },
+            data: {
+              dealId: deal.id,
+              isConvertedToDeal: true,
+            },
+          });
+
+          return {
+            dealId: deal.id,
+            dealNumber: deal.dealNumber || dealNumber,
+            alreadyConverted: false,
+          };
+        }),
     });
 
     revalidatePath("/crm/payments");
@@ -617,11 +665,14 @@ export async function convertPaymentToDraftDealAction(
 
     return {
       success: true,
-      data: { dealId: deal.id },
+      data: conversion,
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[convertPaymentToDraftDealAction Error]:", error);
-    return { success: false, error: error.message || "Failed to convert payment to Deal." };
+    return {
+      success: false,
+      error: formatPrismaFriendlyError(error, "Failed to convert payment to Deal."),
+    };
   }
 }
 
@@ -660,29 +711,36 @@ export async function bulkUploadPaymentsAction(
     const perm = await requirePermission(user, "CRM", "payment_records", "canImport");
     if (!perm.allowed) return { success: false, error: perm.error };
 
-    let count = await db.paymentRecord.count();
+    const istYear = getCurrentIstYear();
     let inserted = 0;
 
     for (const r of rows) {
       if (!r.clientId || !r.amount) continue;
 
-      count++;
-      const receiptNumber = `RCP-${new Date().getFullYear()}-${String(count).padStart(4, "0")}`;
-
-      await db.paymentRecord.create({
-        data: {
-          receiptNumber,
-          clientId: r.clientId,
-          amount: new Prisma.Decimal(Number(r.amount) || 1000),
-          bankType: r.bankType === "BSAPL" ? SalaryEntity.BSAPL : SalaryEntity.BSPL,
-          paymentType: r.paymentType === "REMAINING_PAYMENT" ? PaymentType.REMAINING_PAYMENT : PaymentType.FIRST_PAYMENT,
-          status: PaymentVerificationStatus.UNVERIFIED,
-          paymentMode: r.paymentMode || "BANK_TRANSFER",
-          transactionRef: r.transactionRef || null,
-          screenshotUrl: r.screenshotUrl || null,
-          paymentDate: r.paymentDate ? new Date(r.paymentDate) : new Date(),
-          remarks: r.remarks || null,
-          recordedById: user.id,
+      await withUniqueCodeRetry({
+        field: "receiptNumber",
+        maxRetries: 5,
+        run: async (attempt) => {
+          const receiptNumber = await generateNextReceiptNumber(db, istYear, attempt);
+          return db.paymentRecord.create({
+            data: {
+              receiptNumber,
+              clientId: r.clientId,
+              amount: new Prisma.Decimal(Number(r.amount) || 1000),
+              bankType: r.bankType === "BSAPL" ? SalaryEntity.BSAPL : SalaryEntity.BSPL,
+              paymentType:
+                r.paymentType === "REMAINING_PAYMENT"
+                  ? PaymentType.REMAINING_PAYMENT
+                  : PaymentType.FIRST_PAYMENT,
+              status: PaymentVerificationStatus.UNVERIFIED,
+              paymentMode: r.paymentMode || "BANK_TRANSFER",
+              transactionRef: r.transactionRef || null,
+              screenshotUrl: r.screenshotUrl || null,
+              paymentDate: r.paymentDate ? new Date(r.paymentDate) : new Date(),
+              remarks: r.remarks || null,
+              recordedById: user.id,
+            },
+          });
         },
       });
       inserted++;
@@ -690,8 +748,11 @@ export async function bulkUploadPaymentsAction(
 
     revalidatePath("/crm/payments");
     return { success: true, data: { insertedCount: inserted } };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Bulk upload failed." };
+  } catch (error: unknown) {
+    return {
+      success: false,
+      error: formatPrismaFriendlyError(error, "Bulk upload failed."),
+    };
   }
 }
 

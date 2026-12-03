@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   IndianRupee,
   Plus,
@@ -236,24 +237,36 @@ export default function PaymentsView({
 
   // Handle 1-Click Convert to Deal
   const handleConvertToDeal = async (payment: SerializedPaymentRecord) => {
+    if (convertingId) return;
     setConvertingId(payment.id);
     try {
       const res = await convertPaymentToDraftDealAction(payment.id);
       if (res.success && res.data?.dealId) {
+        const { dealId, dealNumber, alreadyConverted } = res.data;
         setPayments((prev) =>
           prev.map((p) =>
             p.id === payment.id
-              ? { ...p, isConvertedToDeal: true, dealId: res.data!.dealId }
+              ? {
+                  ...p,
+                  isConvertedToDeal: true,
+                  dealId,
+                  dealNumber: dealNumber || p.dealNumber,
+                }
               : p
           )
         );
-        toast.success("Draft deal created! Redirecting to Deal builder...");
-        router.push(`/crm/deals?openDealId=${res.data.dealId}`);
+        router.refresh();
+        toast.success(
+          alreadyConverted
+            ? `Linked to existing Deal ${dealNumber || ""}! Redirecting...`.trim()
+            : `Draft deal ${dealNumber || ""} created! Redirecting to Deal builder...`.trim()
+        );
+        router.push(`/crm/deals?openDealId=${dealId}`);
       } else {
         toast.error(res.error || "Failed to convert payment to Deal.");
       }
-    } catch (err: any) {
-      toast.error(err.message || "An error occurred.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "An error occurred.");
     } finally {
       setConvertingId(null);
     }
@@ -677,23 +690,37 @@ export default function PaymentsView({
                           <Eye className="h-3.5 w-3.5" />
                         </Button>
 
-                        {/* 1-Click Convert to Deal (For First Payment) */}
-                        {canCreateDealFromPayment && p.paymentType === PaymentType.FIRST_PAYMENT && !p.isConvertedToDeal && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={convertingId === p.id}
-                            onClick={() => handleConvertToDeal(p)}
-                            className="h-7 text-[11px] font-semibold text-amber-700 border-amber-300 hover:bg-amber-50 gap-1"
-                            title="Convert Advance Payment into a Deal"
+                        {/* 1-Click Convert to Deal or View Linked Deal */}
+                        {p.dealId ? (
+                          <Link
+                            href={`/crm/deals?openDealId=${p.dealId}`}
+                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
+                            title="Open Linked Deal"
                           >
-                            {convertingId === p.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Sparkles className="h-3 w-3 text-amber-600" />
-                            )}
-                            Convert to Deal
-                          </Button>
+                            <ExternalLink className="h-3 w-3" />
+                            View Deal{p.dealNumber ? ` (${p.dealNumber})` : ""}
+                          </Link>
+                        ) : (
+                          canCreateDealFromPayment &&
+                          p.paymentType === PaymentType.FIRST_PAYMENT &&
+                          !p.isConvertedToDeal &&
+                          p.status === PaymentVerificationStatus.VERIFIED && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={Boolean(convertingId)}
+                              onClick={() => handleConvertToDeal(p)}
+                              className="h-7 text-[11px] font-semibold text-amber-700 border-amber-300 hover:bg-amber-50 gap-1"
+                              title="Convert Verified Payment into a Deal"
+                            >
+                              {convertingId === p.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3 w-3 text-amber-600" />
+                              )}
+                              {convertingId === p.id ? "Converting..." : "Convert to Deal"}
+                            </Button>
+                          )
                         )}
 
                         {/* Accounts Review & Verify Button */}
@@ -735,10 +762,19 @@ export default function PaymentsView({
         open={Boolean(viewPayment)}
         onOpenChange={(open) => !open && setViewPayment(null)}
         payment={viewPayment}
-        onConvertToDeal={(paymentId) => {
-          const match = payments.find((p) => p.id === paymentId);
-          if (match) handleConvertToDeal(match);
-        }}
+        isConverting={Boolean(viewPayment && convertingId === viewPayment.id)}
+        onConvertToDeal={
+          canCreateDealFromPayment &&
+          viewPayment &&
+          viewPayment.paymentType === PaymentType.FIRST_PAYMENT &&
+          viewPayment.status === PaymentVerificationStatus.VERIFIED &&
+          !viewPayment.dealId
+            ? (paymentId) => {
+                const match = payments.find((p) => p.id === paymentId);
+                if (match) handleConvertToDeal(match);
+              }
+            : undefined
+        }
       />
 
       <PaymentRecordFormModal

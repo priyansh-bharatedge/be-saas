@@ -6,6 +6,13 @@ import { db } from "@/lib/db";
 import { standardizeBranchLabel } from "@/lib/constants/branches";
 import { ensureOnboardingChecklist } from "@/lib/hrms/lifecycle-helpers";
 import { ensureSalesFunnelSheetForEmployee } from "@/lib/hrms/sales-funnel";
+import {
+  generateNextDealNumber,
+  generateNextQuotationNumber,
+  generateNextReceiptNumber,
+  getCurrentIstYear,
+  withUniqueCodeRetry,
+} from "@/lib/crm/deal-number";
 import { Role, SystemRole, Prisma, LeadStatus, QuotationStatus, SalaryEntity, PaymentType, PaymentVerificationStatus, DealStage, OperationStage, TrackerStatus, LeaveType, ApprovalStatus, CalendarEventType, EmployeeStatus } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
@@ -523,28 +530,34 @@ export async function POST(
       }
 
       case "quotations": {
-        const baseCount = await db.quotation.count();
+        const istYear = getCurrentIstYear();
         for (let i = 0; i < validRows.length; i++) {
           const r = validRows[i];
-          const quotationNumber = `QT-${String(baseCount + i + 1).padStart(4, "0")}`;
           try {
-            await db.quotation.create({
-              data: {
-                quotationNumber,
-                clientName: r.clientName,
-                clientPhone: r.clientPhone,
-                clientEmail: r.clientEmail,
-                companyName: r.companyName,
-                subTotal: new Prisma.Decimal(r.subTotal),
-                discountAmount: new Prisma.Decimal(r.discountAmount || 0),
-                gstRate: r.gstRate || 18,
-                gstAmount: new Prisma.Decimal(
-                  ((r.subTotal - (r.discountAmount || 0)) * (r.gstRate || 18)) / 100
-                ),
-                grandTotal: new Prisma.Decimal(r.grandTotal),
-                status: (r.status as QuotationStatus) || QuotationStatus.DRAFT,
-                terms: r.terms,
-                preparedById: user.id,
+            await withUniqueCodeRetry({
+              field: "quotationNumber",
+              maxRetries: 5,
+              run: async (attempt) => {
+                const quotationNumber = await generateNextQuotationNumber(db, istYear, attempt);
+                return db.quotation.create({
+                  data: {
+                    quotationNumber,
+                    clientName: r.clientName,
+                    clientPhone: r.clientPhone,
+                    clientEmail: r.clientEmail,
+                    companyName: r.companyName,
+                    subTotal: new Prisma.Decimal(r.subTotal),
+                    discountAmount: new Prisma.Decimal(r.discountAmount || 0),
+                    gstRate: r.gstRate || 18,
+                    gstAmount: new Prisma.Decimal(
+                      ((r.subTotal - (r.discountAmount || 0)) * (r.gstRate || 18)) / 100
+                    ),
+                    grandTotal: new Prisma.Decimal(r.grandTotal),
+                    status: (r.status as QuotationStatus) || QuotationStatus.DRAFT,
+                    terms: r.terms,
+                    preparedById: user.id,
+                  },
+                });
               },
             });
             createdCount++;
@@ -556,24 +569,30 @@ export async function POST(
       }
 
       case "payments": {
-        const baseCount = await db.paymentRecord.count();
+        const istYear = getCurrentIstYear();
         for (let i = 0; i < validRows.length; i++) {
           const r = validRows[i];
-          const receiptNumber = `REC-${String(baseCount + i + 1).padStart(4, "0")}`;
           try {
-            await db.paymentRecord.create({
-              data: {
-                receiptNumber,
-                clientId: r.clientId,
-                amount: new Prisma.Decimal(r.amount),
-                bankType: (r.bankType as SalaryEntity) || SalaryEntity.BSPL,
-                paymentType: (r.paymentType as PaymentType) || PaymentType.FIRST_PAYMENT,
-                status: PaymentVerificationStatus.UNVERIFIED,
-                paymentMode: r.paymentMode || "BANK_TRANSFER",
-                transactionRef: r.transactionRef,
-                paymentDate: r.paymentDate || new Date(),
-                remarks: r.remarks,
-                recordedById: user.id,
+            await withUniqueCodeRetry({
+              field: "receiptNumber",
+              maxRetries: 5,
+              run: async (attempt) => {
+                const receiptNumber = await generateNextReceiptNumber(db, istYear, attempt);
+                return db.paymentRecord.create({
+                  data: {
+                    receiptNumber,
+                    clientId: r.clientId,
+                    amount: new Prisma.Decimal(r.amount),
+                    bankType: (r.bankType as SalaryEntity) || SalaryEntity.BSPL,
+                    paymentType: (r.paymentType as PaymentType) || PaymentType.FIRST_PAYMENT,
+                    status: PaymentVerificationStatus.UNVERIFIED,
+                    paymentMode: r.paymentMode || "BANK_TRANSFER",
+                    transactionRef: r.transactionRef,
+                    paymentDate: r.paymentDate || new Date(),
+                    remarks: r.remarks,
+                    recordedById: user.id,
+                  },
+                });
               },
             });
             createdCount++;
@@ -585,25 +604,31 @@ export async function POST(
       }
 
       case "deals": {
-        const baseCount = await db.deal.count();
+        const istYear = getCurrentIstYear();
         for (let i = 0; i < validRows.length; i++) {
           const r = validRows[i];
-          const dealNumber = `DEAL-${new Date().getFullYear()}-${String(baseCount + i + 1).padStart(4, "0")}`;
           try {
-            await db.deal.create({
-              data: {
-                dealNumber,
-                title: r.title,
-                companyName: r.companyName,
-                contactPhone: r.contactPhone,
-                contactEmail: r.contactEmail,
-                value: new Prisma.Decimal(r.value),
-                amountReceived: new Prisma.Decimal(r.amountReceived || 0),
-                amountPending: new Prisma.Decimal(r.value - (r.amountReceived || 0)),
-                stage: (r.stage as DealStage) || DealStage.LEAD,
-                teamType: r.teamType,
-                notes: r.notes,
-                assignedEmployeeId: user.id,
+            await withUniqueCodeRetry({
+              field: "dealNumber",
+              maxRetries: 5,
+              run: async (attempt) => {
+                const dealNumber = await generateNextDealNumber(db, istYear, attempt);
+                return db.deal.create({
+                  data: {
+                    dealNumber,
+                    title: r.title,
+                    companyName: r.companyName,
+                    contactPhone: r.contactPhone,
+                    contactEmail: r.contactEmail,
+                    value: new Prisma.Decimal(r.value),
+                    amountReceived: new Prisma.Decimal(r.amountReceived || 0),
+                    amountPending: new Prisma.Decimal(r.value - (r.amountReceived || 0)),
+                    stage: (r.stage as DealStage) || DealStage.LEAD,
+                    teamType: r.teamType,
+                    notes: r.notes,
+                    assignedEmployeeId: user.id,
+                  },
+                });
               },
             });
             createdCount++;

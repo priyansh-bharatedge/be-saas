@@ -15,6 +15,12 @@ import {
 } from "@/lib/validations/deal";
 import { DealStage, LegalStatus, Prisma, NotificationType, SystemRole } from "@prisma/client";
 import { autoSpawnDealOperationsAction } from "@/lib/actions/operations";
+import {
+  formatPrismaFriendlyError,
+  generateNextDealNumber,
+  getCurrentIstYear,
+  withUniqueCodeRetry,
+} from "@/lib/crm/deal-number";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -314,8 +320,13 @@ export async function createDealAction(
       user.systemRole === SystemRole.SUPER_ADMIN;
 
     const parsed = dealFormSchema.parse(raw);
+    const istYear = getCurrentIstYear();
 
-    const deal = await db.$transaction(async (tx) => {
+    const deal = await withUniqueCodeRetry({
+      field: "dealNumber",
+      maxRetries: 5,
+      run: async (attempt) =>
+        db.$transaction(async (tx) => {
       // 1. Synchronize / Update Client Master Record
       let clientId = parsed.clientId;
       if (clientId) {
@@ -459,9 +470,8 @@ export async function createDealAction(
 
       const amountPending = Math.max(0, totalValue - amountReceived);
 
-      // 4. Generate unique sequential deal number: DL-YYYY-XXXX
-      const count = await tx.deal.count();
-      const dealNumber = `DL-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+      // 4. Generate collision-proof sequential deal number: DL-YYYY-XXXX
+      const dealNumber = await generateNextDealNumber(tx, istYear, attempt);
 
       const createdDeal = await tx.deal.create({
         data: {
@@ -530,6 +540,7 @@ export async function createDealAction(
       });
 
       return createdDeal;
+        }),
     });
 
     revalidatePath("/crm/deals");
@@ -630,9 +641,12 @@ export async function createDealAction(
         updatedAt: deal.updatedAt.toISOString(),
       },
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[createDealAction Error]:", error);
-    return { success: false, error: error.message || "Failed to create deal." };
+    return {
+      success: false,
+      error: formatPrismaFriendlyError(error, "Failed to create deal."),
+    };
   }
 }
 

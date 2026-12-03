@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import {
   Dialog,
   DialogContent,
@@ -34,6 +35,7 @@ interface PaymentDetailModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConvertToDeal?: (paymentId: string) => void;
+  isConverting?: boolean;
 }
 
 export default function PaymentDetailModal({
@@ -41,6 +43,7 @@ export default function PaymentDetailModal({
   open,
   onOpenChange,
   onConvertToDeal,
+  isConverting = false,
 }: PaymentDetailModalProps) {
   if (!payment) return null;
 
@@ -103,16 +106,21 @@ export default function PaymentDetailModal({
             </div>
 
             {payment.dealId ? (
-              <div className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+              <Link
+                href={`/crm/deals?openDealId=${payment.dealId}`}
+                className="flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-xs transition-colors"
+              >
                 <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-emerald-600">Linked to Deal</span>
+                  <span className="text-[10px] uppercase font-bold text-emerald-600">View Deal</span>
                   <p className="font-semibold">{payment.dealNumber || "Deal Active"}</p>
                 </div>
-              </div>
+                <ExternalLink className="h-3.5 w-3.5 text-emerald-600 ml-1" />
+              </Link>
             ) : onConvertToDeal ? (
               <Button
                 size="sm"
+                disabled={isConverting}
                 onClick={() => {
                   onOpenChange(false);
                   onConvertToDeal(payment.id);
@@ -120,7 +128,7 @@ export default function PaymentDetailModal({
                 className="h-8 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95 gap-1.5"
               >
                 <Briefcase className="h-3.5 w-3.5" />
-                Convert to Deal
+                {isConverting ? "Converting..." : "Convert to Deal"}
               </Button>
             ) : null}
           </div>

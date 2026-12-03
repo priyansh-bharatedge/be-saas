@@ -10,6 +10,12 @@ import { uploadToR2 } from "@/lib/storage/r2";
 import { sendQuotationEmail } from "@/lib/mail";
 import { QuotationStatus, Prisma } from "@prisma/client";
 import {
+  formatPrismaFriendlyError,
+  generateNextQuotationNumber,
+  getCurrentIstYear,
+  withUniqueCodeRetry,
+} from "@/lib/crm/deal-number";
+import {
   quotationFormSchema,
   quotationServiceItemSchema,
   QuotationFormData,
@@ -197,98 +203,101 @@ export async function createQuotationAction(
     const discount = Number(parsed.discountAmount) || 0;
     grandTotal = Math.max(0, grandTotal - discount);
 
-    // Generate unique sequential Quotation Number e.g. QT-2026-0001
-    const count = await db.quotation.count();
-    const quotationNumber = `QT-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    // Generate collision-proof sequential Quotation Number + PDF + Persist with retry
+    const istYear = getCurrentIstYear();
+    const quotation = await withUniqueCodeRetry({
+      field: "quotationNumber",
+      maxRetries: 5,
+      run: async (attempt) => {
+        const quotationNumber = await generateNextQuotationNumber(db, istYear, attempt);
 
-    // Generate PDF via pdf-lib
-    const pdfBuffer = await generateQuotationPdf({
-      quotationNumber,
-      createdAt: new Date().toISOString(),
-      validUntil: parsed.validUntil,
-      preparedByName: user.name,
-      clientName: parsed.clientName,
-      clientPhone: parsed.clientPhone,
-      clientEmail: parsed.clientEmail,
-      clientCity: parsed.clientCity,
-      clientState: parsed.clientState,
-      clientAddress: parsed.clientAddress,
-      companyName: parsed.companyName,
-      companyAddress: parsed.companyAddress,
-      companyType: parsed.companyType,
-      services: parsed.services.map((s) => ({
-        serviceName: s.serviceName,
-        remarks: s.remarks,
-        withoutGstAmount: Number(s.withoutGstAmount) || Math.round((Number(s.totalAmount) / 1.18) * 100) / 100,
-        gstAmount: Number(s.gstAmount) || Math.round((Number(s.totalAmount) - (Number(s.withoutGstAmount) || (Number(s.totalAmount) / 1.18))) * 100) / 100,
-        totalAmount: Number(s.totalAmount),
-      })),
-      subTotal,
-      discountAmount: discount,
-      gstAmount,
-      grandTotal,
-      terms: parsed.terms,
-    });
+        const pdfBuffer = await generateQuotationPdf({
+          quotationNumber,
+          createdAt: new Date().toISOString(),
+          validUntil: parsed.validUntil,
+          preparedByName: user.name,
+          clientName: parsed.clientName,
+          clientPhone: parsed.clientPhone,
+          clientEmail: parsed.clientEmail,
+          clientCity: parsed.clientCity,
+          clientState: parsed.clientState,
+          clientAddress: parsed.clientAddress,
+          companyName: parsed.companyName,
+          companyAddress: parsed.companyAddress,
+          companyType: parsed.companyType,
+          services: parsed.services.map((s) => ({
+            serviceName: s.serviceName,
+            remarks: s.remarks,
+            withoutGstAmount: Number(s.withoutGstAmount) || Math.round((Number(s.totalAmount) / 1.18) * 100) / 100,
+            gstAmount: Number(s.gstAmount) || Math.round((Number(s.totalAmount) - (Number(s.withoutGstAmount) || (Number(s.totalAmount) / 1.18))) * 100) / 100,
+            totalAmount: Number(s.totalAmount),
+          })),
+          subTotal,
+          discountAmount: discount,
+          gstAmount,
+          grandTotal,
+          terms: parsed.terms,
+        });
 
-    // Upload PDF to Cloudflare R2
-    let pdfUrl: string | null = null;
-    let pdfKey: string | null = null;
+        let pdfUrl: string | null = null;
+        let pdfKey: string | null = null;
 
-    try {
-      const uploadResult = await uploadToR2({
-        fileBuffer: pdfBuffer,
-        fileName: `${quotationNumber}.pdf`,
-        contentType: "application/pdf",
-        folder: "quotations",
-      });
-      pdfUrl = uploadResult.url;
-      pdfKey = uploadResult.key;
-    } catch (err) {
-      console.warn("[R2 PDF Upload Fallback Warning]:", err);
-    }
+        try {
+          const uploadResult = await uploadToR2({
+            fileBuffer: pdfBuffer,
+            fileName: `${quotationNumber}.pdf`,
+            contentType: "application/pdf",
+            folder: "quotations",
+          });
+          pdfUrl = uploadResult.url;
+          pdfKey = uploadResult.key;
+        } catch (err) {
+          console.warn("[R2 PDF Upload Fallback Warning]:", err);
+        }
 
-    // Persist to PostgreSQL
-    const quotation = await db.quotation.create({
-      data: {
-        quotationNumber,
-        clientName: parsed.clientName,
-        clientPhone: parsed.clientPhone,
-        clientEmail: parsed.clientEmail || null,
-        clientAlternatePhone: parsed.clientAlternatePhone || null,
-        clientGender: parsed.clientGender || null,
-        clientState: parsed.clientState || null,
-        clientCity: parsed.clientCity || null,
-        clientAddress: parsed.clientAddress || null,
-        clientId: parsed.clientId || null,
+        return db.quotation.create({
+          data: {
+            quotationNumber,
+            clientName: parsed.clientName,
+            clientPhone: parsed.clientPhone,
+            clientEmail: parsed.clientEmail || null,
+            clientAlternatePhone: parsed.clientAlternatePhone || null,
+            clientGender: parsed.clientGender || null,
+            clientState: parsed.clientState || null,
+            clientCity: parsed.clientCity || null,
+            clientAddress: parsed.clientAddress || null,
+            clientId: parsed.clientId || null,
 
-        companyName: parsed.companyName || null,
-        companyId: parsed.companyId || null,
-        companyType: parsed.companyType || null,
-        companyIncorporatedDate: parsed.companyIncorporatedDate
-          ? new Date(parsed.companyIncorporatedDate)
-          : null,
-        companyAddress: parsed.companyAddress || null,
+            companyName: parsed.companyName || null,
+            companyId: parsed.companyId || null,
+            companyType: parsed.companyType || null,
+            companyIncorporatedDate: parsed.companyIncorporatedDate
+              ? new Date(parsed.companyIncorporatedDate)
+              : null,
+            companyAddress: parsed.companyAddress || null,
 
-        subTotal: new Prisma.Decimal(subTotal),
-        discountAmount: new Prisma.Decimal(discount),
-        gstRate: parsed.gstRate || 18,
-        gstAmount: new Prisma.Decimal(gstAmount),
-        grandTotal: new Prisma.Decimal(grandTotal),
-        status: QuotationStatus.DRAFT,
-        validUntil: parsed.validUntil ? new Date(parsed.validUntil) : null,
-        terms: parsed.terms || null,
-        notes: parsed.notes || null,
-        pdfUrl,
-        pdfKey,
-        preparedById: user.id,
+            subTotal: new Prisma.Decimal(subTotal),
+            discountAmount: new Prisma.Decimal(discount),
+            gstRate: parsed.gstRate || 18,
+            gstAmount: new Prisma.Decimal(gstAmount),
+            grandTotal: new Prisma.Decimal(grandTotal),
+            status: QuotationStatus.DRAFT,
+            validUntil: parsed.validUntil ? new Date(parsed.validUntil) : null,
+            terms: parsed.terms || null,
+            notes: parsed.notes || null,
+            pdfUrl,
+            pdfKey,
+            preparedById: user.id,
 
-        services: {
-          create: sanitizedServices,
-        },
-      },
-      include: {
-        services: true,
-        preparedBy: { select: { firstName: true, lastName: true } },
+            services: {
+              create: sanitizedServices,
+            },
+          },
+          include: {
+            services: true,
+            preparedBy: { select: { firstName: true, lastName: true } },
+          },
+        });
       },
     });
 
@@ -320,9 +329,12 @@ export async function createQuotationAction(
         updatedAt: quotation.updatedAt.toISOString(),
       },
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("[createQuotationAction Error]:", error);
-    return { success: false, error: error.message || "Failed to create quotation." };
+    return {
+      success: false,
+      error: formatPrismaFriendlyError(error, "Failed to create quotation."),
+    };
   }
 }
 
