@@ -30,7 +30,6 @@ import {
 import { getAggregatedSalesCallStats } from "@/lib/hrms/sales-reports";
 import {
   computeEmployeePeriodTarget,
-  enumerateMonthsBetween,
   ExecutiveDateRange,
   extractDealNumbers,
   formatIstDateStr,
@@ -203,7 +202,7 @@ export async function getDashboardDataAction(params?: {
     const isSalesTm = isSalesDept && !isSalesHod && !isSalesTl;
 
     const scopedSet = allowedEmployeeIds ? new Set(allowedEmployeeIds) : null;
-    const monthPairs = enumerateMonthsBetween(bounds.startDateStr, bounds.endDateStr);
+    const monthPairs = bounds.monthsInRange;
     const callDaysInPeriod = Math.max(
       1,
       Math.round((bounds.endDate.getTime() - bounds.startDate.getTime()) / (24 * 60 * 60 * 1000)) + 1

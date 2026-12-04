@@ -68,6 +68,8 @@ export function ChatWindow({
   const scrollRef = useRef<HTMLDivElement>(null);
   const testMenuRef = useRef<HTMLDivElement>(null);
   const [isTestMenuOpen, setIsTestMenuOpen] = useState(false);
+  const prevScrollConvIdRef = useRef<string | null>(null);
+  const prevLastMsgIdRef = useRef<string | null>(null);
 
   // Close test menu on click outside or close event
   useEffect(() => {
@@ -113,12 +115,19 @@ export function ChatWindow({
     }
   }
 
-  // Auto-scroll to bottom on new messages
+  // Auto-scroll to bottom only when switching conversations or receiving a new message
+  const lastMsgId = messages.length > 0 ? messages[messages.length - 1].id : null;
+  const activeConvId = conversation?.id ?? null;
   useEffect(() => {
-    if (scrollRef.current) {
+    if (!scrollRef.current) return;
+    const convChanged = activeConvId !== prevScrollConvIdRef.current;
+    const msgAppended = lastMsgId !== null && lastMsgId !== prevLastMsgIdRef.current;
+    prevScrollConvIdRef.current = activeConvId;
+    prevLastMsgIdRef.current = lastMsgId;
+    if (convChanged || msgAppended) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [activeConvId, lastMsgId]);
 
   // Default Empty State (WhatsApp Web Style)
   if (!conversation) {
@@ -266,8 +275,8 @@ export function ChatWindow({
             </div>
 
             {conversation.isAiAgent ? (
-              <p className="text-[11px] text-emerald-600 font-medium flex items-center gap-1.5 animate-in fade-in">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <p className="text-[11px] text-emerald-600 font-medium flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 <span>Executive Copilot • 24/7 Live Intelligence</span>
               </p>
             ) : conversation.isGroup ? (
@@ -275,8 +284,8 @@ export function ChatWindow({
                 {conversation.subtitle}
               </p>
             ) : conversation.otherParticipant?.isOnline ? (
-              <p className="text-[11px] text-emerald-600 font-medium flex items-center gap-1.5 animate-in fade-in">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <p className="text-[11px] text-emerald-600 font-medium flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 <span>Online</span>
               </p>
             ) : (

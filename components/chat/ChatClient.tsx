@@ -49,7 +49,16 @@ export function ChatClient({
   const [auditTypeFilter, setAuditTypeFilter] = useState<"ALL" | "DMS" | "GROUPS">("ALL");
   const [auditDepartmentFilter, setAuditDepartmentFilter] = useState<string>("ALL");
   const [auditSearch, setAuditSearch] = useState("");
+  const [debouncedAuditSearch, setDebouncedAuditSearch] = useState("");
   const [departmentsList, setDepartmentsList] = useState<string[]>([]);
+
+  // Debounce audit search input cleanly so keystrokes don't thrash fetches or intervals
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedAuditSearch(auditSearch.trim());
+    }, 250);
+    return () => clearTimeout(t);
+  }, [auditSearch]);
 
   // Active chat state
   const [activeId, setActiveId] = useState<string | null>(urlConvId || null);
@@ -153,6 +162,19 @@ export function ChatClient({
   const chatModeRef = useRef<"MY_CHATS" | "ALL_ORG_CHATS">(chatMode);
   chatModeRef.current = chatMode;
 
+  const auditTypeFilterRef = useRef(auditTypeFilter);
+  auditTypeFilterRef.current = auditTypeFilter;
+
+  const auditDepartmentFilterRef = useRef(auditDepartmentFilter);
+  auditDepartmentFilterRef.current = auditDepartmentFilter;
+
+  const debouncedAuditSearchRef = useRef(debouncedAuditSearch);
+  debouncedAuditSearchRef.current = debouncedAuditSearch;
+
+  const messagesAbortRef = useRef<AbortController | null>(null);
+  const convsAbortRef = useRef<AbortController | null>(null);
+  const auditConvsAbortRef = useRef<AbortController | null>(null);
+
   // Active conversation mapping based on mode
   const activeAuditConv = auditConversations.find((c) => c.id === activeId);
   const activeConversation: ConversationSummary | null =
@@ -185,11 +207,11 @@ export function ChatClient({
 
   // Sync with URL query param ?c=...
   useEffect(() => {
-    if (urlConvId && urlConvId !== activeId) {
-      setActiveId(urlConvId);
+    if (urlConvId) {
+      setActiveId((prev) => (prev === urlConvId ? prev : urlConvId));
       setShowMobileChat(true);
     }
-  }, [urlConvId, activeId]);
+  }, [urlConvId]);
 
   // Dispatch custom event to sync top bar chat icon instantly
   const dispatchTopBarUnread = useCallback((updatedConvs: ConversationSummary[]) => {
@@ -211,10 +233,18 @@ export function ChatClient({
   // Fetch messages for active conversation in normal user mode
   const fetchMessages = useCallback(
     async (convId: string, showLoading = false) => {
+      messagesAbortRef.current?.abort();
+      const controller = new AbortController();
+      messagesAbortRef.current = controller;
+
       if (showLoading) setIsLoadingMessages(true);
       try {
-        const res = await fetch(`/api/chat/messages?conversationId=${convId}&limit=100`);
+        const res = await fetch(`/api/chat/messages?conversationId=${convId}&limit=100`, {
+          signal: controller.signal,
+        });
         const data = await res.json();
+        if (controller.signal.aborted) return;
+
         if (data.success && data.messages) {
           const incoming: MessageItem[] = data.messages;
 
@@ -231,12 +261,17 @@ export function ChatClient({
           }
 
           prevMessageIdsRef.current = new Set(incoming.map((m) => m.id));
-          setMessages(incoming);
+          setMessages((prev) =>
+            JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming
+          );
         }
-      } catch (err) {
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError") return;
         console.error("Error fetching messages:", err);
       } finally {
-        if (showLoading) setIsLoadingMessages(false);
+        if (showLoading && !controller.signal.aborted) {
+          setIsLoadingMessages(false);
+        }
       }
     },
     [currentUserId]
@@ -245,17 +280,32 @@ export function ChatClient({
   // Fetch audit messages for Super Admin (SILENT: zero read receipt or unread count side effects)
   const fetchAuditMessages = useCallback(
     async (convId: string, showLoading = false) => {
+      messagesAbortRef.current?.abort();
+      const controller = new AbortController();
+      messagesAbortRef.current = controller;
+
       if (showLoading) setIsLoadingMessages(true);
       try {
-        const res = await fetch(`/api/chat/admin/conversations/${convId}/messages?limit=100`);
+        const res = await fetch(
+          `/api/chat/admin/conversations/${convId}/messages?limit=100`,
+          { signal: controller.signal }
+        );
         const data = await res.json();
+        if (controller.signal.aborted) return;
+
         if (data.success && data.messages) {
-          setMessages(data.messages);
+          const incoming: MessageItem[] = data.messages;
+          setMessages((prev) =>
+            JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming
+          );
         }
-      } catch (err) {
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError") return;
         console.error("Error fetching audit messages:", err);
       } finally {
-        if (showLoading) setIsLoadingMessages(false);
+        if (showLoading && !controller.signal.aborted) {
+          setIsLoadingMessages(false);
+        }
       }
     },
     []
@@ -263,9 +313,17 @@ export function ChatClient({
 
   // Fetch conversations list in normal user mode
   const fetchConversations = useCallback(async () => {
+    convsAbortRef.current?.abort();
+    const controller = new AbortController();
+    convsAbortRef.current = controller;
+
     try {
-      const res = await fetch("/api/chat/conversations");
+      const res = await fetch("/api/chat/conversations", {
+        signal: controller.signal,
+      });
       const data = await res.json();
+      if (controller.signal.aborted) return;
+
       if (data.success && data.conversations) {
         const updatedList: ConversationSummary[] = data.conversations;
 
@@ -276,47 +334,72 @@ export function ChatClient({
         }
         prevTotalUnreadRef.current = totalUnread;
 
-        setConversations(updatedList);
-        dispatchTopBarUnread(updatedList);
+        setConversations((prev) => {
+          if (JSON.stringify(prev) === JSON.stringify(updatedList)) {
+            return prev;
+          }
+          dispatchTopBarUnread(updatedList);
+          return updatedList;
+        });
       }
-    } catch (err) {
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "AbortError") return;
       console.error("Error fetching conversations:", err);
     }
   }, [dispatchTopBarUnread]);
 
-  // Fetch audit conversations for Super Admin
-  const fetchAuditConversations = useCallback(async () => {
-    if (!isSuperAdmin) return;
-    setIsLoadingAudit(true);
-    try {
-      const params = new URLSearchParams();
-      if (auditTypeFilter !== "ALL") params.set("chatType", auditTypeFilter);
-      if (auditDepartmentFilter !== "ALL") params.set("department", auditDepartmentFilter);
-      if (auditSearch.trim()) params.set("search", auditSearch.trim());
+  // Fetch audit conversations for Super Admin (showLoading=true only on mode/filter switch, NEVER during silent polling)
+  const fetchAuditConversations = useCallback(
+    async (showLoading = false) => {
+      if (!isSuperAdmin) return;
+      auditConvsAbortRef.current?.abort();
+      const controller = new AbortController();
+      auditConvsAbortRef.current = controller;
 
-      const res = await fetch(`/api/chat/admin/conversations?${params.toString()}`);
-      const data = await res.json();
-      if (data.success && data.conversations) {
-        setAuditConversations(data.conversations);
+      if (showLoading) setIsLoadingAudit(true);
+      try {
+        const params = new URLSearchParams();
+        if (auditTypeFilterRef.current !== "ALL") params.set("chatType", auditTypeFilterRef.current);
+        if (auditDepartmentFilterRef.current !== "ALL") {
+          params.set("department", auditDepartmentFilterRef.current);
+        }
+        if (debouncedAuditSearchRef.current) {
+          params.set("search", debouncedAuditSearchRef.current);
+        }
 
-        // Derive department list dynamically from conversations
-        const depts = Array.from(
-          new Set(
-            (data.conversations as AuditConversationSummary[])
-              .flatMap((c) => c.departments)
-              .filter(Boolean)
-          )
-        ).sort();
-        setDepartmentsList(depts);
+        const res = await fetch(`/api/chat/admin/conversations?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+
+        if (data.success && data.conversations) {
+          const incoming: AuditConversationSummary[] = data.conversations;
+          setAuditConversations((prev) =>
+            JSON.stringify(prev) === JSON.stringify(incoming) ? prev : incoming
+          );
+
+          // Derive department list dynamically from conversations
+          const depts = Array.from(
+            new Set(incoming.flatMap((c) => c.departments).filter(Boolean))
+          ).sort();
+          setDepartmentsList((prev) =>
+            JSON.stringify(prev) === JSON.stringify(depts) ? prev : depts
+          );
+        }
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        console.error("Error fetching audit conversations:", err);
+      } finally {
+        if (showLoading && !controller.signal.aborted) {
+          setIsLoadingAudit(false);
+        }
       }
-    } catch (err) {
-      console.error("Error fetching audit conversations:", err);
-    } finally {
-      setIsLoadingAudit(false);
-    }
-  }, [isSuperAdmin, auditTypeFilter, auditDepartmentFilter, auditSearch]);
+    },
+    [isSuperAdmin]
+  );
 
-  // When activeId changes, load messages based on mode
+  // When activeId or chatMode changes, load messages based on mode (single source of truth)
   useEffect(() => {
     if (activeId) {
       if (chatMode === "ALL_ORG_CHATS") {
@@ -327,6 +410,8 @@ export function ChatClient({
         initialFetchDoneRef.current = false;
         fetchMessages(activeId, true);
         setConversations((prev) => {
+          const target = prev.find((c) => c.id === activeId);
+          if (!target || target.unreadCount === 0) return prev;
           const next = prev.map((c) => (c.id === activeId ? { ...c, unreadCount: 0 } : c));
           dispatchTopBarUnread(next);
           return next;
@@ -338,36 +423,44 @@ export function ChatClient({
         }).catch((err) => console.error("Error marking read:", err));
       }
     } else {
+      messagesAbortRef.current?.abort();
       setMessages([]);
+      setIsLoadingMessages(false);
     }
   }, [activeId, chatMode, fetchMessages, fetchAuditMessages, dispatchTopBarUnread]);
 
-  // When chatMode or audit filters change, reload audit conversations
+  // When chatMode or audit filters change, show loading state only for explicit mode/filter transitions
   useEffect(() => {
     if (chatMode === "ALL_ORG_CHATS") {
-      fetchAuditConversations();
+      fetchAuditConversations(true);
     }
-  }, [chatMode, fetchAuditConversations]);
+  }, [chatMode, auditTypeFilter, auditDepartmentFilter, debouncedAuditSearch, fetchAuditConversations]);
 
-  // Live polling ticker (runs every 3.5 seconds)
+  // Silent background polling ticker (runs every 4.5 seconds without blinking skeletons)
   useEffect(() => {
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
       if (chatModeRef.current === "ALL_ORG_CHATS") {
-        // Silent refresh of audit conversations
-        fetchAuditConversations();
+        fetchAuditConversations(false);
         if (activeIdRef.current) {
           fetchAuditMessages(activeIdRef.current, false);
         }
       } else {
-        // Standard user polling
         fetchConversations();
         if (activeIdRef.current) {
           fetchMessages(activeIdRef.current, false);
         }
       }
-    }, 3500);
+    }, 4500);
 
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      messagesAbortRef.current?.abort();
+      convsAbortRef.current?.abort();
+      auditConvsAbortRef.current?.abort();
+    };
   }, [fetchConversations, fetchMessages, fetchAuditConversations, fetchAuditMessages]);
 
   // Handle switching mode between My Chats and All Org Chats
@@ -493,27 +586,10 @@ export function ChatClient({
     handleCloseChat,
   ]);
 
-  // Handle select conversation
+  // Handle select conversation (activeId/chatMode effect handles message loading + read marking cleanly)
   const handleSelectConversation = (id: string) => {
     setActiveId(id);
     setShowMobileChat(true);
-
-    if (chatMode === "ALL_ORG_CHATS") {
-      fetchAuditMessages(id, true);
-      return;
-    }
-
-    setConversations((prev) => {
-      const next = prev.map((c) => (c.id === id ? { ...c, unreadCount: 0 } : c));
-      dispatchTopBarUnread(next);
-      return next;
-    });
-
-    fetch("/api/chat/read", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId: id }),
-    }).catch((err) => console.error("Error marking read:", err));
   };
 
   // Start 1-on-1 DM

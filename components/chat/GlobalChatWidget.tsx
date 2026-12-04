@@ -88,6 +88,7 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
   const [isMobileViewport, setIsMobileViewport] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const convsAbortRef = useRef<AbortController | null>(null);
 
   const shouldHide = !user || pathname.startsWith("/chat") || !canViewChat;
 
@@ -141,15 +142,25 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
   const fetchConversations = useCallback(
     async (showLoader = false) => {
       if (!user || pathname.startsWith("/chat")) return;
+      convsAbortRef.current?.abort();
+      const controller = new AbortController();
+      convsAbortRef.current = controller;
+
       if (showLoader) setIsLoadingConvs(true);
       try {
-        const res = await fetch("/api/chat/conversations");
+        const res = await fetch("/api/chat/conversations", {
+          signal: controller.signal,
+        });
         const data = await res.json();
+        if (controller.signal.aborted) return;
+
         if (data.success && Array.isArray(data.conversations)) {
           const list: ConversationSummary[] = data.conversations.filter(
             (c: ConversationSummary) => (!c.isAiAgent ? true : isSuperAdmin)
           );
-          setConversations(list);
+          setConversations((prev) =>
+            JSON.stringify(prev) === JSON.stringify(list) ? prev : list
+          );
 
           const totalUnread = list.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
           if (typeof window !== "undefined") {
@@ -158,10 +169,11 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
             );
           }
         }
-      } catch {
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError") return;
         // Silent background poll failure
       } finally {
-        if (showLoader) setIsLoadingConvs(false);
+        if (showLoader && !controller.signal.aborted) setIsLoadingConvs(false);
       }
     },
     [user, pathname, isSuperAdmin]
@@ -170,8 +182,14 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
   useEffect(() => {
     if (shouldHide) return;
     fetchConversations(true);
-    const interval = setInterval(() => fetchConversations(false), 10000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      fetchConversations(false);
+    }, 10000);
+    return () => {
+      clearInterval(interval);
+      convsAbortRef.current?.abort();
+    };
   }, [shouldHide, fetchConversations]);
 
   // Search colleagues to start a fresh 1-on-1 DM when typing in drawer search
@@ -423,11 +441,10 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
                       key={tab}
                       type="button"
                       onClick={() => setFilterTab(tab)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
-                        filterTab === tab
-                          ? "bg-[#F0944D] text-white shadow-xs"
-                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
-                      }`}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${filterTab === tab
+                        ? "bg-[#F0944D] text-white shadow-xs"
+                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+                        }`}
                     >
                       {tab === "ALL" ? "All" : tab === "UNREAD" ? "Unread" : "Groups"}
                     </button>
@@ -475,8 +492,8 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
                       const previewText = conv.lastMessage?.content
                         ? conv.lastMessage.content
                         : conv.lastMessage?.messageType && conv.lastMessage.messageType !== "TEXT"
-                        ? `[${conv.lastMessage.messageType}]`
-                        : conv.subtitle;
+                          ? `[${conv.lastMessage.messageType}]`
+                          : conv.subtitle;
 
                       return (
                         <button
@@ -509,11 +526,10 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between gap-1.5">
                               <span
-                                className={`text-[12.5px] truncate ${
-                                  conv.unreadCount > 0
-                                    ? "font-bold text-slate-950 dark:text-white"
-                                    : "font-semibold text-slate-800 dark:text-slate-200"
-                                }`}
+                                className={`text-[12.5px] truncate ${conv.unreadCount > 0
+                                  ? "font-bold text-slate-950 dark:text-white"
+                                  : "font-semibold text-slate-800 dark:text-slate-200"
+                                  }`}
                               >
                                 {conv.name}
                               </span>
@@ -524,11 +540,10 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
 
                             <div className="flex items-center justify-between gap-1.5 mt-0.5">
                               <p
-                                className={`text-[11px] truncate ${
-                                  conv.unreadCount > 0
-                                    ? "font-medium text-slate-700 dark:text-slate-200"
-                                    : "text-slate-500 dark:text-slate-400"
-                                }`}
+                                className={`text-[11px] truncate ${conv.unreadCount > 0
+                                  ? "font-medium text-slate-700 dark:text-slate-200"
+                                  : "text-slate-500 dark:text-slate-400"
+                                  }`}
                               >
                                 {previewText}
                               </p>

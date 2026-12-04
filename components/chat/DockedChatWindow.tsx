@@ -76,6 +76,11 @@ export function DockedChatWindow({
   const scrollEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const markedReadRef = useRef(false);
+  const minimizedRef = useRef(minimized);
+  minimizedRef.current = minimized;
+  const unreadCountRef = useRef(conversation.unreadCount);
+  unreadCountRef.current = conversation.unreadCount;
+  const messagesAbortRef = useRef<AbortController | null>(null);
 
   const isAiChat = Boolean(conversation.isAiAgent);
 
@@ -94,35 +99,49 @@ export function DockedChatWindow({
 
   const fetchMessages = useCallback(
     async (initial = false) => {
+      messagesAbortRef.current?.abort();
+      const controller = new AbortController();
+      messagesAbortRef.current = controller;
+
       if (initial) setIsLoading(true);
       try {
         const res = await fetch(
-          `/api/chat/messages?conversationId=${encodeURIComponent(conversation.id)}&limit=45`
+          `/api/chat/messages?conversationId=${encodeURIComponent(conversation.id)}&limit=45`,
+          { signal: controller.signal }
         );
         const data = await res.json();
+        if (controller.signal.aborted) return;
+
         if (data.success && Array.isArray(data.messages)) {
-          setMessages(data.messages);
-          if (!minimized && (!markedReadRef.current || conversation.unreadCount > 0)) {
+          setMessages((prev) =>
+            JSON.stringify(prev) === JSON.stringify(data.messages) ? prev : data.messages
+          );
+          if (!minimizedRef.current && (!markedReadRef.current || unreadCountRef.current > 0)) {
             markedReadRef.current = true;
             markAsRead();
           }
         }
-      } catch {
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError") return;
         // Silent background fetch failure
       } finally {
-        if (initial) setIsLoading(false);
+        if (initial && !controller.signal.aborted) setIsLoading(false);
       }
     },
-    [conversation.id, conversation.unreadCount, minimized, markAsRead]
+    [conversation.id, markAsRead]
   );
 
   useEffect(() => {
     fetchMessages(true);
     const interval = setInterval(() => {
-      if (!minimized) fetchMessages(false);
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (!minimizedRef.current) fetchMessages(false);
     }, 5000);
-    return () => clearInterval(interval);
-  }, [fetchMessages, minimized]);
+    return () => {
+      clearInterval(interval);
+      messagesAbortRef.current?.abort();
+    };
+  }, [fetchMessages]);
 
   useEffect(() => {
     if (!minimized) {
