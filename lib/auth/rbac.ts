@@ -1,6 +1,9 @@
 import { db } from "@/lib/db";
 import { Role, SystemRole } from "@prisma/client";
 import { AuthUser } from "@/lib/auth/session";
+import { isSuperAdminUser, resolveEffectiveLegacyRole } from "@/lib/auth/role-utils";
+
+export { isSuperAdminUser, resolveEffectiveLegacyRole } from "@/lib/auth/role-utils";
 
 export { DEPARTMENTS, type Department, isValidDepartment } from "@/lib/constants/departments";
 
@@ -231,14 +234,14 @@ export async function getScopeFilter(
     },
   });
 
-  const role = employee?.role || user.role;
   const systemRole = employee?.systemRole || user.systemRole || SystemRole.TEAM_MEMBER;
   const dept = (employee?.department || user.department || "").trim();
+  const role = resolveEffectiveLegacyRole(employee?.role || user.role, systemRole, dept);
   const deptLower = dept.toLowerCase();
   const isItDept = isItDepartment(dept);
 
-  const isSuperAdmin = role === Role.Admin || systemRole === SystemRole.SUPER_ADMIN;
-  const isAdmin = isSuperAdmin || systemRole === SystemRole.ADMIN;
+  const isSuperAdmin = isSuperAdminUser({ role, systemRole, department: dept });
+  const isAdmin = isSuperAdmin || (systemRole === SystemRole.ADMIN && !isItDept);
   const isHrDept = deptLower === "hr" || deptLower.includes("human resource");
   const isHrAdmin =
     isAdmin ||
@@ -688,15 +691,14 @@ export function canAccessModule(
   }
 
   const user = userOrRole as AuthUser;
-  const role = user.role;
   const systemRole = user.systemRole;
   const dept = (user.department || "").toLowerCase();
+  const role = resolveEffectiveLegacyRole(user.role, systemRole, user.department);
 
-  // Super Admin & Admin have unrestricted access to all products
+  // Super Admin & Admin have unrestricted access to all products (never IT non-admin)
   if (
-    role === Role.Admin ||
-    systemRole === SystemRole.SUPER_ADMIN ||
-    systemRole === SystemRole.ADMIN
+    isSuperAdminUser({ role, systemRole, department: user.department }) ||
+    (systemRole === SystemRole.ADMIN && !isItDepartment(user.department))
   ) {
     return true;
   }
@@ -747,9 +749,7 @@ export function canAccessModule(
 export function canCreateEmployee(user: AuthUser | null): boolean {
   if (!user || !user.id) return false;
 
-  const isSuperAdmin =
-    user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
-  if (isSuperAdmin) return true;
+  if (isSuperAdminUser(user)) return true;
 
   const isHrAdmin = user.systemRole === SystemRole.HR_ADMIN;
   if (isHrAdmin) return true;
@@ -769,9 +769,8 @@ export function isHrAdminRole(user: AuthUser | null): boolean {
   if (!user || !user.id) return false;
 
   const isSuperOrAdmin =
-    user.role === Role.Admin ||
-    user.systemRole === SystemRole.SUPER_ADMIN ||
-    user.systemRole === SystemRole.ADMIN;
+    isSuperAdminUser(user) ||
+    (user.systemRole === SystemRole.ADMIN && !isItDepartment(user.department));
   if (isSuperOrAdmin) return true;
 
   const isHrAdmin = user.systemRole === SystemRole.HR_ADMIN;

@@ -2,6 +2,7 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import {
   Role,
   SystemRole,
@@ -448,8 +449,7 @@ export async function getSuperAdminBentoData(params?: {
     throw new Error("Unauthorized: Super Admin access required.");
   }
 
-  const isSuperAdmin =
-    user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
+  const isSuperAdmin = isSuperAdminUser(user);
   if (!isSuperAdmin) {
     throw new Error("Forbidden: Super Admin access required.");
   }

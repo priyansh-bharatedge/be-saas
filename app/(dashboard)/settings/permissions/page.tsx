@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { Role, SystemRole } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
+import { isSuperAdminUser } from "@/lib/auth/rbac";
 import { PermissionsManagerClient } from "@/components/admin/PermissionsManagerClient";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export default async function PermissionsManagerPage() {
     redirect("/login");
   }
 
-  const isSuperAdmin = user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
+  const isSuperAdmin = isSuperAdminUser(user);
   if (!isSuperAdmin) {
     redirect("/portal");
   }

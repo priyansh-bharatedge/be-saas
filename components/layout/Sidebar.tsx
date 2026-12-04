@@ -42,6 +42,7 @@ import { logoutAction } from "@/lib/auth/actions";
 import { UserProfilePhotoModal } from "@/components/profile/UserProfilePhotoModal";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { PermissionProduct } from "@/lib/auth/permission-defaults";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 
 interface SidebarProps {
   user?: AuthUser | null;
@@ -125,10 +126,7 @@ export function Sidebar({ user }: SidebarProps) {
   const userDept = (user?.department || "").toLowerCase();
   const isItDept = userDept.split(/[^a-z0-9]+/).filter(Boolean).includes("it");
   const isSalesDepartment = userDept.includes("sales");
-  const isSuperAdmin =
-    user?.role === "Admin" ||
-    user?.systemRole === "SUPER_ADMIN" ||
-    (user as any)?.isSuperAdmin === true;
+  const isSuperAdmin = isSuperAdminUser(user as any);
   const canViewHierarchy =
     isSuperAdmin ||
     user?.systemRole === "ADMIN" ||

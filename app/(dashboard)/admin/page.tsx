@@ -5,6 +5,7 @@ import { getSuperAdminHierarchyData } from "@/lib/actions/super-admin-hierarchy"
 import { getSuperAdminBentoData } from "@/lib/actions/super-admin-bento";
 import { UnifiedSuperAdminDashboard } from "@/components/admin/UnifiedSuperAdminDashboard";
 import { Role, SystemRole } from "@prisma/client";
+import { isSuperAdminUser } from "@/lib/auth/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -31,9 +32,7 @@ export default async function SuperAdminDashboardPage({
     redirect("/login");
   }
 
-  const isSuperAdmin =
-    user.role === Role.Admin ||
-    user.systemRole === SystemRole.SUPER_ADMIN;
+  const isSuperAdmin = isSuperAdminUser(user);
 
   if (!isSuperAdmin) {
     // Non-Super Admin roles are strictly blocked

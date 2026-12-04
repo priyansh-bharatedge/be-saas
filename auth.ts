@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import bcrypt from "bcryptjs";
 import { Role, SystemRole } from "@prisma/client";
 import type { DefaultSession } from "next-auth";
+import { resolveEffectiveLegacyRole } from "@/lib/auth/role-utils";
 
 declare module "next-auth" {
   interface User {
@@ -112,7 +113,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             id: employee.id,
             email: employee.workEmail,
             name: `${employee.firstName} ${employee.lastName}`.trim(),
-            role: employee.role,
+            role: resolveEffectiveLegacyRole(employee.role, employee.systemRole, employee.department),
             systemRole: employee.systemRole,
             department: employee.department,
             teamLeaderId: employee.teamLeaderId,
@@ -139,7 +140,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             id: employee.id,
             email: employee.workEmail,
             name: `${employee.firstName} ${employee.lastName}`.trim(),
-            role: employee.role,
+            role: resolveEffectiveLegacyRole(employee.role, employee.systemRole, employee.department),
             systemRole: employee.systemRole,
             department: employee.department,
             teamLeaderId: employee.teamLeaderId,
@@ -154,7 +155,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     async jwt({ token, user, trigger, session }) {
       if (user) {
         token.id = user.id;
-        token.role = user.role;
+        token.role = resolveEffectiveLegacyRole(user.role, user.systemRole, user.department);
         token.systemRole = user.systemRole;
         token.department = user.department;
         token.teamLeaderId = user.teamLeaderId;
@@ -184,7 +185,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             });
             if (emp) {
               token.id = emp.id;
-              token.role = emp.role;
+              token.role = resolveEffectiveLegacyRole(emp.role, emp.systemRole, emp.department);
               token.systemRole = emp.systemRole;
               token.department = emp.department;
               token.teamLeaderId = emp.teamLeaderId;
@@ -201,9 +202,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     session({ session, token }) {
       if (session.user) {
         session.user.id = (token.id as string) || (token.sub as string) || "";
-        session.user.role = token.role as Role;
         session.user.systemRole = token.systemRole as SystemRole;
         session.user.department = token.department as string;
+        session.user.role = resolveEffectiveLegacyRole(
+          token.role as Role,
+          token.systemRole as SystemRole,
+          token.department as string
+        );
         session.user.teamLeaderId = (token.teamLeaderId as string) || null;
         session.user.reportingManagerId = (token.reportingManagerId as string) || null;
         session.user.isPasswordSet = (token.isPasswordSet as boolean) ?? false;

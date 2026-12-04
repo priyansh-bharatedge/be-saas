@@ -8,6 +8,7 @@ import {
   SystemRole,
 } from "@prisma/client";
 import { AuthUser } from "@/lib/auth/session";
+import { isItDepartmentName, isSuperAdminUser } from "@/lib/auth/role-utils";
 import { getBranchKey } from "@/lib/constants/branches";
 import { getIstComponents } from "@/lib/hrms/attendance-rules";
 
@@ -647,9 +648,8 @@ export function canManageFunnelWorkspace(
   const title = `${user.jobTitle || ""} ${designation || ""}`.toLowerCase();
 
   const isSuperAdmin =
-    user.role === Role.Admin ||
-    user.systemRole === SystemRole.SUPER_ADMIN ||
-    user.systemRole === SystemRole.ADMIN;
+    isSuperAdminUser(user) ||
+    (user.systemRole === SystemRole.ADMIN && !isItDepartmentName(user.department));
   const isSalesHod =
     (dept.includes("sales") || dept.includes("marketing") || dept.includes("lead") || dept.includes("crm")) &&
     user.systemRole === SystemRole.HOD;

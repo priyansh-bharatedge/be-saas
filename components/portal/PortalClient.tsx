@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AuthUser } from "@/lib/auth/session";
 import { canAccessModule, ModuleCode } from "@/lib/auth/rbac";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { logoutAction } from "@/lib/auth/actions";
 import {
   Building2,
@@ -35,8 +36,7 @@ export function PortalClient({ initialUser }: PortalClientProps) {
   const crmAllowed = canAccessModule(user, "crm");
   const hrmsAllowed = canAccessModule(user, "hrms");
   const supportAllowed = canAccessModule(user, "support");
-  const isAdminOrSuperAdmin =
-    user.role === "Admin" || user.systemRole === "SUPER_ADMIN";
+  const isAdminOrSuperAdmin = isSuperAdminUser(user);
 
   const gateways = [
     {

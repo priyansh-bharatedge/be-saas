@@ -1,14 +1,15 @@
 import { Role, SystemRole } from "@prisma/client";
 import type { AuthUser } from "@/lib/auth/session";
 import { z } from "zod";
+import { isItDepartmentName, isSuperAdminUser } from "@/lib/auth/role-utils";
 
 /**
  * Checks whether a user can permanently delete employee records.
- * Strictly limited to SUPER_ADMIN, Role.Admin, HR_ADMIN, and HR HOD.
+ * Strictly limited to SUPER_ADMIN, HR_ADMIN, and HR HOD.
  */
 export function canDeleteEmployeeRecord(user: AuthUser | null): boolean {
   if (!user || !user.id) return false;
-  if (user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN) {
+  if (isSuperAdminUser(user)) {
     return true;
   }
   if (user.systemRole === SystemRole.HR_ADMIN) {
@@ -28,9 +29,8 @@ export function canDeleteEmployeeRecord(user: AuthUser | null): boolean {
 export function canManageHrEmployeeFields(user: AuthUser | null): boolean {
   if (!user || !user.id) return false;
   if (
-    user.role === Role.Admin ||
-    user.systemRole === SystemRole.SUPER_ADMIN ||
-    user.systemRole === SystemRole.ADMIN ||
+    isSuperAdminUser(user) ||
+    (user.systemRole === SystemRole.ADMIN && !isItDepartmentName(user.department)) ||
     user.systemRole === SystemRole.HR_ADMIN
   ) {
     return true;

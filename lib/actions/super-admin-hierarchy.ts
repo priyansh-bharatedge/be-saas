@@ -2,6 +2,7 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import {
   Role,
   SystemRole,
@@ -263,9 +264,7 @@ export async function getSuperAdminHierarchyData(params?: {
     throw new Error("Unauthorized: Authentication required.");
   }
 
-  const isSuperAdmin =
-    currentUser.role === Role.Admin ||
-    currentUser.systemRole === SystemRole.SUPER_ADMIN;
+  const isSuperAdmin = isSuperAdminUser(currentUser);
 
   if (!isSuperAdmin) {
     throw new Error("Forbidden: Strict Super Admin access required.");

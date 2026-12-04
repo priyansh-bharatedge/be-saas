@@ -1053,7 +1053,7 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
           m.systemRole === SystemRole.HOD ||
           m.systemRole === SystemRole.HR_ADMIN ||
           m.systemRole === SystemRole.ADMIN ||
-          m.role === Role.Admin
+          m.systemRole === SystemRole.SUPER_ADMIN
       );
 
       // Identify TLs

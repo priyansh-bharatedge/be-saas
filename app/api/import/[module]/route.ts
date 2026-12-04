@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { checkPermission } from "@/lib/auth/rbac";
+import { checkPermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
 import { standardizeBranchLabel } from "@/lib/constants/branches";
@@ -66,8 +66,7 @@ export async function POST(
       );
     }
 
-    const isSuperAdmin =
-      user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN;
+    const isSuperAdmin = isSuperAdminUser(user);
     const isHrAdmin =
       isSuperAdmin ||
       user.systemRole === SystemRole.ADMIN ||

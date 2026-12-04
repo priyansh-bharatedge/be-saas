@@ -9,12 +9,9 @@ import {
   PERMISSION_CATALOG,
 } from "@/lib/auth/permission-defaults";
 import { normalizeOverrideDepartment } from "@/lib/auth/permissions";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 
 export const dynamic = "force-dynamic";
-
-function isSuperAdminUser(user: { role?: Role; systemRole?: SystemRole } | null): boolean {
-  return Boolean(user && (user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN));
-}
 
 const roleOverrideItemSchema = z.object({
   product: z.enum(["CRM", "HRMS", "SUPPORT", "CHAT"]),

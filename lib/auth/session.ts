@@ -1,6 +1,7 @@
 import { auth } from "@/auth";
 import { Role, SystemRole } from "@prisma/client";
 import { db } from "@/lib/db";
+import { resolveEffectiveLegacyRole } from "@/lib/auth/role-utils";
 
 export interface AuthUser {
   id: string;
@@ -32,16 +33,24 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
         ? `${employee.firstName} ${employee.lastName}`.trim()
         : session.user.name || session.user.email.split("@")[0];
 
+      const effectiveSystemRole = employee?.systemRole || session.user.systemRole;
+      const effectiveDept = employee?.department || session.user.department || undefined;
+      const effectiveRole = resolveEffectiveLegacyRole(
+        employee?.role || (session.user as { role: Role }).role || Role.HRMS,
+        effectiveSystemRole,
+        effectiveDept
+      );
+
       return {
         id: employee?.id || session.user.id || "",
         email: session.user.email,
         name: fullName,
-        role: employee?.role || (session.user as { role: Role }).role || Role.HRMS,
-        systemRole: employee?.systemRole || session.user.systemRole,
+        role: effectiveRole,
+        systemRole: effectiveSystemRole,
         jobTitle: employee?.designation || employee?.jobTitle || undefined,
         avatarUrl: employee?.avatarUrl ?? undefined,
         employeeId: employee?.employeeId,
-        department: employee?.department || session.user.department || undefined,
+        department: effectiveDept,
         teamLeaderId: employee?.teamLeaderId || session.user.teamLeaderId || null,
         reportingManagerId: employee?.reportingManagerId || session.user.reportingManagerId || null,
         isPasswordSet: employee?.isPasswordSet ?? (session.user as any).isPasswordSet ?? false,

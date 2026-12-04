@@ -8,12 +8,9 @@ import {
   isSuperAdminOnlyCapability,
 } from "@/lib/auth/permission-defaults";
 import { resolveUserPermissions } from "@/lib/auth/permissions";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 
 export const dynamic = "force-dynamic";
-
-function isSuperAdminUser(user: { role?: Role; systemRole?: SystemRole } | null): boolean {
-  return Boolean(user && (user.role === Role.Admin || user.systemRole === SystemRole.SUPER_ADMIN));
-}
 
 const userOverrideItemSchema = z.object({
   product: z.enum(["CRM", "HRMS", "SUPPORT", "CHAT"]),
@@ -55,14 +52,14 @@ export async function GET(req: NextRequest) {
           status: { not: "TERMINATED" },
           ...(q
             ? {
-                OR: [
-                  { firstName: { contains: q, mode: "insensitive" } },
-                  { lastName: { contains: q, mode: "insensitive" } },
-                  { workEmail: { contains: q, mode: "insensitive" } },
-                  { employeeId: { contains: q, mode: "insensitive" } },
-                  { department: { contains: q, mode: "insensitive" } },
-                ],
-              }
+              OR: [
+                { firstName: { contains: q, mode: "insensitive" } },
+                { lastName: { contains: q, mode: "insensitive" } },
+                { workEmail: { contains: q, mode: "insensitive" } },
+                { employeeId: { contains: q, mode: "insensitive" } },
+                { department: { contains: q, mode: "insensitive" } },
+              ],
+            }
             : {}),
         },
         select: {
@@ -248,15 +245,15 @@ export async function PUT(req: NextRequest) {
             actionSummary: `Updated custom permissions for ${target.firstName} ${target.lastName} on ${item.product}:${item.moduleKey}`,
             previousState: prev
               ? {
-                  canView: prev.canView,
-                  canCreate: prev.canCreate,
-                  canEdit: prev.canEdit,
-                  canDelete: prev.canDelete,
-                  canApprove: prev.canApprove,
-                  canImport: prev.canImport,
-                  canExport: prev.canExport,
-                  dataScope: prev.dataScope,
-                }
+                canView: prev.canView,
+                canCreate: prev.canCreate,
+                canEdit: prev.canEdit,
+                canDelete: prev.canDelete,
+                canApprove: prev.canApprove,
+                canImport: prev.canImport,
+                canExport: prev.canExport,
+                dataScope: prev.dataScope,
+              }
               : undefined,
             newState: {
               canView: nextCanView,

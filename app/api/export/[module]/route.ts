@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter, checkPermission } from "@/lib/auth/rbac";
+import { getScopeFilter, checkPermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
 import * as XLSX from "xlsx";
@@ -47,7 +47,7 @@ export async function POST(
     const permProduct = config.domain === "hrms" ? "HRMS" : "CRM";
     const permModuleKey = moduleKey === "payments" ? "payment_records" : moduleKey;
     const permCheck = await checkPermission(user, permProduct, permModuleKey, "canExport");
-    if (!permCheck.allowed && user.role !== "Admin" && user.systemRole !== "SUPER_ADMIN") {
+    if (!permCheck.allowed && !isSuperAdminUser(user)) {
       return NextResponse.json(
         { error: `Forbidden: You do not have export permission for ${moduleKey}.` },
         { status: 403 }

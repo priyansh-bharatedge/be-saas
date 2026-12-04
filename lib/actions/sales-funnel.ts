@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requirePermission, isSuperAdminUser, isItDepartment } from "@/lib/auth/rbac";
 import {
   FunnelColumnFieldType,
   Prisma,
@@ -450,9 +450,8 @@ export async function getSalesFunnelWorkspaceAction(params?: {
 
     const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
     const isSuperAdmin =
-      user.role === Role.Admin ||
-      user.systemRole === SystemRole.SUPER_ADMIN ||
-      user.systemRole === SystemRole.ADMIN;
+      isSuperAdminUser(user) ||
+      (user.systemRole === SystemRole.ADMIN && !isItDepartment(user.department));
     const isLeadHandlerOrMarketing =
       /lead\s*handler|leads\s*handler|marketing/i.test(
         `${user.jobTitle || ""} ${currentEmp?.designation || ""}`
@@ -1153,9 +1152,8 @@ export async function updateFunnelEntryAction(raw: {
     const currentEmp = allEmployees.find((e) => e.id === user.id);
     const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
     const isSuperAdmin =
-      user.role === Role.Admin ||
-      user.systemRole === SystemRole.SUPER_ADMIN ||
-      user.systemRole === SystemRole.ADMIN;
+      isSuperAdminUser(user) ||
+      (user.systemRole === SystemRole.ADMIN && !isItDepartment(user.department));
     const isSalesHod = currentEmp ? isSalesHodEmployee(currentEmp) : false;
     const isBmSameBranch =
       currentEmp &&

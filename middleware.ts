@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { Role } from "@prisma/client";
 import { canAccessModule } from "@/lib/auth/rbac";
+import { isSuperAdminUser, resolveEffectiveLegacyRole } from "@/lib/auth/role-utils";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -85,7 +86,11 @@ export async function middleware(request: NextRequest) {
 
   // If already set password and visits /set-password, redirect to respective landing page
   if (isAuthenticated && pathname === "/set-password" && token?.isPasswordSet !== false) {
-    const isSuperAdmin = token?.role === Role.Admin || token?.systemRole === "SUPER_ADMIN";
+    const isSuperAdmin = isSuperAdminUser({
+      role: token?.role as Role,
+      systemRole: token?.systemRole as string,
+      department: token?.department as string,
+    });
     return NextResponse.redirect(new URL(isSuperAdmin ? "/admin" : "/portal", request.url));
   }
 
@@ -130,16 +135,21 @@ export async function middleware(request: NextRequest) {
 
   // Strict Role-Based Access Control (RBAC) Route Guards:
   if (isAuthenticated && token) {
+    const effectiveRole = resolveEffectiveLegacyRole(
+      token.role as Role,
+      token.systemRole as string,
+      token.department as string
+    );
     const authUser: any = {
       id: token.id,
-      role: token.role,
+      role: effectiveRole,
       systemRole: token.systemRole,
       department: token.department,
     };
 
     if (
       (pathname.startsWith("/admin") || pathname.startsWith("/settings/permissions")) &&
-      !(token.role === Role.Admin || token.systemRole === "SUPER_ADMIN")
+      !isSuperAdminUser(authUser)
     ) {
       const portalUrl = new URL("/portal", request.url);
       portalUrl.searchParams.set("denied", "admin");

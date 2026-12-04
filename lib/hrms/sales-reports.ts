@@ -2,6 +2,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { Role, SystemRole } from "@prisma/client";
 import { AuthUser } from "@/lib/auth/session";
+import { isItDepartmentName, isSuperAdminUser } from "@/lib/auth/role-utils";
 import { getIstComponents } from "@/lib/hrms/attendance-rules";
 
 export const salesCallRowSchema = z.object({
@@ -90,9 +91,8 @@ export function canImportSalesReports(
   const title = `${user.jobTitle || ""} ${employeeDesignation || ""}`.toLowerCase();
 
   const isSuperAdmin =
-    user.role === Role.Admin ||
-    user.systemRole === SystemRole.SUPER_ADMIN ||
-    user.systemRole === SystemRole.ADMIN;
+    isSuperAdminUser(user) ||
+    (user.systemRole === SystemRole.ADMIN && !isItDepartmentName(user.department));
   const isHrAdmin = user.systemRole === SystemRole.HR_ADMIN || dept.includes("hr");
   const isSalesHod =
     (dept.includes("sales") || dept.includes("crm") || dept.includes("lead") || dept.includes("marketing")) &&

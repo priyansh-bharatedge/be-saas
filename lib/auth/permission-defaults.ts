@@ -1,4 +1,5 @@
 import { PermissionDataScope, Role, SystemRole } from "@prisma/client";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 
 export type PermissionProduct = "CRM" | "HRMS" | "SUPPORT" | "CHAT";
 export type PermissionAction =
@@ -158,9 +159,15 @@ export function getDefaultModulePermission(
   moduleKey: string,
   legacyRole?: Role
 ): ModulePermissionState {
+  const isCanonicalSuperAdmin = isSuperAdminUser({
+    role: legacyRole,
+    systemRole,
+    department,
+  });
+
   // Immutable security floor
   if (isSuperAdminOnlyCapability(product, moduleKey)) {
-    return legacyRole === Role.Admin || systemRole === SystemRole.SUPER_ADMIN
+    return isCanonicalSuperAdmin
       ? { ...FULL_ALL }
       : {
           canView: false,
@@ -175,7 +182,7 @@ export function getDefaultModulePermission(
   }
 
   // SUPER_ADMIN: Full unrestricted access everywhere
-  if (legacyRole === Role.Admin || systemRole === SystemRole.SUPER_ADMIN) {
+  if (isCanonicalSuperAdmin) {
     return { ...FULL_ALL };
   }
 

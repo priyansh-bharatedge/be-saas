@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
+import { isSuperAdminUser } from "@/lib/auth/rbac";
 import { getSuperAdminHierarchyData } from "@/lib/actions/super-admin-hierarchy";
 import { Role, SystemRole } from "@prisma/client";
 
@@ -12,9 +13,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const isSuperAdmin =
-      user.role === Role.Admin ||
-      user.systemRole === SystemRole.SUPER_ADMIN;
+    const isSuperAdmin = isSuperAdminUser(user);
 
     if (!isSuperAdmin) {
       return NextResponse.json(

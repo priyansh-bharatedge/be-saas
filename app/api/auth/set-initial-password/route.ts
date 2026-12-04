@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import bcrypt from "bcryptjs";
 import { encryptPassword } from "@/lib/security/encryption";
 import { Role, SystemRole } from "@prisma/client";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -78,9 +79,7 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const isSuperAdmin =
-      employee.role === Role.Admin ||
-      employee.systemRole === SystemRole.SUPER_ADMIN;
+    const isSuperAdmin = isSuperAdminUser(employee);
     const redirectTo = isSuperAdmin ? "/admin" : "/portal";
 
     return NextResponse.json({

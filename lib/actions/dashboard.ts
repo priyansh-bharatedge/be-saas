@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { requirePermission } from "@/lib/auth/permissions";
 import {
   salesTargetSchema,
@@ -29,6 +30,7 @@ import {
 import { getAggregatedSalesCallStats } from "@/lib/hrms/sales-reports";
 import {
   computeEmployeePeriodTarget,
+  enumerateMonthsBetween,
   ExecutiveDateRange,
   extractDealNumbers,
   formatIstDateStr,
@@ -70,9 +72,7 @@ export async function upsertSalesTargetAction(
     const userDept = (user.department || "").toLowerCase();
     const canSetTargets =
       scope.canManageAll ||
-      user.role === Role.Admin ||
-      (user.systemRole as any) === "SUPER_ADMIN" ||
-      (user.systemRole as any) === "ADMIN" ||
+      isSuperAdminUser(user) ||
       (userDept.includes("sales") && (user.systemRole as any) === "HOD");
 
     if (!canSetTargets) {
@@ -203,7 +203,7 @@ export async function getDashboardDataAction(params?: {
     const isSalesTm = isSalesDept && !isSalesHod && !isSalesTl;
 
     const scopedSet = allowedEmployeeIds ? new Set(allowedEmployeeIds) : null;
-    const monthPairs = bounds.monthsInRange;
+    const monthPairs = enumerateMonthsBetween(bounds.startDateStr, bounds.endDateStr);
     const callDaysInPeriod = Math.max(
       1,
       Math.round((bounds.endDate.getTime() - bounds.startDate.getTime()) / (24 * 60 * 60 * 1000)) + 1
@@ -296,11 +296,11 @@ export async function getDashboardDataAction(params?: {
           createdAt: { gte: bounds.startDate, lte: bounds.endDate },
           ...(allowedEmployeeIds
             ? {
-                OR: [
-                  { assignedEmployeeId: { in: allowedEmployeeIds } },
-                  { createdById: { in: allowedEmployeeIds } },
-                ],
-              }
+              OR: [
+                { assignedEmployeeId: { in: allowedEmployeeIds } },
+                { createdById: { in: allowedEmployeeIds } },
+              ],
+            }
             : {}),
         },
         select: { id: true, status: true },
@@ -412,8 +412,8 @@ export async function getDashboardDataAction(params?: {
         targetAmount > 0
           ? Math.min(200, (achievedAmount / targetAmount) * 100)
           : achievedAmount > 0
-          ? 100
-          : 0;
+            ? 100
+            : 0;
 
       const callStats = callStatsMap.get(bdmId) || {
         dailyCalls: 0,
@@ -520,8 +520,8 @@ export async function getDashboardDataAction(params?: {
         result.targetAmount > 0
           ? Math.round((result.achievedAmount / result.targetAmount) * 1000) / 10
           : result.achievedAmount > 0
-          ? 100
-          : 0;
+            ? 100
+            : 0;
       result.talkTimeHours = Math.round(((result.monthlyTalkTimeMinutes || 0) / 60) * 10) / 10;
       result.avgDailyTalkTimeMinutes =
         Math.round(((result.monthlyTalkTimeMinutes || 0) / callDaysInPeriod) * 10) / 10;
@@ -579,8 +579,8 @@ export async function getDashboardDataAction(params?: {
 
     const scopedDeals = scopedSet
       ? allDeals.filter((d) =>
-          getDealOwnerShares(d).some((s) => scopedSet.has(s.employeeId))
-        )
+        getDealOwnerShares(d).some((s) => scopedSet.has(s.employeeId))
+      )
       : allDeals;
 
     const topServices = buildSalesTopServices({
@@ -644,10 +644,10 @@ export async function getDashboardDataAction(params?: {
     const scopedAccountsPayments =
       scopedSet && (scopeInfo.mode === "OWN" || scopeInfo.mode === "TEAM")
         ? allPayments.filter(
-            (p) =>
-              (p.recordedById && scopedSet.has(p.recordedById)) ||
-              (p.verifiedById && scopedSet.has(p.verifiedById))
-          )
+          (p) =>
+            (p.recordedById && scopedSet.has(p.recordedById)) ||
+            (p.verifiedById && scopedSet.has(p.verifiedById))
+        )
         : allPayments;
 
     const totalDealsRevenue = scopedAccountsDeals.reduce(
@@ -793,10 +793,10 @@ export async function getDashboardDataAction(params?: {
     // 3. LEGAL DASHBOARD COMPUTATION
     const scopedNameSet = scopedSet
       ? new Set(
-          allEmployees
-            .filter((e) => scopedSet.has(e.id))
-            .map((e) => `${e.firstName} ${e.lastName}`.trim().toLowerCase())
-        )
+        allEmployees
+          .filter((e) => scopedSet.has(e.id))
+          .map((e) => `${e.firstName} ${e.lastName}`.trim().toLowerCase())
+      )
       : null;
 
     const legalUniverse = allDeals.filter((d) => {
@@ -854,9 +854,9 @@ export async function getDashboardDataAction(params?: {
     const avgTurnaroundDays =
       turnaroundDurations.length > 0
         ? Math.round(
-            (turnaroundDurations.reduce((a, b) => a + b, 0) / turnaroundDurations.length) *
-              10
-          ) / 10
+          (turnaroundDurations.reduce((a, b) => a + b, 0) / turnaroundDurations.length) *
+          10
+        ) / 10
         : 0;
 
     const recentLegalDeals = legalUniverse.slice(0, 15).map((d) => ({
@@ -896,25 +896,25 @@ export async function getDashboardDataAction(params?: {
       scopeInfo.mode === "OWN" || scopeInfo.mode === "TEAM"
         ? operationsData.allHandledFiles
         : allOperations.map((op) => ({
-            id: op.id,
-            operationNumber: op.operationNumber,
-            dealId: op.dealId,
-            dealNumber: op.deal?.dealNumber || "DEAL",
-            companyName: op.deal?.companyName || "Client Company",
-            serviceName: op.serviceName,
-            teamType: normalizeTeamType(op.teamType),
-            stage: op.stage,
-            internalStage: op.internalStage,
-            status: op.status,
-            assignedTlName: op.assignedTl
-              ? `${op.assignedTl.firstName} ${op.assignedTl.lastName}`.trim()
-              : null,
-            assignedTmName: op.assignedTm
-              ? `${op.assignedTm.firstName} ${op.assignedTm.lastName}`.trim()
-              : null,
-            qualityScore: op.qualityScore,
-            updatedAt: op.updatedAt.toISOString(),
-          }));
+          id: op.id,
+          operationNumber: op.operationNumber,
+          dealId: op.dealId,
+          dealNumber: op.deal?.dealNumber || "DEAL",
+          companyName: op.deal?.companyName || "Client Company",
+          serviceName: op.serviceName,
+          teamType: normalizeTeamType(op.teamType),
+          stage: op.stage,
+          internalStage: op.internalStage,
+          status: op.status,
+          assignedTlName: op.assignedTl
+            ? `${op.assignedTl.firstName} ${op.assignedTl.lastName}`.trim()
+            : null,
+          assignedTmName: op.assignedTm
+            ? `${op.assignedTm.firstName} ${op.assignedTm.lastName}`.trim()
+            : null,
+          qualityScore: op.qualityScore,
+          updatedAt: op.updatedAt.toISOString(),
+        }));
 
     const qualityFiles = scopedOpsForQuality.filter(
       (op) =>
@@ -934,10 +934,10 @@ export async function getDashboardDataAction(params?: {
     const averageScore =
       scoredOperations.length > 0
         ? Math.round(
-            (scoredOperations.reduce((acc, op) => acc + (op.qualityScore || 0), 0) /
-              scoredOperations.length) *
-              10
-          ) / 10
+          (scoredOperations.reduce((acc, op) => acc + (op.qualityScore || 0), 0) /
+            scoredOperations.length) *
+          10
+        ) / 10
         : 0;
     const highQualityCount = qualityFiles.filter((op) => (op.qualityScore || 0) >= 80).length;
     const returnedForRevisionCount = qualityFiles.filter((op) => op.status === "REJECTED").length;
@@ -1029,12 +1029,12 @@ export async function getDashboardDataAction(params?: {
           scopedSummary:
             scopeInfo.mode === "OWN"
               ? allBdmPerformance.find(
-                  (b) =>
-                    b.bdmId ===
-                    (scopeInfo.selectedEmployeeId !== "ALL"
-                      ? scopeInfo.selectedEmployeeId
-                      : user.id)
-                )?.metrics || personalMetrics
+                (b) =>
+                  b.bdmId ===
+                  (scopeInfo.selectedEmployeeId !== "ALL"
+                    ? scopeInfo.selectedEmployeeId
+                    : user.id)
+              )?.metrics || personalMetrics
               : orgSummary,
           topServices,
           pipeline: salesPipeline,

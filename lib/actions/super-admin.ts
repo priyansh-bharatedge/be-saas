@@ -2,6 +2,7 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import {
   Role,
   SystemRole,
@@ -293,9 +294,7 @@ export async function assertSuperAdmin() {
     throw new Error("UNAUTHORIZED");
   }
 
-  const isSuperAdmin =
-    user.role === Role.Admin ||
-    user.systemRole === SystemRole.SUPER_ADMIN;
+  const isSuperAdmin = isSuperAdminUser(user);
 
   if (!isSuperAdmin) {
     throw new Error("FORBIDDEN");

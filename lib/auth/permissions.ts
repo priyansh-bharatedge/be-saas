@@ -1,6 +1,7 @@
 import { PermissionDataScope, Role, SystemRole } from "@prisma/client";
 import type { AuthUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
+import { isSuperAdminUser, resolveEffectiveLegacyRole } from "@/lib/auth/role-utils";
 import {
   getDefaultModulePermission,
   isSuperAdminOnlyCapability,
@@ -123,11 +124,18 @@ export async function resolveUserPermissions(
       })
     : null;
 
-  const effectiveRole = freshEmployee?.role || user.role;
   const systemRole = freshEmployee?.systemRole || user.systemRole || SystemRole.TEAM_MEMBER;
   const department = freshEmployee?.department ?? user.department ?? "";
-  const isSuperAdmin =
-    effectiveRole === Role.Admin || systemRole === SystemRole.SUPER_ADMIN;
+  const effectiveRole = resolveEffectiveLegacyRole(
+    freshEmployee?.role || user.role,
+    systemRole,
+    department
+  );
+  const isSuperAdmin = isSuperAdminUser({
+    role: effectiveRole,
+    systemRole,
+    department,
+  });
 
   const [roleOverrides, userOverrides] = isSuperAdmin
     ? [[], []]
