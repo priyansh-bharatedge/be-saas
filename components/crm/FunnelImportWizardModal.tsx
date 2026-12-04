@@ -21,6 +21,9 @@ import {
   FileSpreadsheet,
   Users,
   RefreshCw,
+  ChevronDown,
+  CopyX,
+  CalendarClock,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { SerializedFunnelColumn } from "@/lib/actions/sales-funnel";
@@ -84,7 +87,11 @@ interface PreviewResponse {
     matchedRows: number;
     insertCount: number;
     updateCount: number;
+    duplicateCrmCount: number;
+    duplicateFileCount: number;
     errorCount: number;
+    extendedFollowUpCount: number;
+    canAutoApproveExtended: boolean;
     groupedByBdm: Array<{
       bdmId: string;
       bdmName: string;
@@ -92,6 +99,7 @@ interface PreviewResponse {
       sheetExists: boolean;
       insertCount: number;
       updateCount: number;
+      duplicateSkippedCount: number;
     }>;
   };
   previewRows: Array<{
@@ -105,9 +113,23 @@ interface PreviewResponse {
     bdmEmail: string;
     matchedBdmName: string | null;
     sheetExists: boolean;
-    action: "INSERT" | "UPDATE_CALL_STATS" | "ERROR";
+    isExtendedFollowUp: boolean;
+    action: "INSERT" | "DUPLICATE_IN_CRM" | "DUPLICATE_IN_FILE" | "ERROR";
+    duplicateType?: "CRM" | "FILE";
+    duplicateOwnerLabel?: string;
+    duplicateExistingStatus?: string;
     error?: string;
     rawRow: Record<string, unknown>;
+  }>;
+  duplicateRows: Array<{
+    rowIndex: number;
+    phone: string;
+    normalizedPhone: string;
+    incomingBdmName: string;
+    incomingBdmEmail: string;
+    duplicateType: "CRM" | "FILE";
+    alreadyExistsIn: string;
+    existingStatus: string;
   }>;
   errorRows: Array<{
     rowIndex: number;
@@ -171,6 +193,7 @@ export function FunnelImportWizardModal({
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewData, setPreviewData] = useState<PreviewResponse | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [showDuplicatesTable, setShowDuplicatesTable] = useState(true);
 
   // Sync mapping cleanly whenever activeColumns change in Manage Columns
   useEffect(() => {
@@ -344,6 +367,7 @@ export function FunnelImportWizardModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          fileName: fileName || "Sales_Funnel_Import.xlsx",
           rows: mappedPayloadRows,
           autoCreateSheets,
         }),
@@ -354,10 +378,19 @@ export function FunnelImportWizardModal({
         return;
       }
 
+      const dupSkipped =
+        Number(data.duplicateCrmSkippedCount || 0) +
+        Number(data.duplicateFileSkippedCount || 0);
       toast.success(
-        `Imported ${data.insertedCount} new leads, updated ${data.updatedCount} existing rows${data.highValueRoutedCount ? ` (${data.highValueRoutedCount} high-value tiered)` : ""
-        }.`
+        `Imported ${data.insertedCount} new leads${
+          dupSkipped > 0 ? `, skipped ${dupSkipped} duplicate phone(s)` : ""
+        }${data.highValueRoutedCount ? ` (${data.highValueRoutedCount} high-value tiered)` : ""}.`
       );
+      if (Number(data.extendedFollowUpPendingCount || 0) > 0) {
+        toast.info(
+          `${data.extendedFollowUpPendingCount} imported lead(s) have follow-up dates >14 days out and were sent to Sales HOD for verification.`
+        );
+      }
       resetWizard();
       onOpenChange(false);
       onImportSuccess();
@@ -399,8 +432,8 @@ export function FunnelImportWizardModal({
               className={`px-3 py-1 rounded-full border ${step === s.num
                 ? "bg-[#F0944D] text-white border-[#F0944D]"
                 : step > s.num
-                    ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
-                    : "bg-slate-50 dark:bg-slate-800/60 text-slate-400 border-slate-200 dark:border-slate-700"
+                  ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                  : "bg-slate-50 dark:bg-slate-800/60 text-slate-400 border-slate-200 dark:border-slate-700"
                 }`}
             >
               {s.label}
@@ -527,26 +560,45 @@ export function FunnelImportWizardModal({
 
           {step === 3 && previewData && (
             <div className="space-y-4">
-              <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#ACCAD5]/20 via-white to-[#F0944D]/10 dark:from-slate-800/70 dark:to-slate-900 border border-slate-200/80 dark:border-slate-700 space-y-2">
+              <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#ACCAD5]/20 via-white to-[#F0944D]/10 dark:from-slate-800/70 dark:to-slate-900 border border-slate-200/80 dark:border-slate-700 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
                     <Users className="w-4 h-4 text-[#F0944D]" />
                     <span>Auto-Routing Summary by BDM</span>
                   </div>
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <Badge className="bg-emerald-600 text-white">
-                      {previewData.summary.insertCount} New
+                      Ready to Import ({previewData.summary.insertCount})
                     </Badge>
-                    <Badge className="bg-sky-600 text-white">
-                      {previewData.summary.updateCount} Updated Stats
-                    </Badge>
+                    {previewData.summary.duplicateCrmCount > 0 && (
+                      <Badge className="bg-amber-600 text-white">
+                        Skipped — Duplicate Phone in CRM ({previewData.summary.duplicateCrmCount})
+                      </Badge>
+                    )}
+                    {previewData.summary.duplicateFileCount > 0 && (
+                      <Badge className="bg-violet-600 text-white">
+                        Skipped — Duplicate Phone in File ({previewData.summary.duplicateFileCount})
+                      </Badge>
+                    )}
                     {previewData.summary.errorCount > 0 && (
                       <Badge className="bg-rose-600 text-white">
-                        {previewData.summary.errorCount} Errors / Unmatched
+                        Invalid Rows ({previewData.summary.errorCount})
                       </Badge>
                     )}
                   </div>
                 </div>
+
+                {previewData.summary.extendedFollowUpCount > 0 && (
+                  <div className="px-3 py-2 rounded-lg bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-[11px] font-medium text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                    <CalendarClock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      <strong>{previewData.summary.extendedFollowUpCount}</strong> row(s) have a Follow-Up Date more than 14 days away —{" "}
+                      {previewData.summary.canAutoApproveExtended
+                        ? "they will be auto-approved for Open Pool protection."
+                        : "they will be routed as Pending HOD Approval and sent to Sales HOD for verification."}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-2">
                   {previewData.summary.groupedByBdm.map((g) => (
@@ -555,13 +607,18 @@ export function FunnelImportWizardModal({
                       className="px-2.5 py-1.5 rounded-lg bg-white/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-xs flex items-center gap-1.5"
                     >
                       <span className="font-bold text-slate-800 dark:text-slate-100">
-                        {g.insertCount + g.updateCount} rows
+                        {g.insertCount} new
                       </span>
+                      {g.duplicateSkippedCount > 0 && (
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400">
+                          ({g.duplicateSkippedCount} dup skipped)
+                        </span>
+                      )}
                       <ArrowRight className="w-3 h-3 text-[#F0944D]" />
                       <span className="font-semibold text-[#C66318] dark:text-[#F0944D]">
                         {g.bdmName}
                       </span>
-                      {!g.sheetExists && (
+                      {!g.sheetExists && g.insertCount > 0 && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300">
                           Auto-Create Tab
                         </span>
@@ -583,7 +640,63 @@ export function FunnelImportWizardModal({
                 </div>
               </div>
 
-              <div className="border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden max-h-[300px] overflow-y-auto">
+              {previewData.duplicateRows && previewData.duplicateRows.length > 0 && (
+                <div className="border border-amber-200/90 dark:border-amber-800/70 rounded-xl overflow-hidden bg-amber-50/40 dark:bg-amber-950/15">
+                  <button
+                    type="button"
+                    onClick={() => setShowDuplicatesTable((v) => !v)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100/50 dark:hover:bg-amber-950/30 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <CopyX className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      Skipped Duplicate Phone Numbers ({previewData.duplicateRows.length})
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform ${
+                        showDuplicatesTable ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                  {showDuplicatesTable && (
+                    <div className="max-h-[180px] overflow-y-auto border-t border-amber-200/70 dark:border-amber-800/60">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-amber-100/60 dark:bg-amber-950/40 sticky top-0 text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300">
+                          <tr>
+                            <th className="py-1.5 px-3">Row #</th>
+                            <th className="py-1.5 px-3">Phone Number</th>
+                            <th className="py-1.5 px-3">Incoming BDM</th>
+                            <th className="py-1.5 px-3">Already Exists In</th>
+                            <th className="py-1.5 px-3">Existing Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-amber-200/50 dark:divide-amber-900/40">
+                          {previewData.duplicateRows.map((d) => (
+                            <tr key={`${d.rowIndex}-${d.normalizedPhone}`}>
+                              <td className="py-1.5 px-3 text-slate-500">#{d.rowIndex}</td>
+                              <td className="py-1.5 px-3 font-mono font-semibold text-slate-800 dark:text-slate-100">
+                                {d.phone}
+                              </td>
+                              <td className="py-1.5 px-3 text-slate-700 dark:text-slate-200">
+                                {d.incomingBdmName}
+                              </td>
+                              <td className="py-1.5 px-3 font-medium text-amber-800 dark:text-amber-300">
+                                {d.alreadyExistsIn}
+                              </td>
+                              <td className="py-1.5 px-3">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/80 dark:bg-slate-800 border border-amber-300/70 dark:border-amber-700 text-amber-900 dark:text-amber-200">
+                                  {d.existingStatus}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden max-h-[260px] overflow-y-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-900 sticky top-0 text-[11px] text-slate-500 uppercase">
                     <tr>
@@ -601,7 +714,9 @@ export function FunnelImportWizardModal({
                         className={
                           row.action === "ERROR"
                             ? "bg-rose-50/60 dark:bg-rose-950/20"
-                            : "bg-white dark:bg-transparent"
+                            : row.action === "DUPLICATE_IN_CRM" || row.action === "DUPLICATE_IN_FILE"
+                              ? "bg-amber-50/50 dark:bg-amber-950/15"
+                              : "bg-white dark:bg-transparent"
                         }
                       >
                         <td className="py-2 px-3 text-slate-400">{row.rowIndex}</td>
@@ -633,14 +748,27 @@ export function FunnelImportWizardModal({
                               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                               {row.error}
                             </span>
-                          ) : row.action === "UPDATE_CALL_STATS" ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600">
-                              <RefreshCw className="w-3 h-3" /> Update / Dedupe
+                          ) : row.action === "DUPLICATE_IN_CRM" ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                              <CopyX className="w-3.5 h-3.5 shrink-0" />
+                              Skipped: In {row.duplicateOwnerLabel} ({row.duplicateExistingStatus})
+                            </span>
+                          ) : row.action === "DUPLICATE_IN_FILE" ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
+                              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                              Duplicate in File (Skipped)
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Route New Lead
-                            </span>
+                            <div className="flex flex-col gap-0.5">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
+                                <CheckCircle2 className="w-3.5 h-3.5" /> Route New Lead
+                              </span>
+                              {row.isExtendedFollowUp && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                  <CalendarClock className="w-3 h-3" /> &gt;14d Follow-Up
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
                       </tr>

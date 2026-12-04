@@ -80,6 +80,7 @@ interface EmployeePersonalDashboardProps {
   recentLeaveRequests: RecentLeaveRequestItem[];
   recentAttendanceLogs: RecentAttendanceItem[];
   todaysBirthdays?: BirthdayPerson[];
+  readOnly?: boolean;
 }
 
 export function EmployeePersonalDashboard({
@@ -94,6 +95,7 @@ export function EmployeePersonalDashboard({
   recentLeaveRequests,
   recentAttendanceLogs,
   todaysBirthdays = [],
+  readOnly = false,
 }: EmployeePersonalDashboardProps) {
   const isMyBirthdayToday = todaysBirthdays.some((b) => b.id === employee.id);
   const { hour: initialIstHour } = getIstDateClockInfo();
@@ -239,7 +241,8 @@ export function EmployeePersonalDashboard({
               badgeText={employee.department}
             />
 
-            {/* Right: Quick Action Buttons (Add Employee strictly omitted) */}
+            {/* Right: Quick Action Buttons (Add Employee strictly omitted; hidden in Read-Only inspection) */}
+            {!readOnly && (
             <div className="flex flex-wrap items-center gap-2 shrink-0 xl:pt-1">
               <Link href="/hrms/leave">
                 <Button variant="outline" size="sm" className="text-xs h-9 rounded-full px-4 border-slate-200 bg-white/80 hover:bg-white shadow-2xs text-slate-700 font-medium">
@@ -262,6 +265,7 @@ export function EmployeePersonalDashboard({
                 </Button>
               </Link>
             </div>
+            )}
           </div>
         </div>
 
@@ -383,9 +387,13 @@ export function EmployeePersonalDashboard({
           </HoverCard>
         </div>
 
-        {/* 3. Prominent Time & Attendance Tracking Widget (Full Self-Service Clock In/Out) */}
+        {/* 3. Prominent Time & Attendance Tracking Widget (Full Self-Service or Read-Only Oversight) */}
         <div>
-          <ClockWidget initialData={initialClockData} />
+          <ClockWidget
+            initialData={initialClockData}
+            employeeId={employee.id}
+            readOnly={readOnly}
+          />
         </div>
 
         {/* 4. Personal Recent Activity: 2-Column Grid */}
@@ -453,11 +461,13 @@ export function EmployeePersonalDashboard({
                   Your time-off requests and approval progress
                 </CardDescription>
               </div>
-              <Link href="/hrms/leave">
-                <Button variant="ghost" size="sm" className="text-xs text-[#F0944D] hover:text-[#C66318] hover:bg-orange-50">
-                  Apply / View Leaves <ArrowRight className="h-3.5 w-3.5 ml-1" />
-                </Button>
-              </Link>
+              {!readOnly && (
+                <Link href="/hrms/leave">
+                  <Button variant="ghost" size="sm" className="text-xs text-[#F0944D] hover:text-[#C66318] hover:bg-orange-50">
+                    Apply / View Leaves <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                  </Button>
+                </Link>
+              )}
             </CardHeader>
             <CardContent className="p-0">
               {recentLeaveRequests.length === 0 ? (
@@ -493,6 +503,7 @@ export function EmployeePersonalDashboard({
         </div>
 
         {/* 5. Quick Access Action Hub Cards */}
+        {!readOnly && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
           <Link href="/hrms/leave" className="group">
             <div className="p-5 rounded-2xl bg-white/75 backdrop-blur-md border border-slate-200/70 hover:border-[#F0944D]/50 hover:shadow-sm transition-all h-full flex flex-col justify-between">
@@ -566,6 +577,7 @@ export function EmployeePersonalDashboard({
             </div>
           </Link>
         </div>
+        )}
       </div>
     </PageTransition>
   );

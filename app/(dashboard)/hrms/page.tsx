@@ -28,6 +28,11 @@ import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
 import { getDailyQuoteIndex, getIstDateClockInfo } from "@/lib/hrms/daily-quotes";
 import HrmsHeroGreeting from "@/components/hrms/HrmsHeroGreeting";
 import HrmsOverviewAutoRefresh from "@/components/hrms/HrmsOverviewAutoRefresh";
+import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
+import {
+  resolveAuthorizedViewAsUser,
+  ViewAsAuthorizationError,
+} from "@/lib/auth/view-as";
 
 export const dynamic = "force-dynamic";
 
@@ -38,24 +43,58 @@ function getBaseDepartmentName(rawDept?: string | null): string {
   return base || clean;
 }
 
-export default async function HRMSOverviewPage() {
+interface HRMSOverviewPageProps {
+  searchParams: Promise<{ viewAsUserId?: string }>;
+}
+
+export default async function HRMSOverviewPage({ searchParams }: HRMSOverviewPageProps) {
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
   }
 
-  const attendanceRes = await getTodayAttendanceAction();
+  const sp = await searchParams;
+  let viewAsContext;
+  try {
+    viewAsContext = await resolveAuthorizedViewAsUser(user, sp.viewAsUserId);
+  } catch (err) {
+    const message =
+      err instanceof ViewAsAuthorizationError
+        ? err.message
+        : "Forbidden: You are not authorized to inspect this employee's dashboard.";
+    return (
+      <div className="p-8 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-900/40 text-center space-y-3">
+        <p className="text-sm font-bold text-rose-700 dark:text-rose-400">
+          Inspection Access Denied
+        </p>
+        <p className="text-xs text-slate-500">{message}</p>
+        <Link href="/admin">
+          <Button variant="outline" size="sm" className="h-8 text-xs rounded-full mt-2">
+            Back to Super Admin Command Center
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
+  const isInspecting = viewAsContext.isInspecting;
+  const inspectedEmployee = viewAsContext.inspectedEmployee;
+  const targetUser = viewAsContext.effectiveUser;
+
+  const attendanceRes = await getTodayAttendanceAction(
+    isInspecting ? targetUser.id : undefined
+  );
   const initialClockData = attendanceRes.success ? attendanceRes.data : null;
   const { birthdays: todaysBirthdays } = await getTodaysBirthdaysAndNotify();
 
   const isHrOrAdmin = isHrAdminRole(user);
 
-  // 1. Regular Employees (Non-HR / Non-SuperAdmin): Render strictly scoped Personal Employee Dashboard
-  if (!isHrOrAdmin) {
+  // 1. Regular Employees OR Oversight Inspection Mode: Render strictly scoped Personal Employee Dashboard
+  if (!isHrOrAdmin || isInspecting) {
     const employee = await db.employee.findFirst({
-      where: {
-        OR: [{ id: user.id }, { workEmail: user.email }],
-      },
+      where: isInspecting
+        ? { id: targetUser.id }
+        : { OR: [{ id: user.id }, { workEmail: user.email }] },
       include: {
         teamLeader: { select: { firstName: true, lastName: true, employeeId: true } },
         reportingManager: { select: { firstName: true, lastName: true, employeeId: true } },
@@ -164,19 +203,28 @@ export default async function HRMSOverviewPage() {
     const totalRemainingDays = leaveBalances.reduce((sum, b) => sum + b.remainingDays, 0);
 
     return (
-      <EmployeePersonalDashboard
-        employee={employee}
-        initialClockData={initialClockData}
-        daysPresent={daysPresent}
-        workingDaysElapsed={workingDaysElapsed}
-        attendancePercentage={attendancePercentage}
-        leaveBalances={leaveBalances as any}
-        totalRemainingDays={totalRemainingDays}
-        pendingRequestsCount={pendingRequestsCount}
-        recentLeaveRequests={recentLeaveRequests as any}
-        recentAttendanceLogs={normalizedRecentLogs as any}
-        todaysBirthdays={todaysBirthdays}
-      />
+      <div className="space-y-6">
+        {isInspecting && inspectedEmployee && (
+          <ViewAsOversightBanner
+            inspectedEmployee={inspectedEmployee}
+            currentSurface="HRMS"
+          />
+        )}
+        <EmployeePersonalDashboard
+          employee={employee}
+          initialClockData={initialClockData}
+          daysPresent={daysPresent}
+          workingDaysElapsed={workingDaysElapsed}
+          attendancePercentage={attendancePercentage}
+          leaveBalances={leaveBalances as any}
+          totalRemainingDays={totalRemainingDays}
+          pendingRequestsCount={pendingRequestsCount}
+          recentLeaveRequests={recentLeaveRequests as any}
+          recentAttendanceLogs={normalizedRecentLogs as any}
+          todaysBirthdays={todaysBirthdays}
+          readOnly={isInspecting}
+        />
+      </div>
     );
   }
 

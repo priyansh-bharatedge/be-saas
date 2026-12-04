@@ -36,7 +36,10 @@ import {
   calculateHaversineDistanceMeters,
   resolveBranchGeofence,
 } from "@/lib/hrms/geofence";
-import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
+import {
+  calculateNetWorkingDuration,
+  formatTrackerDuration,
+} from "@/lib/hrms/attendance-duration";
 import {
   ATTENDANCE_STATUS_UPDATED_EVENT,
   PORTAL_IDLE_TIMEOUT_MS,
@@ -49,17 +52,22 @@ interface ClockWidgetProps {
   initialData?: TodayAttendanceState | null;
   employeeId?: string;
   className?: string;
+  readOnly?: boolean;
 }
 
 export default function ClockWidget({
   initialData,
   employeeId,
   className = "",
+  readOnly = false,
 }: ClockWidgetProps) {
   const [data, setData] = useState<TodayAttendanceState | null>(initialData || null);
   const [isPending, startTransition] = useTransition();
   const [liveActiveSeconds, setLiveActiveSeconds] = useState<number>(
     initialData ? initialData.totalActiveSeconds : 0
+  );
+  const [liveStoppedMinutes, setLiveStoppedMinutes] = useState<number>(
+    initialData ? initialData.totalStoppedMinutes : 0
   );
   const [breakElapsedSeconds, setBreakElapsedSeconds] = useState<number>(0);
   const [showSessionLog, setShowSessionLog] = useState(false);
@@ -237,10 +245,10 @@ export default function ClockWidget({
   }, [checkOfficeNetworkFallback, data?.branch, data?.branchGeofence]);
 
   useEffect(() => {
-    if (!data?.isGeoLocationExempt) {
+    if (!readOnly && !data?.isGeoLocationExempt) {
       requestGpsPosition();
     }
-  }, [requestGpsPosition, data?.isGeoLocationExempt]);
+  }, [readOnly, requestGpsPosition, data?.isGeoLocationExempt]);
 
   // Detect mobile/tablet devices (viewport, coarse touch pointer, or mobile UA)
   useEffect(() => {
@@ -259,9 +267,11 @@ export default function ClockWidget({
     return () => window.removeEventListener("resize", checkDevice);
   }, []);
 
-  const computeLiveSeconds = useCallback((state: TodayAttendanceState | null) => {
-    if (!state) return 0;
-    return calculateNetWorkingDuration({
+  const computeLiveDuration = useCallback((state: TodayAttendanceState | null) => {
+    if (!state) {
+      return { netSeconds: 0, stoppedMinutes: 0 };
+    }
+    const result = calculateNetWorkingDuration({
       clockInTime: state.clockInTime,
       clockOutTime: state.clockOutTime,
       currentStatus: state.currentStatus,
@@ -270,16 +280,27 @@ export default function ClockWidget({
       totalBreakMinutes: state.totalBreakMinutes,
       storedTotalActiveHours: state.totalActiveHours,
       now: Date.now(),
-    }).netSeconds;
+    });
+    return {
+      netSeconds: result.netSeconds,
+      stoppedMinutes: result.stoppedMinutes,
+    };
   }, []);
+
+  const computeLiveSeconds = useCallback(
+    (state: TodayAttendanceState | null) => computeLiveDuration(state).netSeconds,
+    [computeLiveDuration]
+  );
 
   // Sync initialData changes
   useEffect(() => {
     if (initialData) {
+      const live = computeLiveDuration(initialData);
       setData(initialData);
-      setLiveActiveSeconds(computeLiveSeconds(initialData));
+      setLiveActiveSeconds(live.netSeconds);
+      setLiveStoppedMinutes(live.stoppedMinutes);
     }
-  }, [initialData, computeLiveSeconds]);
+  }, [initialData, computeLiveDuration]);
 
   // Fetch initial data if not provided
   useEffect(() => {
@@ -298,13 +319,17 @@ export default function ClockWidget({
 
   // Timestamp-driven live ticker: immune to Chrome background tab throttling, IDLE status, or tab switches
   useEffect(() => {
-    setLiveActiveSeconds(computeLiveSeconds(data));
+    const initialLive = computeLiveDuration(data);
+    setLiveActiveSeconds(initialLive.netSeconds);
+    setLiveStoppedMinutes(initialLive.stoppedMinutes);
     if (currentStatus === "CLOCKED_OUT") {
       return;
     }
 
     const syncNow = () => {
-      setLiveActiveSeconds(computeLiveSeconds(data));
+      const live = computeLiveDuration(data);
+      setLiveActiveSeconds(live.netSeconds);
+      setLiveStoppedMinutes(live.stoppedMinutes);
     };
 
     const interval = setInterval(syncNow, 1000);
@@ -321,7 +346,7 @@ export default function ClockWidget({
       window.removeEventListener("focus", syncNow);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [currentStatus, data, computeLiveSeconds]);
+  }, [currentStatus, data, computeLiveDuration]);
 
   // Sync widget state when global portal heartbeat updates attendance status or tab regains focus
   useEffect(() => {
@@ -376,7 +401,7 @@ export default function ClockWidget({
 
   // Handle Idle Detection via custom hook (only after >= 20m zero portal activity)
   const handleIdleTransition = async () => {
-    if (!data || currentStatus !== "ACTIVE") return;
+    if (readOnly || !data || currentStatus !== "ACTIVE") return;
 
     startTransition(async () => {
       const res = await updateTrackerStatusAction(data.employeeId, "IDLE", {
@@ -391,7 +416,7 @@ export default function ClockWidget({
   };
 
   const handleSimulateIdle = async () => {
-    if (!data || currentStatus !== "ACTIVE") return;
+    if (readOnly || !data || currentStatus !== "ACTIVE") return;
 
     startTransition(async () => {
       const res = await updateTrackerStatusAction(data.employeeId, "IDLE", {
@@ -407,7 +432,7 @@ export default function ClockWidget({
 
   // Handle Auto-Resume via custom hook
   const handleAutoResume = async () => {
-    if (!data || currentStatus !== "IDLE") return;
+    if (readOnly || !data || currentStatus !== "IDLE") return;
     recordSharedPortalActivity(Date.now());
 
     startTransition(async () => {
@@ -422,6 +447,7 @@ export default function ClockWidget({
 
   // Handle Meeting Mode toggles
   const handleStartMeetingMode = () => {
+    if (readOnly) return;
     startTransition(async () => {
       const res = await startMeetingModeAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
@@ -433,6 +459,7 @@ export default function ClockWidget({
   };
 
   const handleStopMeetingMode = () => {
+    if (readOnly) return;
     startTransition(async () => {
       const res = await stopMeetingModeAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
@@ -445,6 +472,7 @@ export default function ClockWidget({
 
   // Handle Break Mode toggles
   const handleBreakIn = () => {
+    if (readOnly) return;
     startTransition(async () => {
       const res = await breakInAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
@@ -456,6 +484,7 @@ export default function ClockWidget({
   };
 
   const handleBreakOut = () => {
+    if (readOnly) return;
     startTransition(async () => {
       const res = await breakOutAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
@@ -467,7 +496,7 @@ export default function ClockWidget({
   };
 
   const { simulateIdle } = useIdleTracker({
-    status: currentStatus,
+    status: readOnly ? "CLOCKED_OUT" : currentStatus,
     idleTimeoutMs: PORTAL_IDLE_TIMEOUT_MS, // 20 minutes across all portal interactions
     onIdle: handleIdleTransition,
     onAutoResume: handleAutoResume,
@@ -848,6 +877,18 @@ export default function ClockWidget({
                   {data?.breaksCount ?? 0}/2 ({data?.totalBreakMinutes ?? 0}m)
                 </strong>
               </span>
+              <span className="px-2.5 py-1 rounded-full bg-white/80 dark:bg-slate-900/70 border border-white/80 dark:border-slate-700 text-[11px]">
+                Tracker Stopped:{" "}
+                <strong
+                  className={
+                    liveStoppedMinutes > 0
+                      ? "text-amber-700 dark:text-amber-400 font-bold"
+                      : "text-slate-800 dark:text-slate-100 font-bold"
+                  }
+                >
+                  {formatTrackerDuration(liveStoppedMinutes, true)}
+                </strong>
+              </span>
               {data?.clockInTime && (
                 <span className="px-2.5 py-1 rounded-full bg-white/80 dark:bg-slate-900/70 border border-white/80 dark:border-slate-700 text-[11px]">
                   First Clock-In:{" "}
@@ -862,6 +903,32 @@ export default function ClockWidget({
 
         {/* Right Action Zone Bento Glass Sub-Tile */}
         <div className="xl:col-span-6 min-w-0 overflow-hidden flex flex-col justify-between items-stretch gap-3 p-5 rounded-2xl bg-white/50 dark:bg-slate-800/45 border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 backdrop-blur-xl shadow-xs">
+          {readOnly ? (
+            <div className="flex-1 flex flex-col justify-between gap-3">
+              <div className="px-3.5 py-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 text-[#F0944D] shrink-0" />
+                <span>
+                  <strong>Read-Only Oversight View</strong> — Viewing{" "}
+                  {data?.employeeName || "employee"}&apos;s live attendance telemetry.
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 text-xs">
+                <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Branch &amp; Dept</div>
+                  <div className="font-semibold text-slate-800 dark:text-slate-100 truncate mt-0.5">
+                    {data?.branch || "—"} • {data?.department || "—"}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Attendance Status</div>
+                  <div className="font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
+                    {(data?.attendanceStatus || "PRESENT").replace(/_/g, " ")}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Live Branch 100m Geofence Status Indicator / Admin-HR Location Exemption Pill */}
           <div className="flex items-center justify-between gap-2 w-full">
             <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
@@ -1081,6 +1148,8 @@ export default function ClockWidget({
             </>
           )}
           </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -1136,15 +1205,17 @@ export default function ClockWidget({
                   </div>
                 </div>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleBreakOut}
-                disabled={isPending}
-                className="border-amber-400 bg-white hover:bg-amber-100 text-amber-900 font-semibold text-xs shrink-0 rounded-xl"
-              >
-                End Break
-              </Button>
+              {!readOnly && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleBreakOut}
+                  disabled={isPending}
+                  className="border-amber-400 bg-white hover:bg-amber-100 text-amber-900 font-semibold text-xs shrink-0 rounded-xl"
+                >
+                  End Break
+                </Button>
+              )}
             </div>
           </motion.div>
         )}
@@ -1169,15 +1240,17 @@ export default function ClockWidget({
                   </div>
                 </div>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={handleStopMeetingMode}
-                disabled={isPending}
-                className="border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-semibold text-xs shrink-0 rounded-xl"
-              >
-                End Meeting
-              </Button>
+              {!readOnly && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleStopMeetingMode}
+                  disabled={isPending}
+                  className="border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-800 font-semibold text-xs shrink-0 rounded-xl"
+                >
+                  End Meeting
+                </Button>
+              )}
             </div>
           </motion.div>
         )}
@@ -1202,14 +1275,16 @@ export default function ClockWidget({
                   </div>
                 </div>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={handleAutoResume}
-                className="text-[#C66318] hover:bg-[#F0944D]/10 underline font-semibold text-xs shrink-0"
-              >
-                Auto-Resume Now
-              </Button>
+              {!readOnly && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={handleAutoResume}
+                  className="text-[#C66318] hover:bg-[#F0944D]/10 underline font-semibold text-xs shrink-0"
+                >
+                  Auto-Resume Now
+                </Button>
+              )}
             </div>
           </motion.div>
         )}

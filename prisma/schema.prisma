@@ -1055,10 +1055,15 @@ model Employee {
   socialComments        SocialComment[]
 
   // CRM Sales Funnel Relations
-  ownedFunnelSheet      SalesFunnelSheet?   @relation("OwnedFunnelSheet")
-  createdFunnelSheets   SalesFunnelSheet[]  @relation("CreatedFunnelSheets")
-  createdFunnelColumns  SalesFunnelColumn[] @relation("CreatedFunnelColumns")
-  bdmFunnelEntries      SalesFunnelEntry[]  @relation("BdmFunnelEntries")
+  ownedFunnelSheet          SalesFunnelSheet?        @relation("OwnedFunnelSheet")
+  createdFunnelSheets       SalesFunnelSheet[]       @relation("CreatedFunnelSheets")
+  createdFunnelColumns      SalesFunnelColumn[]      @relation("CreatedFunnelColumns")
+  bdmFunnelEntries          SalesFunnelEntry[]       @relation("BdmFunnelEntries")
+  importedFunnelBatches     SalesFunnelImportBatch[] @relation("FunnelImportBatchActor")
+  rolledBackFunnelBatches   SalesFunnelImportBatch[] @relation("FunnelImportBatchRolledBackBy")
+  funnelMassDeleteAuditLogs SalesFunnelAuditLog[]    @relation("FunnelMassDeleteActor")
+  requestedFollowUpApprovals SalesFunnelEntry[]      @relation("FollowUpApprovalRequester")
+  reviewedFollowUpApprovals  SalesFunnelEntry[]      @relation("FollowUpApprovalReviewer")
 
   // Dynamic RBAC Permission Overrides & Audit Logs
   permissionOverrides       UserPermissionOverride[] @relation("EmployeePermissionOverrides")
@@ -1822,17 +1827,59 @@ model SalesFunnelColumn {
   @@map("sales_funnel_columns")
 }
 
+model SalesFunnelImportBatch {
+  id               String             @id @default(cuid())
+  fileName         String
+  importedById     String
+  importedBy       Employee           @relation("FunnelImportBatchActor", fields: [importedById], references: [id], onDelete: Cascade)
+  importedAt       DateTime           @default(now())
+  totalRows        Int
+  affectedBdmCount Int
+  status           String             @default("ACTIVE") // "ACTIVE" | "PARTIALLY_DELETED" | "ROLLED_BACK"
+  rolledBackAt     DateTime?
+  rolledBackById   String?
+  rolledBackBy     Employee?          @relation("FunnelImportBatchRolledBackBy", fields: [rolledBackById], references: [id], onDelete: SetNull)
+  metadata         Json?
+
+  entries          SalesFunnelEntry[]
+
+  @@index([importedById])
+  @@index([importedAt])
+  @@index([status])
+  @@map("sales_funnel_import_batches")
+}
+
+model SalesFunnelAuditLog {
+  id             String   @id @default(cuid())
+  actorId        String
+  actor          Employee @relation("FunnelMassDeleteActor", fields: [actorId], references: [id], onDelete: Cascade)
+  mode           String   // "IMPORT_BATCH" | "DATE_RANGE"
+  criteria       Json
+  deletedCount   Int
+  skippedCount   Int
+  affectedSheets Json
+  createdAt      DateTime @default(now())
+
+  @@index([actorId])
+  @@index([createdAt])
+  @@map("sales_funnel_audit_logs")
+}
+
 model SalesFunnelEntry {
-  id                     String           @id @default(uuid())
+  id                     String                  @id @default(uuid())
   sheetId                String
-  sheet                  SalesFunnelSheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  sheet                  SalesFunnelSheet        @relation(fields: [sheetId], references: [id], onDelete: Cascade)
   bdmId                  String
-  bdm                    Employee         @relation("BdmFunnelEntries", fields: [bdmId], references: [id], onDelete: Cascade)
+  bdm                    Employee                @relation("BdmFunnelEntries", fields: [bdmId], references: [id], onDelete: Cascade)
+  importBatchId          String?
+  importBatch            SalesFunnelImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  source                 String                  @default("MANUAL") // "IMPORT" | "MANUAL"
   bdmEmail               String?
   companyName            String?
   contactPersonName      String?
-  phone                  String?
-  email                  String?
+  phone                         String?
+  normalizedPhone               String?   @unique
+  email                         String?
   city                   String?
   state                  String?
   cityState              String?
@@ -1844,10 +1891,20 @@ model SalesFunnelEntry {
   assignedHodId          String?
   firstStatus            String?
   talkTimeMinutes        Float            @default(0)
-  status                 String           @default("Pending")
-  notInterestedReason    String?          @db.Text
-  followUpDate           DateTime?
-  remark                 String?          @db.Text
+  status                        String    @default("Pending")
+  notInterestedReason           String?   @db.Text
+  followUpDate                  DateTime?
+  followUpApprovalStatus        String    @default("NONE") // "NONE" | "PENDING_HOD" | "APPROVED" | "REJECTED"
+  requestedFollowUpDate         DateTime?
+  approvedFollowUpDate          DateTime?
+  followUpApprovalRequestedAt   DateTime?
+  followUpApprovalRequestedById String?
+  followUpApprovalRequestedBy   Employee? @relation("FollowUpApprovalRequester", fields: [followUpApprovalRequestedById], references: [id], onDelete: SetNull)
+  followUpReviewedById          String?
+  followUpReviewedBy            Employee? @relation("FollowUpApprovalReviewer", fields: [followUpReviewedById], references: [id], onDelete: SetNull)
+  followUpReviewedAt            DateTime?
+  followUpReviewNote            String?   @db.Text
+  remark                        String?   @db.Text
   tlRemark               String?          @db.Text
   bmRemark               String?          @db.Text
   hodRemark              String?          @db.Text
@@ -1874,12 +1931,16 @@ model SalesFunnelEntry {
   @@index([bdmId])
   @@index([status])
   @@index([followUpDate])
+  @@index([followUpApprovalStatus])
+  @@index([followUpApprovalRequestedAt])
   @@index([isMissedFollowUp])
   @@index([isOpenPool])
   @@index([ticketTier])
   @@index([assignedTlId])
   @@index([assignedBmId])
   @@index([assignedHodId])
+  @@index([importBatchId])
+  @@index([source])
   @@map("sales_funnel_entries")
 }
 

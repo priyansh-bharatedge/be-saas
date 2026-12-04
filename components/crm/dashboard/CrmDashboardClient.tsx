@@ -32,6 +32,8 @@ import SalesTargetModal from "@/components/crm/dashboard/SalesTargetModal";
 
 interface CrmDashboardClientProps {
   initialData: DashboardData;
+  viewAsUserId?: string;
+  readOnly?: boolean;
 }
 
 type DashboardTab = "SALES" | "ACCOUNTS" | "OPERATIONS" | "LEGAL" | "QUALITY";
@@ -57,6 +59,8 @@ function deptToTab(dept?: string | null): DashboardTab {
 
 export default function CrmDashboardClient({
   initialData,
+  viewAsUserId,
+  readOnly = false,
 }: CrmDashboardClientProps) {
   const [data, setData] = useState<DashboardData>(initialData);
   const [isPending, startTransition] = useTransition();
@@ -125,6 +129,7 @@ export default function CrmDashboardClient({
         targetDepartment: nextDept,
         targetTlId: nextTl,
         targetEmployeeId: nextEmp,
+        viewAsUserId,
       });
       if (res.success && res.data) {
         setData(res.data);
@@ -177,11 +182,10 @@ export default function CrmDashboardClient({
             <button
               type="button"
               onClick={() => setActiveTab("SALES")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
-                activeTab === "SALES"
-                  ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${activeTab === "SALES"
+                ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
             >
               <TrendingUp className="h-3.5 w-3.5 text-[#F0944D]" />
               Sales &amp; Targets
@@ -196,29 +200,27 @@ export default function CrmDashboardClient({
             userDeptLower.includes("fund") ||
             userDeptLower.includes("incorporation") ||
             userDeptLower.includes("compliance")) && (
-            <button
-              type="button"
-              onClick={() => setActiveTab("OPERATIONS")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
-                activeTab === "OPERATIONS"
+              <button
+                type="button"
+                onClick={() => setActiveTab("OPERATIONS")}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${activeTab === "OPERATIONS"
                   ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
                   : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
-            >
-              <GitBranch className="h-3.5 w-3.5 text-[#ACCAD5]" />
-              Operations &amp; Delivery
-            </button>
-          )}
+                  }`}
+              >
+                <GitBranch className="h-3.5 w-3.5 text-[#ACCAD5]" />
+                Operations &amp; Delivery
+              </button>
+            )}
 
           {(canSwitchDepartments || userDeptLower.includes("legal")) && (
             <button
               type="button"
               onClick={() => setActiveTab("LEGAL")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
-                activeTab === "LEGAL"
-                  ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${activeTab === "LEGAL"
+                ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
             >
               <FileText className="h-3.5 w-3.5 text-sky-400" />
               Legal Handover
@@ -229,11 +231,10 @@ export default function CrmDashboardClient({
             <button
               type="button"
               onClick={() => setActiveTab("ACCOUNTS")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
-                activeTab === "ACCOUNTS"
-                  ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${activeTab === "ACCOUNTS"
+                ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
             >
               <Landmark className="h-3.5 w-3.5 text-emerald-400" />
               Accounts &amp; Cashflow
@@ -244,11 +245,10 @@ export default function CrmDashboardClient({
             <button
               type="button"
               onClick={() => setActiveTab("QUALITY")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
-                activeTab === "QUALITY"
-                  ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              }`}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${activeTab === "QUALITY"
+                ? "bg-slate-900 text-white shadow-2xs dark:bg-white dark:text-slate-900"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                }`}
             >
               <Award className="h-3.5 w-3.5 text-purple-400" />
               Quality Audits
@@ -308,17 +308,16 @@ export default function CrmDashboardClient({
                     targetEmployeeId: "ALL",
                   })
                 }
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-all ${
-                  scopeMode !== "own" && targetEmployeeId === "ALL" && targetTlId === "ALL"
-                    ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
-                    : "text-slate-600 dark:text-slate-400"
-                }`}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-all ${scopeMode !== "own" && targetEmployeeId === "ALL" && targetTlId === "ALL"
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
+                  : "text-slate-600 dark:text-slate-400"
+                  }`}
               >
                 {data.userSystemRole === "TEAM_LEADER"
                   ? "All My Team"
                   : data.userSystemRole === "HOD"
-                  ? "Entire Dept"
-                  : "All Scoped"}
+                    ? "Entire Dept"
+                    : "All Scoped"}
               </button>
               <button
                 type="button"
@@ -329,11 +328,10 @@ export default function CrmDashboardClient({
                     targetEmployeeId: "ALL",
                   })
                 }
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-all ${
-                  scopeMode === "own"
-                    ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
-                    : "text-slate-600 dark:text-slate-400"
-                }`}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-all ${scopeMode === "own"
+                  ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
+                  : "text-slate-600 dark:text-slate-400"
+                  }`}
               >
                 My Own Data Only
               </button>
@@ -387,7 +385,7 @@ export default function CrmDashboardClient({
             </div>
           )}
 
-          {(data.isSalesHod || data.isSuperAdmin) && activeTab === "SALES" && (
+          {!readOnly && (data.isSalesHod || data.isSuperAdmin) && activeTab === "SALES" && (
             <Button
               size="sm"
               onClick={() => setIsTargetModalOpen(true)}
@@ -418,7 +416,7 @@ export default function CrmDashboardClient({
             personalMetrics={data.salesData.personalMetrics}
             teamPerformance={data.salesData.teamPerformance}
             orgPerformance={data.salesData.orgPerformance}
-            onOpenTargetModal={() => setIsTargetModalOpen(true)}
+            onOpenTargetModal={readOnly ? undefined : () => setIsTargetModalOpen(true)}
           />
         )}
 
@@ -443,15 +441,17 @@ export default function CrmDashboardClient({
       </div>
 
       {/* 4. SALES TARGET MODAL */}
-      <SalesTargetModal
-        open={isTargetModalOpen}
-        onOpenChange={setIsTargetModalOpen}
-        bdmsList={data.salesData.activeBdmsList}
-        defaultMonth={data.selectedMonth}
-        defaultYear={data.selectedYear}
-        onSubmit={handleTargetSubmit}
-        isSubmitting={isSubmittingTarget}
-      />
+      {!readOnly && (
+        <SalesTargetModal
+          open={isTargetModalOpen}
+          onOpenChange={setIsTargetModalOpen}
+          bdmsList={data.salesData.activeBdmsList}
+          defaultMonth={data.selectedMonth}
+          defaultYear={data.selectedYear}
+          onSubmit={handleTargetSubmit}
+          isSubmitting={isSubmittingTarget}
+        />
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter, requirePermission } from "@/lib/auth/rbac";
+import { resolveAuthorizedViewAsUser } from "@/lib/auth/view-as";
 import {
   ticketCreateSchema,
   ticketStatusUpdateSchema,
@@ -27,6 +28,7 @@ export interface GetTicketsParams {
   priority?: string;
   page?: number;
   pageSize?: number;
+  viewAsUserId?: string;
 }
 
 /**
@@ -40,7 +42,8 @@ export async function getTicketsAction(params: GetTicketsParams = {}) {
     const perm = await requirePermission(user, "SUPPORT", "tickets", "canView");
     if (!perm.allowed) return { success: false, error: perm.error };
 
-    const scope = await getScopeFilter(user, "support");
+    const { effectiveUser } = await resolveAuthorizedViewAsUser(user, params.viewAsUserId);
+    const scope = await getScopeFilter(effectiveUser, "support");
 
     const {
       search = "",

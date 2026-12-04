@@ -2,6 +2,7 @@ export interface DurationSessionInput {
   startTime: Date | string;
   endTime: Date | string | null;
   status?: string | null;
+  durationMinutes?: number | null;
 }
 
 export interface DurationBreakInput {
@@ -24,10 +25,25 @@ export interface NetWorkingDurationInput {
 export interface NetWorkingDurationResult {
   shiftMs: number;
   breakMs: number;
+  stoppedMs: number;
+  stoppedMinutes: number;
   netMs: number;
   netSeconds: number;
   netMinutes: number;
   netHours: number;
+}
+
+/**
+ * Formats minutes cleanly as `{X} min` (or `{X}m` in compact mode), switching to `{H}h {M}m` at >= 60 minutes.
+ */
+export function formatTrackerDuration(minutes: number, compact = false): string {
+  const safeMins = Math.max(0, Math.round(Number.isFinite(minutes) ? minutes : 0));
+  if (safeMins >= 60) {
+    const hrs = Math.floor(safeMins / 60);
+    const rem = safeMins % 60;
+    return `${hrs}h ${rem}m`;
+  }
+  return compact ? `${safeMins}m` : `${safeMins} min`;
 }
 
 function toTimestampMs(value?: Date | string | null): number | null {
@@ -106,12 +122,41 @@ export function calculateNetWorkingDuration(
     return {
       shiftMs: fallbackMs,
       breakMs: 0,
+      stoppedMs: 0,
+      stoppedMinutes: 0,
       netMs: fallbackMs,
       netSeconds: Math.floor(fallbackMs / 1000),
       netMinutes: fallbackMs / 60_000,
       netHours: Number(input.storedTotalActiveHours.toFixed(2)),
     };
   }
+
+  // Compute cumulative stopped/idle duration from IDLE tracker intervals + any unlogged gaps during the shift
+  const idleIntervals: Array<{ start: number; end: number }> = [];
+  let idleFallbackMs = 0;
+  for (const session of sessions) {
+    if (session.status !== "IDLE") continue;
+    const sStart = toTimestampMs(session.startTime);
+    const sEnd =
+      toTimestampMs(session.endTime) ??
+      (isClockedOut ? clockOutMs ?? nowMs : nowMs);
+    if (sStart !== null && sEnd !== null && sEnd > sStart) {
+      idleIntervals.push({ start: sStart, end: sEnd });
+    } else if (typeof session.durationMinutes === "number" && session.durationMinutes > 0) {
+      idleFallbackMs += session.durationMinutes * 60_000;
+    }
+  }
+  const idleIntervalsMs = sumMergedIntervalsMs(idleIntervals) + idleFallbackMs;
+  const totalClockSpanMs =
+    clockInMs !== null && (!isClockedOut || clockOutMs !== null)
+      ? Math.max(0, endRefMs - clockInMs)
+      : 0;
+  const unloggedShiftGapMs =
+    sessions.length > 0 && totalClockSpanMs > shiftMs
+      ? Math.max(0, totalClockSpanMs - shiftMs)
+      : 0;
+  const stoppedMs = idleIntervalsMs + unloggedShiftGapMs;
+  const stoppedMinutes = Math.max(0, Math.round(stoppedMs / 60_000));
 
   let breakMs = 0;
   const breaks = input.breaks ?? [];
@@ -145,6 +190,8 @@ export function calculateNetWorkingDuration(
   return {
     shiftMs,
     breakMs,
+    stoppedMs,
+    stoppedMinutes,
     netMs,
     netSeconds,
     netMinutes,

@@ -28,6 +28,8 @@ import {
   Sparkles,
   HandHelping,
   MessageSquareText,
+  RotateCcw,
+  CalendarClock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,6 +44,8 @@ import {
 import { toast } from "sonner";
 import FunnelImportWizardModal from "@/components/crm/FunnelImportWizardModal";
 import FunnelColumnsModal from "@/components/crm/FunnelColumnsModal";
+import FunnelUndoMassDeleteModal from "@/components/crm/FunnelUndoMassDeleteModal";
+import FunnelHodApprovalsModal from "@/components/crm/FunnelHodApprovalsModal";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { usePermissions } from "@/hooks/usePermissions";
@@ -56,6 +60,7 @@ import {
   SerializedFunnelColumn,
   SerializedFunnelSheet,
   SerializedFunnelEntry,
+  PendingHodApprovalItem,
   FunnelEmployeeOption,
   getSalesFunnelWorkspaceAction,
   createBdmFunnelSheetAction,
@@ -75,8 +80,11 @@ interface SalesFunnelViewProps {
   initialActiveSheet: SerializedFunnelSheet | null;
   initialEntries: SerializedFunnelEntry[];
   canManageWorkspace: boolean;
+  canMassDeleteFunnel: boolean;
   canRunEscalations: boolean;
   canEditActiveSheet: boolean;
+  canApproveExtendedFollowUp?: boolean;
+  initialPendingHodApprovals?: PendingHodApprovalItem[];
   userFunnelRole: "ADMIN" | "HOD" | "BM" | "TL" | "BDM";
   currentUserId: string;
   initialHighValueCount: number;
@@ -162,8 +170,11 @@ export default function SalesFunnelView({
   initialActiveSheet,
   initialEntries,
   canManageWorkspace,
+  canMassDeleteFunnel: initialCanMassDelete,
   canRunEscalations,
   canEditActiveSheet: initialCanEdit,
+  canApproveExtendedFollowUp: initialCanApproveExtendedFollowUp = false,
+  initialPendingHodApprovals = [],
   userFunnelRole,
   initialHighValueCount,
   initialOpenPoolCount,
@@ -182,12 +193,24 @@ export default function SalesFunnelView({
   );
   const [entries, setEntries] = useState<SerializedFunnelEntry[]>(initialEntries);
   const [canEditActiveSheet, setCanEditActiveSheet] = useState(initialCanEdit);
+  const [canMassDeleteFunnel, setCanMassDeleteFunnel] = useState(initialCanMassDelete);
+  const [canApproveExtendedFollowUp, setCanApproveExtendedFollowUp] = useState(
+    initialCanApproveExtendedFollowUp
+  );
+  const [pendingHodApprovals, setPendingHodApprovals] = useState<PendingHodApprovalItem[]>(
+    initialPendingHodApprovals
+  );
+  const [isHodApprovalsOpen, setIsHodApprovalsOpen] = useState(
+    () => Boolean(initialCanApproveExtendedFollowUp && searchParams.get("hodApprovals") === "1")
+  );
+  const [isUndoMassDeleteOpen, setIsUndoMassDeleteOpen] = useState(false);
   const [highValueCount, setHighValueCount] = useState(initialHighValueCount);
   const [openPoolCount, setOpenPoolCount] = useState(initialOpenPoolCount);
   const [missedCount, setMissedCount] = useState(initialMissedCount);
   const [dueTodayCount, setDueTodayCount] = useState(initialDueTodayCount);
   const [isPending, startTransition] = useTransition();
 
+  // Sheet Selector Dropdown state
   const [isSheetMenuOpen, setIsSheetMenuOpen] = useState(false);
   const [sheetSearch, setSheetSearch] = useState("");
   const sheetMenuRef = useRef<HTMLDivElement>(null);
@@ -205,6 +228,7 @@ export default function SalesFunnelView({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
+  // Filters
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [tierFilter, setTierFilter] = useState<string>("ALL");
@@ -213,6 +237,7 @@ export default function SalesFunnelView({
   const [dateFrom, setDateFrom] = useState<string>("");
   const [dateTo, setDateTo] = useState<string>("");
 
+  // Permissions & Bulk Delete
   const isSuperAdmin = useIsSuperAdmin();
   const { can } = usePermissions();
   const canCreateFunnel = can("CRM", "sales_funnel", "canCreate");
@@ -226,10 +251,12 @@ export default function SalesFunnelView({
   const { isDeleting: isBulkDeleting, runBulkDelete: runFunnelBulkDelete } =
     useSuperAdminBulkSelect();
 
+  // Inline editing drafts per rowId
   const [drafts, setDrafts] = useState<Record<string, RowDraftState>>({});
   const [savingRowId, setSavingRowId] = useState<string | null>(null);
   const [claimingRowId, setClaimingRowId] = useState<string | null>(null);
 
+  // Modals
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isColumnsModalOpen, setIsColumnsModalOpen] = useState(false);
   const [isAddSheetOpen, setIsAddSheetOpen] = useState(false);
@@ -250,6 +277,7 @@ export default function SalesFunnelView({
   const [manualNotInterestedReason, setManualNotInterestedReason] = useState("");
   const [isCreatingRow, setIsCreatingRow] = useState(false);
 
+  // Drawer / Modal for Quick Edit & Collaborative Remarks
   const [editingEntry, setEditingEntry] = useState<SerializedFunnelEntry | null>(null);
   const [modalForm, setModalForm] = useState<{
     status: FunnelEntryStatus;
@@ -278,6 +306,7 @@ export default function SalesFunnelView({
   });
   const [modalError, setModalError] = useState<string | null>(null);
 
+  // Branch Manager Link modal
   const [isBmModalOpen, setIsBmModalOpen] = useState(false);
   const [bmTargetBdmId, setBmTargetBdmId] = useState("");
   const [bmManagerId, setBmManagerId] = useState("");
@@ -295,6 +324,9 @@ export default function SalesFunnelView({
         setActiveSheet(res.data.activeSheet);
         setEntries(res.data.entries);
         setCanEditActiveSheet(res.data.canEditActiveSheet);
+        setCanMassDeleteFunnel(res.data.canMassDeleteFunnel);
+        setCanApproveExtendedFollowUp(res.data.canApproveExtendedFollowUp);
+        setPendingHodApprovals(res.data.pendingHodApprovals || []);
         setHighValueCount(res.data.highValueCount);
         setOpenPoolCount(res.data.openPoolCount);
         setMissedCount(res.data.missedFollowUpCount);
@@ -318,18 +350,15 @@ export default function SalesFunnelView({
 
   const todayKey = useMemo(() => getTodayIstKey(), []);
   const visibleColumns = useMemo(
-    () =>
-      [...columns]
-        .filter((col) => col.isVisible)
-        .sort((a, b) => a.sortOrder - b.sortOrder),
+    () => columns.filter((col) => col.isVisible),
+    [columns]
+  );
+  const customColumns = useMemo(
+    () => columns.filter((col) => !STANDARD_FUNNEL_KEYS.has(col.key)),
     [columns]
   );
 
-  const addRowColumns = useMemo(
-    () => visibleColumns.filter((col) => col.key !== "bdmEmail"),
-    [visibleColumns]
-  );
-
+  // Categorized sheets for dropdown + Open Sheet pill
   const highValueSheet = useMemo(
     () => sheets.find((s) => s.sheetType === "HIGH_VALUE_COMMON") || null,
     [sheets]
@@ -354,6 +383,7 @@ export default function SalesFunnelView({
   const isHighValueView = activeSheet?.sheetType === "HIGH_VALUE_COMMON";
   const isOpenPoolView = activeSheet?.sheetType === "OPEN_POOL";
 
+  // Filtered entries
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return entries.filter((entry) => {
@@ -361,13 +391,10 @@ export default function SalesFunnelView({
         const cfText = Object.values(entry.customFields || {})
           .map((v) => String(v ?? ""))
           .join(" ");
-        const hay = `${entry.companyName} ${entry.contactPersonName} ${entry.phone} ${
-          entry.email || ""
-        } ${entry.city || ""} ${entry.state || ""} ${entry.serviceInquired} ${
-          entry.remark || ""
-        } ${entry.tlRemark || ""} ${entry.bmRemark || ""} ${entry.hodRemark || ""} ${
-          entry.bdmName
-        } ${entry.bdmEmail} ${cfText}`.toLowerCase();
+        const hay = `${entry.companyName} ${entry.contactPersonName} ${entry.phone} ${entry.email || ""
+          } ${entry.city || ""} ${entry.state || ""} ${entry.serviceInquired} ${entry.remark || ""
+          } ${entry.tlRemark || ""} ${entry.bmRemark || ""} ${entry.hodRemark || ""} ${entry.bdmName
+          } ${entry.bdmEmail} ${cfText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -495,10 +522,14 @@ export default function SalesFunnelView({
 
     for (const col of visibleColumns) {
       if (col.key === "bdmEmail" || !col.isRequired) continue;
-      const val = STANDARD_FUNNEL_KEYS.has(col.key)
-        ? String((draft as unknown as Record<string, unknown>)[col.key] ?? "").trim()
-        : String(draft.customFields?.[col.key] ?? "").trim();
-
+      let val = "";
+      if (STANDARD_FUNNEL_KEYS.has(col.key)) {
+        val = String(
+          (draft as unknown as Record<string, unknown>)[col.key] ?? ""
+        ).trim();
+      } else {
+        val = String(draft.customFields?.[col.key] ?? "").trim();
+      }
       if (!val) {
         setDrafts((prev) => ({
           ...prev,
@@ -543,6 +574,9 @@ export default function SalesFunnelView({
       toast.success(
         `Updated ${draft.companyName || draft.contactPersonName || entry.companyName || entry.contactPersonName || "Prospect"}`
       );
+      if (res.notice) {
+        toast.info(res.notice);
+      }
       reloadWorkspace(activeSheet?.id);
     } catch {
       toast.error("Network error saving entry.");
@@ -626,6 +660,9 @@ export default function SalesFunnelView({
         return;
       }
       toast.success("Prospect & collaborative notes saved.");
+      if (res.notice) {
+        toast.info(res.notice);
+      }
       setEditingEntry(null);
       reloadWorkspace(activeSheet?.id);
     } finally {
@@ -748,6 +785,11 @@ export default function SalesFunnelView({
     );
   };
 
+  const addRowColumns = useMemo(
+    () => visibleColumns.filter((col) => col.key !== "bdmEmail"),
+    [visibleColumns]
+  );
+
   const handleCreateManualEntry = async () => {
     if (!activeSheet || activeSheet.sheetType !== "BDM_SHEET") return;
 
@@ -802,6 +844,9 @@ export default function SalesFunnelView({
         return;
       }
       toast.success("Prospect added to sheet.");
+      if (res.notice) {
+        toast.info(res.notice);
+      }
       setIsAddRowOpen(false);
       setManualValues({ status: "Pending" });
       setManualNotInterestedReason("");
@@ -845,6 +890,7 @@ export default function SalesFunnelView({
     }
   };
 
+  // Determines which remark field is edited directly inline based on active user's role in Common view
   const getPrimaryRemarkKeyForInline = (): "remark" | "tlRemark" | "bmRemark" | "hodRemark" => {
     if (isHighValueView) {
       if (userFunnelRole === "TL") return "tlRemark";
@@ -871,15 +917,14 @@ export default function SalesFunnelView({
             </div>
             <Badge
               variant="outline"
-              className={`mt-1 text-[10px] ${
-                tierMeta.tier === "ABOVE_1L"
-                  ? "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300"
-                  : tierMeta.tier === "50K_TO_1L"
-                    ? "bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-950/60 dark:text-orange-300"
-                    : tierMeta.tier === "10K_TO_50K"
-                      ? "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300"
-                      : "bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-300"
-              }`}
+              className={`mt-1 text-[10px] ${tierMeta.tier === "ABOVE_1L"
+                ? "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300"
+                : tierMeta.tier === "50K_TO_1L"
+                  ? "bg-orange-100 text-orange-800 border-orange-300 dark:bg-orange-950/60 dark:text-orange-300"
+                  : tierMeta.tier === "10K_TO_50K"
+                    ? "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300"
+                    : "bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-300"
+                }`}
             >
               {tierMeta.badge}
             </Badge>
@@ -1014,7 +1059,6 @@ export default function SalesFunnelView({
               <input
                 type="text"
                 value={draft.serviceInquired}
-                placeholder="—"
                 onChange={(e) =>
                   updateRowDraft(entry, { serviceInquired: e.target.value })
                 }
@@ -1022,7 +1066,7 @@ export default function SalesFunnelView({
               />
             ) : (
               <span className="font-medium text-slate-800 dark:text-slate-200">
-                {entry.serviceInquired || "—"}
+                {entry.serviceInquired}
               </span>
             )}
             {(entry.firstStatus || entry.talkTimeMinutes > 0) && (
@@ -1076,15 +1120,14 @@ export default function SalesFunnelView({
                   status: e.target.value as FunnelEntryStatus,
                 })
               }
-              className={`w-full h-7 px-2 rounded-lg border text-xs font-semibold ${
-                draft.status === "Converted"
-                  ? "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
-                  : draft.status === "Not Interested"
-                    ? "bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
-                    : draft.status === "Interested" || draft.status === "Proposal Sent"
-                      ? "bg-sky-50 border-sky-300 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
-                      : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700"
-              }`}
+              className={`w-full h-7 px-2 rounded-lg border text-xs font-semibold ${draft.status === "Converted"
+                ? "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                : draft.status === "Not Interested"
+                  ? "bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
+                  : draft.status === "Interested" || draft.status === "Proposal Sent"
+                    ? "bg-sky-50 border-sky-300 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
+                    : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700"
+                }`}
             >
               {FUNNEL_ENTRY_STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -1125,13 +1168,12 @@ export default function SalesFunnelView({
               onChange={(e) =>
                 updateRowDraft(entry, { followUpDate: e.target.value })
               }
-              className={`w-full h-7 px-2 rounded-lg border text-xs ${
-                entry.isMissedFollowUp
-                  ? "border-rose-400 bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200 font-semibold"
-                  : isDueToday
-                    ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200 font-semibold"
-                    : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              }`}
+              className={`w-full h-7 px-2 rounded-lg border text-xs ${entry.isMissedFollowUp
+                ? "border-rose-400 bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200 font-semibold"
+                : isDueToday
+                  ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200 font-semibold"
+                  : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                }`}
             />
             {entry.isMissedFollowUp && (
               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-600">
@@ -1142,6 +1184,24 @@ export default function SalesFunnelView({
             {!entry.isMissedFollowUp && isDueToday && (
               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-600">
                 <Clock className="w-3 h-3" /> Due Today
+              </span>
+            )}
+            {entry.followUpApprovalStatus === "PENDING_HOD" && (
+              <span
+                title={`Requested >14d follow-up (${entry.requestedFollowUpDate || entry.followUpDate || "N/A"}) — waiting on Sales HOD approval (auto-rotates after 3 days if unapproved)`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-100/90 dark:bg-amber-950/50 border border-amber-300/80 dark:border-amber-800 text-[10px] font-bold text-amber-800 dark:text-amber-300"
+              >
+                <CalendarClock className="w-3 h-3 shrink-0" />
+                Pending HOD Approval
+              </span>
+            )}
+            {entry.followUpApprovalStatus === "APPROVED" && (
+              <span
+                title={`Protected until ${entry.approvedFollowUpDate || entry.followUpDate || "N/A"} • Approved by ${entry.followUpReviewedByName || "Sales HOD"}`}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-100/90 dark:bg-emerald-950/50 border border-emerald-300/80 dark:border-emerald-800 text-[10px] font-bold text-emerald-800 dark:text-emerald-300"
+              >
+                <ShieldCheck className="w-3 h-3 shrink-0" />
+                HOD Approved (Protected)
               </span>
             )}
           </td>
@@ -1203,11 +1263,10 @@ export default function SalesFunnelView({
                   ? "Required: BDM Remark *"
                   : `Add ${roleLabelMap[primaryKey]}...`
               }
-              className={`w-full h-7 px-2 rounded-lg border text-xs ${
-                showNotInterestedRequired && draft.remark.trim().length < 2
-                  ? "border-rose-300 dark:border-rose-700 bg-rose-50/40 dark:bg-rose-950/20"
-                  : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              }`}
+              className={`w-full h-7 px-2 rounded-lg border text-xs ${showNotInterestedRequired && draft.remark.trim().length < 2
+                ? "border-rose-300 dark:border-rose-700 bg-rose-50/40 dark:bg-rose-950/20"
+                : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                }`}
             />
             {siblingChips.length > 0 && (
               <div className="flex flex-col gap-0.5">
@@ -1362,19 +1421,17 @@ export default function SalesFunnelView({
                     size="sm"
                     variant="outline"
                     onClick={handleOpenShareModal}
-                    className={`h-8 text-xs gap-1.5 ${
-                      isOpenPoolView
-                        ? "border-[#F0944D]/60 bg-[#F0944D]/10 text-[#C66318] dark:text-[#F0944D]"
-                        : ""
-                    }`}
+                    className={`h-8 text-xs gap-1.5 ${isOpenPoolView
+                      ? "border-[#F0944D]/60 bg-[#F0944D]/10 text-[#C66318] dark:text-[#F0944D]"
+                      : ""
+                      }`}
                   >
                     <Share2 className="w-3.5 h-3.5 text-[#588594]" />
                     {isOpenPoolView
-                      ? `Share Open Sheet (${
-                          activeSheet.shareWithAllSales
-                            ? "All Sales"
-                            : activeSheet.sharedWithEmployeeIds.length
-                        })`
+                      ? `Share Open Sheet (${activeSheet.shareWithAllSales
+                        ? "All Sales"
+                        : activeSheet.sharedWithEmployeeIds.length
+                      })`
                       : `Share Sheet (${activeSheet.sharedWithEmployeeIds.length})`}
                   </Button>
                 )}
@@ -1408,6 +1465,45 @@ export default function SalesFunnelView({
               </>
             )}
 
+            {canApproveExtendedFollowUp && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setIsHodApprovalsOpen(true)}
+                className={`h-8 text-xs font-semibold gap-1.5 ${
+                  pendingHodApprovals.length > 0
+                    ? "border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 hover:bg-amber-100"
+                    : "border-slate-200 dark:border-slate-700"
+                }`}
+              >
+                <CalendarClock className="w-3.5 h-3.5 text-[#F0944D]" />
+                <span>HOD Approvals</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                    pendingHodApprovals.length > 0
+                      ? "bg-[#F0944D] text-white"
+                      : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
+                  }`}
+                >
+                  {pendingHodApprovals.length}
+                </span>
+              </Button>
+            )}
+
+            {canMassDeleteFunnel && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setIsUndoMassDeleteOpen(true)}
+                className="h-8 text-xs font-semibold gap-1.5 border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Undo / Mass Delete
+              </Button>
+            )}
+
             {canRunEscalations && (
               <Button
                 type="button"
@@ -1428,9 +1524,10 @@ export default function SalesFunnelView({
           </div>
         </div>
 
-        {/* Sheet Selector Dropdown + Pinned Open Sheet Pill */}
+        {/* Phase 3: Clean Sheet Selector Dropdown + Pinned Open Sheet Pill */}
         <div className="relative z-40 flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl bg-white/80 dark:bg-[#0E131F]/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
           <div className="flex flex-wrap items-center gap-2.5">
+            {/* Searchable Sheet Selector Dropdown */}
             <div ref={sheetMenuRef} className="relative">
               <button
                 type="button"
@@ -1473,9 +1570,8 @@ export default function SalesFunnelView({
                     </Badge>
                   )}
                   <ChevronDown
-                    className={`w-4 h-4 text-slate-400 transition-transform ${
-                      isSheetMenuOpen ? "rotate-180" : ""
-                    }`}
+                    className={`w-4 h-4 text-slate-400 transition-transform ${isSheetMenuOpen ? "rotate-180" : ""
+                      }`}
                   />
                 </div>
               </button>
@@ -1496,6 +1592,7 @@ export default function SalesFunnelView({
                   </div>
 
                   <div className="max-h-[340px] overflow-y-auto p-1.5 space-y-2">
+                    {/* Group 1: Common Sheets */}
                     {highValueSheet && (
                       <div className="space-y-1">
                         <div className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -1507,11 +1604,10 @@ export default function SalesFunnelView({
                             setIsSheetMenuOpen(false);
                             reloadWorkspace(highValueSheet.id);
                           }}
-                          className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                            activeSheet?.id === highValueSheet.id
-                              ? "bg-[#F0944D]/15 text-[#C66318] dark:text-[#F0944D] border border-[#F0944D]/40"
-                              : "hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
-                          }`}
+                          className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${activeSheet?.id === highValueSheet.id
+                            ? "bg-[#F0944D]/15 text-[#C66318] dark:text-[#F0944D] border border-[#F0944D]/40"
+                            : "hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
+                            }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <Star className="w-4 h-4 text-[#F0944D] shrink-0" />
@@ -1536,6 +1632,7 @@ export default function SalesFunnelView({
                       </div>
                     )}
 
+                    {/* Group 2: BDM Sheets */}
                     <div className="space-y-1">
                       <div className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
                         <span>BDM Sheets ({bdmSheets.length})</span>
@@ -1555,11 +1652,10 @@ export default function SalesFunnelView({
                                 setIsSheetMenuOpen(false);
                                 reloadWorkspace(sheet.id);
                               }}
-                              className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
-                                isSelected
-                                  ? "bg-[#EBF3F6] dark:bg-slate-800 text-slate-900 dark:text-white border border-[#ACCAD5]"
-                                  : "hover:bg-slate-100/70 dark:hover:bg-slate-800/50"
-                              }`}
+                              className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${isSelected
+                                ? "bg-[#EBF3F6] dark:bg-slate-800 text-slate-900 dark:text-white border border-[#ACCAD5]"
+                                : "hover:bg-slate-100/70 dark:hover:bg-slate-800/50"
+                                }`}
                             >
                               <div className="min-w-0">
                                 <div className="text-xs font-semibold truncate">
@@ -1588,24 +1684,23 @@ export default function SalesFunnelView({
               )}
             </div>
 
+            {/* Pinned Open Sheet Pill Button Right Next to Dropdown */}
             {openPoolSheet && (
               <button
                 type="button"
                 onClick={() => reloadWorkspace(openPoolSheet.id)}
-                className={`h-10 px-4 rounded-xl border text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-2xs ${
-                  isOpenPoolView
-                    ? "bg-gradient-to-r from-[#F0944D] to-[#e07a2e] text-white border-[#F0944D] shadow-sm"
-                    : "bg-amber-50/90 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 border-amber-300/80 dark:border-amber-800/70 hover:bg-amber-100 dark:hover:bg-amber-950/50"
-                }`}
+                className={`h-10 px-4 rounded-xl border text-xs font-bold transition-all flex items-center gap-2 cursor-pointer shadow-2xs ${isOpenPoolView
+                  ? "bg-gradient-to-r from-[#F0944D] to-[#e07a2e] text-white border-[#F0944D] shadow-sm"
+                  : "bg-amber-50/90 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 border-amber-300/80 dark:border-amber-800/70 hover:bg-amber-100 dark:hover:bg-amber-950/50"
+                  }`}
               >
                 <Inbox className="w-4 h-4" />
                 <span>Open Sheet</span>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                    isOpenPoolView
-                      ? "bg-white/25 text-white"
-                      : "bg-[#F0944D] text-white"
-                  }`}
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isOpenPoolView
+                    ? "bg-white/25 text-white"
+                    : "bg-[#F0944D] text-white"
+                    }`}
                 >
                   {openPoolCount}
                 </span>
@@ -2644,6 +2739,30 @@ export default function SalesFunnelView({
             columns={columns}
           />
         )}
+        {canMassDeleteFunnel && (
+          <FunnelUndoMassDeleteModal
+            open={isUndoMassDeleteOpen}
+            onOpenChange={setIsUndoMassDeleteOpen}
+            sheets={sheets}
+            onDeleteSuccess={() => {
+              reloadWorkspace(activeSheet?.id);
+              router.refresh();
+            }}
+          />
+        )}
+
+        {canApproveExtendedFollowUp && (
+          <FunnelHodApprovalsModal
+            open={isHodApprovalsOpen}
+            onOpenChange={setIsHodApprovalsOpen}
+            approvals={pendingHodApprovals}
+            onDecisionSuccess={() => {
+              reloadWorkspace(activeSheet?.id);
+              router.refresh();
+            }}
+          />
+        )}
+
 
         <SuperAdminBulkActionBar
           isSuperAdmin={canBulkDeleteFunnel}

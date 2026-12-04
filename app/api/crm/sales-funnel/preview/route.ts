@@ -4,23 +4,36 @@ import { db } from "@/lib/db";
 import { SalesFunnelSheetType } from "@prisma/client";
 import { parseTalkTimeToMinutes } from "@/lib/hrms/sales-reports";
 import {
-  buildFunnelDedupeKeys,
+  canApproveExtendedFollowUp,
   canManageFunnelWorkspace,
   ensureSalesFunnelDefaultColumns,
   FunnelEntryStatus,
-  getIstDateKey,
   getMissedEscalationTier,
+  isExtendedFollowUpDate,
   MissedEscalationTier,
+  normalizeSalesFunnelPhone,
   validateFunnelRowAgainstColumns,
 } from "@/lib/hrms/sales-funnel";
 
 export const dynamic = "force-dynamic";
+
+export interface FunnelPreviewDuplicateDetail {
+  rowIndex: number;
+  phone: string;
+  normalizedPhone: string;
+  incomingBdmName: string;
+  incomingBdmEmail: string;
+  duplicateType: "CRM" | "FILE";
+  alreadyExistsIn: string;
+  existingStatus: string;
+}
 
 export interface FunnelPreviewRowResult {
   rowIndex: number;
   companyName: string;
   contactPersonName: string;
   phone: string;
+  normalizedPhone: string | null;
   email: string;
   city: string;
   state: string;
@@ -32,13 +45,17 @@ export interface FunnelPreviewRowResult {
   talkTimeMinutes: number;
   status: FunnelEntryStatus;
   followUpDate: string;
+  isExtendedFollowUp: boolean;
   remark: string;
   bdmEmail: string;
   customFields: Record<string, unknown>;
   matchedBdmId: string | null;
   matchedBdmName: string | null;
   sheetExists: boolean;
-  action: "INSERT" | "UPDATE_CALL_STATS" | "ERROR";
+  action: "INSERT" | "DUPLICATE_IN_CRM" | "DUPLICATE_IN_FILE" | "ERROR";
+  duplicateType?: "CRM" | "FILE";
+  duplicateOwnerLabel?: string;
+  duplicateExistingStatus?: string;
   error?: string;
   rawRow: Record<string, unknown>;
 }
@@ -52,7 +69,7 @@ export async function POST(req: NextRequest) {
 
     const empRecord = await db.employee.findUnique({
       where: { id: user.id },
-      select: { designation: true },
+      select: { designation: true, department: true, jobTitle: true, systemRole: true },
     });
 
     if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
@@ -78,7 +95,7 @@ export async function POST(req: NextRequest) {
 
     await ensureSalesFunnelDefaultColumns(user.id);
 
-    const [columns, allEmployees, allBdmSheets, openEntries] = await Promise.all([
+    const [columns, allEmployees, allBdmSheets, existingEntries] = await Promise.all([
       db.salesFunnelColumn.findMany({ orderBy: { sortOrder: "asc" } }),
       db.employee.findMany({
         where: { status: { not: "TERMINATED" } },
@@ -95,19 +112,23 @@ export async function POST(req: NextRequest) {
         select: { id: true, ownerBdmId: true, name: true },
       }),
       db.salesFunnelEntry.findMany({
-        where: { status: { notIn: ["Converted", "Not Interested"] } },
         select: {
           id: true,
-          bdmId: true,
           phone: true,
-          email: true,
-          contactPersonName: true,
-          companyName: true,
-          importedAt: true,
+          normalizedPhone: true,
+          status: true,
+          isOpenPool: true,
+          bdm: {
+            select: {
+              firstName: true,
+              lastName: true,
+            },
+          },
         },
       }),
     ]);
 
+    const canAutoApproveExtended = canApproveExtendedFollowUp(user, empRecord);
     const empByEmail = new Map(
       allEmployees.map((e) => [e.workEmail.trim().toLowerCase(), e])
     );
@@ -117,23 +138,29 @@ export async function POST(req: NextRequest) {
         .map((s) => [s.ownerBdmId!, s])
     );
 
-    const todayKey = getIstDateKey();
-    const existingEntryKeys = new Set<string>();
-    for (const entry of openEntries) {
-      const entryDateKey = getIstDateKey(entry.importedAt);
-      for (const k of buildFunnelDedupeKeys({
-        bdmId: entry.bdmId,
-        istDateKey: entryDateKey,
-        phone: entry.phone,
-        email: entry.email,
-        contactPersonName: entry.contactPersonName,
-        companyName: entry.companyName,
-      })) {
-        existingEntryKeys.add(k);
+    const existingDbPhoneMap = new Map<
+      string,
+      { ownerLabel: string; status: string }
+    >();
+    for (const entry of existingEntries) {
+      const norm = entry.normalizedPhone || normalizeSalesFunnelPhone(entry.phone);
+      if (!norm) continue;
+      if (!existingDbPhoneMap.has(norm)) {
+        const bdmName = `${entry.bdm.firstName} ${entry.bdm.lastName}`.trim();
+        existingDbPhoneMap.set(norm, {
+          ownerLabel: entry.isOpenPool ? "Open Sheet" : `${bdmName}'s Sheet`,
+          status: entry.status,
+        });
       }
     }
 
+    const seenInFileMap = new Map<
+      string,
+      { rowIndex: number; ownerLabel: string; status: string }
+    >();
+
     const previewRows: FunnelPreviewRowResult[] = [];
+    const duplicateRows: FunnelPreviewDuplicateDetail[] = [];
     const groupedMap = new Map<
       string,
       {
@@ -143,6 +170,7 @@ export async function POST(req: NextRequest) {
         sheetExists: boolean;
         insertCount: number;
         updateCount: number;
+        duplicateSkippedCount: number;
       }
     >();
 
@@ -180,12 +208,15 @@ export async function POST(req: NextRequest) {
       );
 
       const n = validation.normalized;
+      const normalizedPhone = normalizeSalesFunnelPhone(n.phone);
+      const extFollowUp = isExtendedFollowUpDate(n.followUpDate);
       const tierMeta = getMissedEscalationTier(n.ticketSize);
       const basePreviewRow = {
         rowIndex: i + 1,
         companyName: n.companyName || "",
         contactPersonName: n.contactPersonName || "",
         phone: n.phone || "",
+        normalizedPhone,
         email: n.email || "",
         city: n.city || "",
         state: n.state || "",
@@ -197,6 +228,7 @@ export async function POST(req: NextRequest) {
         talkTimeMinutes: n.talkTimeMinutes,
         status: n.status,
         followUpDate: n.followUpDateIso,
+        isExtendedFollowUp: extFollowUp.isExtended,
         remark: n.remark || "",
         bdmEmail: n.bdmEmail,
         customFields: n.customFields,
@@ -228,38 +260,20 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
+      const bdmName = `${matchedEmp.firstName} ${matchedEmp.lastName}`.trim();
       const sheetExists = sheetByBdmId.has(matchedEmp.id);
       if (!sheetExists && !autoCreateSheets) {
         previewRows.push({
           ...basePreviewRow,
           matchedBdmId: matchedEmp.id,
-          matchedBdmName: `${matchedEmp.firstName} ${matchedEmp.lastName}`.trim(),
+          matchedBdmName: bdmName,
           sheetExists: false,
           action: "ERROR",
-          error: `BDM Sheet missing for ${matchedEmp.firstName} ${matchedEmp.lastName} (enable auto-create tab)`,
+          error: `BDM Sheet missing for ${bdmName} (enable auto-create tab)`,
         });
         continue;
       }
 
-      const dedupeKeys = buildFunnelDedupeKeys({
-        bdmId: matchedEmp.id,
-        istDateKey: todayKey,
-        phone: n.phone,
-        email: n.email,
-        contactPersonName: n.contactPersonName,
-        companyName: n.companyName,
-      });
-
-      const isDuplicate = dedupeKeys.some((k) => existingEntryKeys.has(k));
-      const action: "INSERT" | "UPDATE_CALL_STATS" = isDuplicate
-        ? "UPDATE_CALL_STATS"
-        : "INSERT";
-
-      for (const k of dedupeKeys) {
-        existingEntryKeys.add(k);
-      }
-
-      const bdmName = `${matchedEmp.firstName} ${matchedEmp.lastName}`.trim();
       const group = groupedMap.get(matchedEmp.id) || {
         bdmId: matchedEmp.id,
         bdmName,
@@ -267,9 +281,74 @@ export async function POST(req: NextRequest) {
         sheetExists,
         insertCount: 0,
         updateCount: 0,
+        duplicateSkippedCount: 0,
       };
-      if (action === "INSERT") group.insertCount += 1;
-      else group.updateCount += 1;
+
+      if (normalizedPhone) {
+        const dbHit = existingDbPhoneMap.get(normalizedPhone);
+        if (dbHit) {
+          group.duplicateSkippedCount += 1;
+          groupedMap.set(matchedEmp.id, group);
+          duplicateRows.push({
+            rowIndex: i + 1,
+            phone: n.phone || normalizedPhone,
+            normalizedPhone,
+            incomingBdmName: bdmName,
+            incomingBdmEmail: matchedEmp.workEmail,
+            duplicateType: "CRM",
+            alreadyExistsIn: dbHit.ownerLabel,
+            existingStatus: dbHit.status,
+          });
+          previewRows.push({
+            ...basePreviewRow,
+            matchedBdmId: matchedEmp.id,
+            matchedBdmName: bdmName,
+            sheetExists,
+            action: "DUPLICATE_IN_CRM",
+            duplicateType: "CRM",
+            duplicateOwnerLabel: dbHit.ownerLabel,
+            duplicateExistingStatus: dbHit.status,
+            error: `Skipped: Phone already exists in ${dbHit.ownerLabel} (${dbHit.status})`,
+          });
+          continue;
+        }
+
+        const fileHit = seenInFileMap.get(normalizedPhone);
+        if (fileHit) {
+          group.duplicateSkippedCount += 1;
+          groupedMap.set(matchedEmp.id, group);
+          duplicateRows.push({
+            rowIndex: i + 1,
+            phone: n.phone || normalizedPhone,
+            normalizedPhone,
+            incomingBdmName: bdmName,
+            incomingBdmEmail: matchedEmp.workEmail,
+            duplicateType: "FILE",
+            alreadyExistsIn: `Same File (Row #${fileHit.rowIndex} → ${fileHit.ownerLabel})`,
+            existingStatus: fileHit.status,
+          });
+          previewRows.push({
+            ...basePreviewRow,
+            matchedBdmId: matchedEmp.id,
+            matchedBdmName: bdmName,
+            sheetExists,
+            action: "DUPLICATE_IN_FILE",
+            duplicateType: "FILE",
+            duplicateOwnerLabel: `Row #${fileHit.rowIndex} (${fileHit.ownerLabel})`,
+            duplicateExistingStatus: fileHit.status,
+            error: "Duplicate in File (Skipped)",
+          });
+          continue;
+        }
+
+        seenInFileMap.set(normalizedPhone, {
+          rowIndex: i + 1,
+          ownerLabel: `${bdmName}'s Sheet`,
+          status: n.status,
+        });
+      }
+
+      group.insertCount += 1;
       groupedMap.set(matchedEmp.id, group);
 
       previewRows.push({
@@ -277,24 +356,32 @@ export async function POST(req: NextRequest) {
         matchedBdmId: matchedEmp.id,
         matchedBdmName: bdmName,
         sheetExists,
-        action,
+        action: "INSERT",
       });
     }
 
-    const validRows = previewRows.filter((p) => p.action !== "ERROR");
+    const validRows = previewRows.filter((p) => p.action === "INSERT");
+    const duplicateCrmCount = previewRows.filter((p) => p.action === "DUPLICATE_IN_CRM").length;
+    const duplicateFileCount = previewRows.filter((p) => p.action === "DUPLICATE_IN_FILE").length;
     const errorRows = previewRows.filter((p) => p.action === "ERROR");
+    const extendedFollowUpCount = validRows.filter((p) => p.isExtendedFollowUp).length;
 
     return NextResponse.json({
       success: true,
       summary: {
         totalRows: previewRows.length,
         matchedRows: validRows.length,
-        insertCount: previewRows.filter((p) => p.action === "INSERT").length,
-        updateCount: previewRows.filter((p) => p.action === "UPDATE_CALL_STATS").length,
+        insertCount: validRows.length,
+        updateCount: 0,
+        duplicateCrmCount,
+        duplicateFileCount,
         errorCount: errorRows.length,
+        extendedFollowUpCount,
+        canAutoApproveExtended,
         groupedByBdm: Array.from(groupedMap.values()),
       },
       previewRows,
+      duplicateRows,
       errorRows,
     });
   } catch (err: unknown) {

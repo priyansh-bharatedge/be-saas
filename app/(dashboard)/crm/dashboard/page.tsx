@@ -1,7 +1,14 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getDashboardDataAction } from "@/lib/actions/dashboard";
+import { getTodayAttendanceAction } from "@/lib/actions/attendance";
+import {
+  resolveAuthorizedViewAsUser,
+  ViewAsAuthorizationError,
+} from "@/lib/auth/view-as";
 import CrmDashboardClient from "@/components/crm/dashboard/CrmDashboardClient";
+import ClockWidget from "@/components/attendance/ClockWidget";
+import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { ExecutiveDateRange } from "@/lib/dashboard/revenue";
 import Link from "next/link";
@@ -18,6 +25,7 @@ interface CrmDashboardPageProps {
     dept?: string;
     tlId?: string;
     empId?: string;
+    viewAsUserId?: string;
   }>;
 }
 
@@ -28,29 +36,76 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
   }
 
   const sp = await searchParams;
-  const res = await getDashboardDataAction({
-    range: (sp.range as ExecutiveDateRange) || "monthly",
-    from: sp.from,
-    to: sp.to,
-    scopeMode: (sp.scopeMode as "auto" | "own" | "team" | "dept" | "all") || "auto",
-    targetDepartment: sp.dept,
-    targetTlId: sp.tlId,
-    targetEmployeeId: sp.empId,
-  });
+
+  let viewAsContext;
+  try {
+    viewAsContext = await resolveAuthorizedViewAsUser(user, sp.viewAsUserId);
+  } catch (err) {
+    const message =
+      err instanceof ViewAsAuthorizationError
+        ? err.message
+        : "Forbidden: You are not authorized to inspect this employee's dashboard.";
+    return (
+      <div className="p-8 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-900/40 text-center space-y-3">
+        <p className="text-sm font-bold text-rose-700 dark:text-rose-400">
+          Inspection Access Denied
+        </p>
+        <p className="text-xs text-slate-500">{message}</p>
+        <Link href="/admin">
+          <Button variant="outline" size="sm" className="h-8 text-xs rounded-full mt-2">
+            Back to Super Admin Command Center
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
+  const isInspecting = viewAsContext.isInspecting;
+  const inspectedEmployee = viewAsContext.inspectedEmployee;
+
+  const [res, viewedAttendanceRes] = await Promise.all([
+    getDashboardDataAction({
+      range: (sp.range as ExecutiveDateRange) || "monthly",
+      from: sp.from,
+      to: sp.to,
+      scopeMode: (sp.scopeMode as "auto" | "own" | "team" | "dept" | "all") || "auto",
+      targetDepartment: sp.dept,
+      targetTlId: sp.tlId,
+      targetEmployeeId: sp.empId,
+      viewAsUserId: sp.viewAsUserId,
+    }),
+    isInspecting && inspectedEmployee
+      ? getTodayAttendanceAction(inspectedEmployee.id)
+      : Promise.resolve(null),
+  ]);
+
+  const viewedAttendance =
+    viewedAttendanceRes && viewedAttendanceRes.success && viewedAttendanceRes.data
+      ? viewedAttendanceRes.data
+      : null;
 
   return (
     <PermissionGuard product="CRM" moduleKey="dashboard">
       <div className="space-y-6">
+        {isInspecting && inspectedEmployee && (
+          <ViewAsOversightBanner
+            inspectedEmployee={inspectedEmployee}
+            currentSurface="CRM"
+          />
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              CRM Department Telemetry
+              {isInspecting && inspectedEmployee
+                ? `${inspectedEmployee.name} — Dashboard Overview`
+                : "CRM Department Telemetry"}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Role- &amp; hierarchy-scoped analytics across Sales, Operations, Legal, Accounts, and Quality (IST).
             </p>
           </div>
-          {user.systemRole === "SUPER_ADMIN" || user.systemRole === "ADMIN" ? (
+          {!isInspecting && (user.systemRole === "SUPER_ADMIN" || user.systemRole === "ADMIN") ? (
             <Link href="/admin">
               <Button variant="outline" size="sm" className="h-8 text-xs rounded-full">
                 Open Executive Command Center
@@ -60,7 +115,25 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
         </div>
 
         {res.success && res.data ? (
-          <CrmDashboardClient initialData={res.data} />
+          <>
+            <CrmDashboardClient
+              initialData={res.data}
+              viewAsUserId={inspectedEmployee?.id}
+              readOnly={isInspecting}
+            />
+            {isInspecting && inspectedEmployee && (
+              <div className="space-y-2 pt-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Employee Time &amp; Attendance Snapshot (Read-Only)
+                </h2>
+                <ClockWidget
+                  initialData={viewedAttendance}
+                  employeeId={inspectedEmployee.id}
+                  readOnly
+                />
+              </div>
+            )}
+          </>
         ) : (
           <div className="p-8 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-900/40 text-center space-y-2">
             <p className="text-sm font-bold text-rose-700 dark:text-rose-400">

@@ -4,12 +4,15 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
-import { requirePermission } from "@/lib/auth/rbac";
+import { isSuperAdminUser, requirePermission } from "@/lib/auth/rbac";
 import { auditPaymentScreenshots } from "@/lib/ai/vision-auditor";
 import {
   paymentRecordSchema,
+  superAdminEditPaymentSchema,
   quickClientSchema,
+  normalizePaymentScreenshots,
   PaymentRecordFormData,
+  SuperAdminEditPaymentData,
   QuickClientFormData,
   SerializedPaymentRecord,
   PaymentMasterData,
@@ -21,6 +24,7 @@ import {
   Prisma,
   NotificationType,
   DealStage,
+  SystemRole,
 } from "@prisma/client";
 import {
   formatPrismaFriendlyError,
@@ -37,6 +41,78 @@ export interface ActionResult<T = unknown> {
   count?: number;
 }
 
+function serializePaymentRecord(r: {
+  id: string;
+  receiptNumber: string;
+  clientId: string;
+  client: { name: string; phone: string; email: string | null };
+  dealId: string | null;
+  deal?: { dealNumber: string | null; title: string } | null;
+  amount: Prisma.Decimal | number;
+  bankType: SalaryEntity;
+  paymentType: PaymentType;
+  status: PaymentVerificationStatus;
+  paymentMode: string;
+  transactionRef: string | null;
+  screenshotUrl: string | null;
+  screenshotKey: string | null;
+  screenshotUrls?: string[] | null;
+  aiVerificationStatus: SerializedPaymentRecord["aiVerificationStatus"];
+  aiDetectedAmount: Prisma.Decimal | number | null;
+  aiAuditSummary: string | null;
+  aiAuditedAt: Date | null;
+  paymentDate: Date;
+  remarks: string | null;
+  isConvertedToDeal: boolean;
+  verifiedById: string | null;
+  verifiedBy?: { firstName: string; lastName: string } | null;
+  verifiedAt: Date | null;
+  recordedById: string | null;
+  recordedBy?: { firstName: string; lastName: string } | null;
+  createdAt: Date;
+  updatedAt: Date;
+}): SerializedPaymentRecord {
+  const screenshots = normalizePaymentScreenshots(r.screenshotUrls, r.screenshotUrl);
+  return {
+    id: r.id,
+    receiptNumber: r.receiptNumber,
+    clientId: r.clientId,
+    clientName: r.client.name,
+    clientPhone: r.client.phone,
+    clientEmail: r.client.email,
+    dealId: r.dealId,
+    dealNumber: r.deal?.dealNumber || null,
+    dealTitle: r.deal?.title || null,
+    amount: Number(r.amount),
+    bankType: r.bankType,
+    paymentType: r.paymentType,
+    status: r.status,
+    paymentMode: r.paymentMode,
+    transactionRef: r.transactionRef,
+    screenshotUrl: screenshots[0] || r.screenshotUrl || null,
+    screenshotKey: r.screenshotKey,
+    screenshotUrls: screenshots,
+    aiVerificationStatus: r.aiVerificationStatus,
+    aiDetectedAmount: r.aiDetectedAmount ? Number(r.aiDetectedAmount) : null,
+    aiAuditSummary: r.aiAuditSummary,
+    aiAuditedAt: r.aiAuditedAt ? r.aiAuditedAt.toISOString() : null,
+    paymentDate: r.paymentDate.toISOString().split("T")[0],
+    remarks: r.remarks,
+    isConvertedToDeal: r.isConvertedToDeal || Boolean(r.dealId),
+    verifiedById: r.verifiedById,
+    verifiedByName: r.verifiedBy
+      ? `${r.verifiedBy.firstName} ${r.verifiedBy.lastName}`.trim()
+      : null,
+    verifiedAt: r.verifiedAt ? r.verifiedAt.toISOString() : null,
+    recordedById: r.recordedById,
+    recordedByName: r.recordedBy
+      ? `${r.recordedBy.firstName} ${r.recordedBy.lastName}`.trim()
+      : null,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
 /**
  * Retrieves payment records with 3-tab filtering (All, Verified, Pending) and RBAC scoping
  */
@@ -49,6 +125,7 @@ export async function getPaymentRecordsAction(params: {
     payments: SerializedPaymentRecord[];
     isAccountsUser: boolean;
     canManageAll: boolean;
+    currentUserId: string;
   }>
 > {
   try {
@@ -140,44 +217,7 @@ export async function getPaymentRecordsAction(params: {
       },
     });
 
-    const serialized: SerializedPaymentRecord[] = records.map((r) => ({
-      id: r.id,
-      receiptNumber: r.receiptNumber,
-      clientId: r.clientId,
-      clientName: r.client.name,
-      clientPhone: r.client.phone,
-      clientEmail: r.client.email,
-      dealId: r.dealId,
-      dealNumber: r.deal?.dealNumber || null,
-      dealTitle: r.deal?.title || null,
-      amount: Number(r.amount),
-      bankType: r.bankType,
-      paymentType: r.paymentType,
-      status: r.status,
-      paymentMode: r.paymentMode,
-      transactionRef: r.transactionRef,
-      screenshotUrl: r.screenshotUrl,
-      screenshotKey: r.screenshotKey,
-      screenshotUrls: r.screenshotUrls || (r.screenshotUrl ? [r.screenshotUrl] : []),
-      aiVerificationStatus: r.aiVerificationStatus,
-      aiDetectedAmount: r.aiDetectedAmount ? Number(r.aiDetectedAmount) : null,
-      aiAuditSummary: r.aiAuditSummary,
-      aiAuditedAt: r.aiAuditedAt ? r.aiAuditedAt.toISOString() : null,
-      paymentDate: r.paymentDate.toISOString().split("T")[0],
-      remarks: r.remarks,
-      isConvertedToDeal: r.isConvertedToDeal || Boolean(r.dealId),
-      verifiedById: r.verifiedById,
-      verifiedByName: r.verifiedBy
-        ? `${r.verifiedBy.firstName} ${r.verifiedBy.lastName}`.trim()
-        : null,
-      verifiedAt: r.verifiedAt ? r.verifiedAt.toISOString() : null,
-      recordedById: r.recordedById,
-      recordedByName: r.recordedBy
-        ? `${r.recordedBy.firstName} ${r.recordedBy.lastName}`.trim()
-        : null,
-      createdAt: r.createdAt.toISOString(),
-      updatedAt: r.updatedAt.toISOString(),
-    }));
+    const serialized: SerializedPaymentRecord[] = records.map(serializePaymentRecord);
 
     return {
       success: true,
@@ -185,6 +225,7 @@ export async function getPaymentRecordsAction(params: {
         payments: serialized,
         isAccountsUser,
         canManageAll: scope.canManageAll,
+        currentUserId: user.id,
       },
     };
   } catch (error: any) {
@@ -225,6 +266,12 @@ export async function createPaymentRecordAction(
       return { success: false, error: "Selected client not found in database." };
     }
 
+    const normalizedScreenshots = normalizePaymentScreenshots(
+      parsed.screenshotUrls,
+      parsed.screenshotUrl
+    );
+    const primaryScreenshotUrl = normalizedScreenshots[0] || null;
+
     const istYear = getCurrentIstYear();
     const payment = await withUniqueCodeRetry({
       field: "receiptNumber",
@@ -242,17 +289,18 @@ export async function createPaymentRecordAction(
             status: PaymentVerificationStatus.UNVERIFIED,
             paymentMode: parsed.paymentMode || "BANK_TRANSFER",
             transactionRef: parsed.transactionRef || null,
-            screenshotUrl: parsed.screenshotUrl || null,
+            screenshotUrl: primaryScreenshotUrl,
             screenshotKey: parsed.screenshotKey || null,
-            screenshotUrls: parsed.screenshotUrls && parsed.screenshotUrls.length > 0
-              ? parsed.screenshotUrls
-              : (parsed.screenshotUrl ? [parsed.screenshotUrl] : []),
+            screenshotUrls: normalizedScreenshots,
             paymentDate: new Date(parsed.paymentDate),
             remarks: parsed.remarks || null,
             recordedById: user.id,
           },
           include: {
+            client: { select: { name: true, phone: true, email: true } },
             deal: { select: { id: true, dealNumber: true, title: true } },
+            recordedBy: { select: { firstName: true, lastName: true } },
+            verifiedBy: { select: { firstName: true, lastName: true } },
           },
         });
       },
@@ -299,35 +347,7 @@ export async function createPaymentRecordAction(
 
     return {
       success: true,
-      data: {
-        id: payment.id,
-        receiptNumber: payment.receiptNumber,
-        clientId: client.id,
-        clientName: client.name,
-        clientPhone: client.phone,
-        clientEmail: client.email,
-        dealId: payment.dealId,
-        dealNumber: payment.deal?.dealNumber || null,
-        dealTitle: payment.deal?.title || null,
-        amount: Number(payment.amount),
-        bankType: payment.bankType,
-        paymentType: payment.paymentType,
-        status: payment.status,
-        paymentMode: payment.paymentMode,
-        transactionRef: payment.transactionRef,
-        screenshotUrl: payment.screenshotUrl,
-        screenshotKey: payment.screenshotKey,
-        paymentDate: payment.paymentDate.toISOString().split("T")[0],
-        remarks: payment.remarks,
-        isConvertedToDeal: false,
-        verifiedById: null,
-        verifiedByName: null,
-        verifiedAt: null,
-        recordedById: user.id,
-        recordedByName: user.name,
-        createdAt: payment.createdAt.toISOString(),
-        updatedAt: payment.updatedAt.toISOString(),
-      },
+      data: serializePaymentRecord(payment),
     };
   } catch (error: any) {
     console.error("[createPaymentRecordAction Error]:", error);
@@ -475,37 +495,7 @@ export async function verifyPaymentRecordAction(
 
     return {
       success: true,
-      data: {
-        id: updated.id,
-        receiptNumber: updated.receiptNumber,
-        clientId: updated.clientId,
-        clientName: updated.client.name,
-        clientPhone: updated.client.phone,
-        clientEmail: updated.client.email,
-        dealId: updated.dealId,
-        dealNumber: updated.deal?.dealNumber || null,
-        dealTitle: updated.deal?.title || null,
-        amount: Number(updated.amount),
-        bankType: updated.bankType,
-        paymentType: updated.paymentType,
-        status: updated.status,
-        paymentMode: updated.paymentMode,
-        transactionRef: updated.transactionRef,
-        screenshotUrl: updated.screenshotUrl,
-        screenshotKey: updated.screenshotKey,
-        paymentDate: updated.paymentDate.toISOString().split("T")[0],
-        remarks: updated.remarks,
-        isConvertedToDeal: updated.isConvertedToDeal || Boolean(updated.dealId),
-        verifiedById: user.id,
-        verifiedByName: user.name,
-        verifiedAt: updated.verifiedAt?.toISOString() || null,
-        recordedById: updated.recordedById,
-        recordedByName: updated.recordedBy
-          ? `${updated.recordedBy.firstName} ${updated.recordedBy.lastName}`.trim()
-          : null,
-        createdAt: updated.createdAt.toISOString(),
-        updatedAt: updated.updatedAt.toISOString(),
-      },
+      data: serializePaymentRecord(updated),
     };
   } catch (error: any) {
     console.error("[verifyPaymentRecordAction Error]:", error);
@@ -677,24 +667,246 @@ export async function convertPaymentToDraftDealAction(
 }
 
 /**
- * Deletes payment record
+ * SUPER_ADMIN Only: Full edit of any payment record, linked client info, verification status,
+ * assigned BDM, and multi-screenshot attachments.
  */
-export async function deletePaymentRecordAction(id: string): Promise<ActionResult> {
+function authorizePaymentModification(
+  user: { id: string; role?: unknown; systemRole?: SystemRole; department?: string | null },
+  payment: { recordedById: string | null; status: PaymentVerificationStatus }
+): { allowed: boolean; isSuperAdmin: boolean; error?: string; statusCode?: number } {
+  const isSuperAdmin =
+    user.systemRole === SystemRole.SUPER_ADMIN ||
+    isSuperAdminUser(user as Parameters<typeof isSuperAdminUser>[0]);
+
+  if (isSuperAdmin) {
+    return { allowed: true, isSuperAdmin: true };
+  }
+
+  const isOwner = Boolean(payment.recordedById && payment.recordedById === user.id);
+  if (!isOwner) {
+    return {
+      allowed: false,
+      isSuperAdmin: false,
+      error: "Forbidden: You can only edit or delete your own payment records.",
+      statusCode: 403,
+    };
+  }
+
+  if (payment.status !== PaymentVerificationStatus.UNVERIFIED) {
+    return {
+      allowed: false,
+      isSuperAdmin: false,
+      error:
+        "Forbidden: Verified or declined payment records can only be modified or deleted by Super Admin.",
+      statusCode: 403,
+    };
+  }
+
+  return { allowed: true, isSuperAdmin: false };
+}
+
+/**
+ * Updates an existing Payment Record cleanly.
+ * Allowed for SUPER_ADMIN on any record, or for the creator/BDM while status is UNVERIFIED (Pending Accounts).
+ */
+export async function updatePaymentRecordAction(
+  paymentId: string,
+  raw: SuperAdminEditPaymentData
+): Promise<ActionResult<SerializedPaymentRecord> & { statusCode?: number }> {
   try {
     const user = await getCurrentUser();
-    if (!user) return { success: false, error: "Unauthorized." };
+    if (!user) {
+      return { success: false, error: "Unauthorized.", statusCode: 401 };
+    }
 
-    const perm = await requirePermission(user, "CRM", "payment_records", "canDelete");
-    if (!perm.allowed) return { success: false, error: perm.error };
+    const perm = await requirePermission(user, "CRM", "payment_records", "canView");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error, statusCode: 403 };
+    }
 
-    const payment = await db.paymentRecord.findUnique({ where: { id } });
-    if (!payment) return { success: false, error: "Payment record not found." };
+    const parsedResult = superAdminEditPaymentSchema.safeParse(raw);
+    if (!parsedResult.success) {
+      return {
+        success: false,
+        error: parsedResult.error.issues[0]?.message || "Validation failed.",
+        statusCode: 400,
+      };
+    }
+
+    const parsed = parsedResult.data;
+
+    if (parsed.paymentType === PaymentType.REMAINING_PAYMENT && !parsed.dealId) {
+      return {
+        success: false,
+        error: "Remaining payment must be linked to an existing Client Deal.",
+        statusCode: 400,
+      };
+    }
+
+    const normalizedScreenshots = normalizePaymentScreenshots(
+      parsed.screenshotUrls,
+      parsed.screenshotUrl
+    );
+    const primaryScreenshotUrl = normalizedScreenshots[0] || null;
+
+    const updated = await db.$transaction(async (tx) => {
+      const existing = await tx.paymentRecord.findUnique({
+        where: { id: paymentId },
+        include: { client: true },
+      });
+      if (!existing) {
+        throw new Error("NOT_FOUND:Payment record not found.");
+      }
+
+      const auth = authorizePaymentModification(user, existing);
+      if (!auth.allowed) {
+        throw new Error(`FORBIDDEN:${auth.error || "Forbidden."}`);
+      }
+
+      // Check phone conflict only if phone actually changed
+      if (parsed.clientPhone !== existing.client.phone) {
+        const conflict = await tx.client.findUnique({
+          where: { phone: parsed.clientPhone },
+          select: { id: true },
+        });
+        if (conflict && conflict.id !== existing.clientId) {
+          throw new Error(
+            `PHONE_CONFLICT:Phone number ${parsed.clientPhone} is already assigned to another client.`
+          );
+        }
+      }
+
+      // Keep linked client info synchronized
+      await tx.client.update({
+        where: { id: existing.clientId },
+        data: {
+          name: parsed.clientName,
+          phone: parsed.clientPhone,
+          email: parsed.clientEmail ? parsed.clientEmail : null,
+        },
+      });
+
+      // Strictly lock verification status, verifier, and owner BDM fields for non-Super Admin employees
+      let nextStatus = existing.status;
+      let nextVerifiedById = existing.verifiedById;
+      let nextVerifiedAt = existing.verifiedAt;
+      let nextRecordedById = existing.recordedById;
+
+      if (auth.isSuperAdmin) {
+        nextStatus = parsed.status ?? existing.status;
+        if (nextStatus === PaymentVerificationStatus.VERIFIED) {
+          if (existing.status !== PaymentVerificationStatus.VERIFIED) {
+            nextVerifiedById = existing.verifiedById || user.id;
+            nextVerifiedAt = existing.verifiedAt || new Date();
+          }
+        } else {
+          nextVerifiedById = null;
+          nextVerifiedAt = null;
+        }
+        nextRecordedById = parsed.recordedById ? parsed.recordedById : existing.recordedById;
+      }
+
+      const nextDealId = parsed.dealId ? parsed.dealId : null;
+
+      const row = await tx.paymentRecord.update({
+        where: { id: paymentId },
+        data: {
+          amount: new Prisma.Decimal(parsed.amount),
+          bankType: parsed.bankType,
+          paymentType: parsed.paymentType,
+          paymentMode: parsed.paymentMode,
+          transactionRef: parsed.transactionRef ? parsed.transactionRef : null,
+          paymentDate: new Date(parsed.paymentDate),
+          status: nextStatus,
+          verifiedById: nextVerifiedById,
+          verifiedAt: nextVerifiedAt,
+          recordedById: nextRecordedById,
+          dealId: nextDealId,
+          isConvertedToDeal: Boolean(nextDealId) || existing.isConvertedToDeal,
+          screenshotUrls: normalizedScreenshots,
+          screenshotUrl: primaryScreenshotUrl,
+          screenshotKey: primaryScreenshotUrl ? parsed.screenshotKey || existing.screenshotKey : null,
+          remarks: parsed.remarks ? parsed.remarks : null,
+        },
+        include: {
+          client: { select: { name: true, phone: true, email: true } },
+          deal: { select: { id: true, dealNumber: true, title: true } },
+          recordedBy: { select: { firstName: true, lastName: true } },
+          verifiedBy: { select: { firstName: true, lastName: true } },
+        },
+      });
+
+      return row;
+    });
+
+    revalidatePath("/crm/payments");
+    revalidatePath("/crm/deals");
+    revalidatePath("/crm/clients");
+
+    return {
+      success: true,
+      data: serializePaymentRecord(updated),
+    };
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Failed to update payment record.";
+    if (msg.startsWith("NOT_FOUND:")) {
+      return { success: false, error: msg.slice("NOT_FOUND:".length), statusCode: 404 };
+    }
+    if (msg.startsWith("FORBIDDEN:")) {
+      return { success: false, error: msg.slice("FORBIDDEN:".length), statusCode: 403 };
+    }
+    if (msg.startsWith("PHONE_CONFLICT:")) {
+      return { success: false, error: msg.slice("PHONE_CONFLICT:".length), statusCode: 400 };
+    }
+    console.error("[updatePaymentRecordAction Error]:", error);
+    return {
+      success: false,
+      error: formatPrismaFriendlyError(error, "Failed to update payment record."),
+      statusCode: 400,
+    };
+  }
+}
+
+/**
+ * Deletes payment record.
+ * Allowed for SUPER_ADMIN on any record, or for the creator/BDM while status is UNVERIFIED (Pending Accounts).
+ */
+export async function deletePaymentRecordAction(
+  id: string
+): Promise<ActionResult & { statusCode?: number }> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized.", statusCode: 401 };
+
+    const perm = await requirePermission(user, "CRM", "payment_records", "canView");
+    if (!perm.allowed) return { success: false, error: perm.error, statusCode: 403 };
+
+    const payment = await db.paymentRecord.findUnique({
+      where: { id },
+      select: { id: true, status: true, recordedById: true },
+    });
+    if (!payment) {
+      return { success: false, error: "Payment record not found.", statusCode: 404 };
+    }
+
+    const auth = authorizePaymentModification(user, payment);
+    if (!auth.allowed) {
+      return {
+        success: false,
+        error: auth.error || "Forbidden.",
+        statusCode: auth.statusCode || 403,
+      };
+    }
 
     await db.paymentRecord.delete({ where: { id } });
     revalidatePath("/crm/payments");
     return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message || "Failed to delete payment record." };
+  } catch (error: unknown) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to delete payment record.",
+      statusCode: 500,
+    };
   }
 }
 
@@ -776,7 +988,7 @@ export async function getPaymentMasterDataAction(): Promise<
       ];
     }
 
-    const [clients, deals] = await Promise.all([
+    const [clients, deals, employees] = await Promise.all([
       db.client.findMany({
         where: clientWhere,
         select: {
@@ -804,6 +1016,17 @@ export async function getPaymentMasterDataAction(): Promise<
         orderBy: { createdAt: "desc" },
         take: 150,
       }),
+      db.employee.findMany({
+        where: { status: "ACTIVE" },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          department: true,
+          employeeId: true,
+        },
+        orderBy: { firstName: "asc" },
+      }),
     ]);
 
     return {
@@ -825,6 +1048,12 @@ export async function getPaymentMasterDataAction(): Promise<
           totalValue: Number(d.totalValue || d.value || 0),
           amountReceived: Number(d.amountReceived || 0),
           amountPending: Number(d.amountPending || 0),
+        })),
+        employees: employees.map((e) => ({
+          id: e.id,
+          name: `${e.firstName} ${e.lastName}`.trim(),
+          department: e.department,
+          employeeId: e.employeeId,
         })),
       },
     };

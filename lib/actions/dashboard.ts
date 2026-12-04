@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { requirePermission } from "@/lib/auth/permissions";
+import { resolveAuthorizedViewAsUser } from "@/lib/auth/view-as";
 import {
   salesTargetSchema,
   SalesTargetFormData,
@@ -140,6 +141,7 @@ export async function getDashboardDataAction(params?: {
   targetDepartment?: string;
   targetTlId?: string;
   targetEmployeeId?: string;
+  viewAsUserId?: string;
 }): Promise<ActionResult<DashboardData>> {
   try {
     const user = await getCurrentUser();
@@ -148,8 +150,11 @@ export async function getDashboardDataAction(params?: {
     const perm = await requirePermission(user, "CRM", "dashboard", "canView");
     if (!perm.allowed) return { success: false, error: perm.error };
 
-    const userDept = (user.department || "").toLowerCase();
-    const systemRole = user.systemRole || "TEAM_MEMBER";
+    const viewAsContext = await resolveAuthorizedViewAsUser(user, params?.viewAsUserId);
+    const effectiveUser = viewAsContext.effectiveUser;
+
+    const userDept = (effectiveUser.department || "").toLowerCase();
+    const systemRole = effectiveUser.systemRole || "TEAM_MEMBER";
 
     const nowParts = toIstParts(new Date());
     let bounds: ResolvedIstDateRange;
@@ -185,10 +190,10 @@ export async function getDashboardDataAction(params?: {
     });
 
     const { scopeInfo, allowedEmployeeIds, isAdminOrSuperAdmin } = resolveScopedEmployees({
-      userId: user.id,
-      userRole: user.role,
+      userId: effectiveUser.id,
+      userRole: effectiveUser.role,
       userSystemRole: systemRole,
-      userDepartment: user.department || "Sales",
+      userDepartment: effectiveUser.department || "Sales",
       allEmployees,
       requestedScopeMode: params?.scopeMode,
       requestedDepartment: params?.targetDepartment,
@@ -563,14 +568,14 @@ export async function getDashboardDataAction(params?: {
     });
 
     const orgSummary = aggregateKpis(allBdmPerformance.map((b) => b.metrics));
-    const personalMetrics = computeSingleBdmKpis(user.id);
+    const personalMetrics = computeSingleBdmKpis(effectiveUser.id);
 
     let teamPerformance: TlTeamPerformance | undefined;
     if (isSalesTl || scopeInfo.selectedTlId !== "ALL") {
-      const tlIdTarget = scopeInfo.selectedTlId !== "ALL" ? scopeInfo.selectedTlId : user.id;
+      const tlIdTarget = scopeInfo.selectedTlId !== "ALL" ? scopeInfo.selectedTlId : effectiveUser.id;
       teamPerformance = teamsPerformance.find((t) => t.tlId === tlIdTarget) || {
         tlId: tlIdTarget,
-        tlName: user.name || "My Team",
+        tlName: effectiveUser.name || "My Team",
         teamMembers: allBdmPerformance,
         teamTotals: orgSummary,
       };
@@ -999,10 +1004,10 @@ export async function getDashboardDataAction(params?: {
     return {
       success: true,
       data: {
-        userDepartment: user.department || "Sales",
+        userDepartment: effectiveUser.department || "Sales",
         userSystemRole: systemRole,
-        userName: user.name || "Employee",
-        userId: user.id,
+        userName: effectiveUser.name || "Employee",
+        userId: effectiveUser.id,
         isSuperAdmin: isAdminOrSuperAdmin,
         isSalesHod,
         isSalesTl,
@@ -1032,7 +1037,7 @@ export async function getDashboardDataAction(params?: {
                   b.bdmId ===
                   (scopeInfo.selectedEmployeeId !== "ALL"
                     ? scopeInfo.selectedEmployeeId
-                    : user.id)
+                    : effectiveUser.id)
               )?.metrics || personalMetrics
               : orgSummary,
           topServices,

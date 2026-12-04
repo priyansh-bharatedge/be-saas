@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Dialog,
@@ -14,20 +14,22 @@ import { Badge } from "@/components/ui/badge";
 import {
   CreditCard,
   Building2,
-  Calendar,
   CheckCircle2,
-  Clock,
   ExternalLink,
   Eye,
-  IndianRupee,
   ShieldCheck,
   User,
-  Users,
-  AlertTriangle,
-  ArrowRight,
   Briefcase,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Pencil,
+  Images,
 } from "lucide-react";
-import { SerializedPaymentRecord } from "@/lib/validations/payment";
+import {
+  SerializedPaymentRecord,
+  normalizePaymentScreenshots,
+} from "@/lib/validations/payment";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 
 interface PaymentDetailModalProps {
@@ -36,6 +38,8 @@ interface PaymentDetailModalProps {
   onOpenChange: (open: boolean) => void;
   onConvertToDeal?: (paymentId: string) => void;
   isConverting?: boolean;
+  canEdit?: boolean;
+  onEdit?: (payment: SerializedPaymentRecord) => void;
 }
 
 export default function PaymentDetailModal({
@@ -44,8 +48,25 @@ export default function PaymentDetailModal({
   onOpenChange,
   onConvertToDeal,
   isConverting = false,
+  canEdit = false,
+  onEdit,
 }: PaymentDetailModalProps) {
+  const [activeSlide, setActiveSlide] = useState(0);
+
+  useEffect(() => {
+    setActiveSlide(0);
+  }, [payment?.id, open]);
+
   if (!payment) return null;
+
+  const screenshots = normalizePaymentScreenshots(
+    payment.screenshotUrls,
+    payment.screenshotUrl
+  );
+  const safeSlideIdx =
+    screenshots.length > 0 ? Math.min(activeSlide, screenshots.length - 1) : 0;
+  const currentShot = screenshots[safeSlideIdx] || null;
+  const isPdfUrl = (url: string) => /\.pdf($|\?)/i.test(url);
 
   const formatCurrency = (val?: number | null) => {
     return `₹${Number(val || 0).toLocaleString("en-IN")}`;
@@ -206,44 +227,165 @@ export default function PaymentDetailModal({
             )}
           </div>
 
-          {/* Proof Screenshot */}
-          <div className="rounded-xl border border-slate-200/80 bg-white p-4 space-y-2.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Payment Screenshot / Bank Slip
-            </span>
-            {payment.screenshotUrl ? (
+          {/* Proof Screenshots Gallery */}
+          <div className="rounded-xl border border-slate-200/80 bg-white p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Payment Screenshot / Bank Slip
+                </span>
+                {screenshots.length > 1 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                    <Images className="h-3 w-3" />
+                    {screenshots.length} Slips Attached
+                  </span>
+                )}
+              </div>
+
+              {screenshots.length > 1 && (
+                <span className="text-[11px] font-mono font-semibold text-slate-500">
+                  Slip {safeSlideIdx + 1} of {screenshots.length}
+                </span>
+              )}
+            </div>
+
+            {currentShot ? (
               <div className="space-y-3">
-                <div
-                  onClick={() =>
-                    openDocumentPreview(
-                      payment.screenshotUrl!,
-                      `Payment Slip Proof — ₹${payment.amount.toLocaleString("en-IN")}`,
-                      "image"
-                    )
-                  }
-                  className="max-h-60 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center p-2 cursor-pointer hover:opacity-95"
-                  title="Click to preview"
-                >
-                  <img
-                    src={payment.screenshotUrl}
-                    alt="Payment Slip Proof"
-                    className="max-h-56 max-w-full object-contain rounded"
-                  />
+                {/* Active Slip Spotlight Carousel */}
+                <div className="relative rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center p-2 min-h-[180px] max-h-64 overflow-hidden">
+                  {screenshots.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveSlide((prev) =>
+                          prev === 0 ? screenshots.length - 1 : prev - 1
+                        )
+                      }
+                      className="absolute left-2 top-1/2 -translate-y-1/2 z-10 h-8 w-8 rounded-full bg-white/95 border border-slate-200 shadow-sm hover:bg-white flex items-center justify-center text-slate-700 cursor-pointer"
+                      title="Previous slip"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                  )}
+
+                  <div
+                    onClick={() =>
+                      openDocumentPreview(
+                        currentShot,
+                        `Payment Slip ${safeSlideIdx + 1} of ${screenshots.length} — ₹${payment.amount.toLocaleString("en-IN")}`,
+                        isPdfUrl(currentShot) ? "pdf" : "image"
+                      )
+                    }
+                    className="w-full max-h-56 flex items-center justify-center cursor-pointer hover:opacity-95"
+                    title="Click to zoom full resolution"
+                  >
+                    {isPdfUrl(currentShot) ? (
+                      <div className="flex flex-col items-center gap-2 py-8 text-slate-600">
+                        <FileText className="h-10 w-10 text-rose-500" />
+                        <span className="text-xs font-semibold">
+                          PDF Bank Slip #{safeSlideIdx + 1} — Click to Preview
+                        </span>
+                      </div>
+                    ) : (
+                      <img
+                        src={currentShot}
+                        alt={`Payment Slip ${safeSlideIdx + 1} of ${screenshots.length}`}
+                        className="max-h-56 max-w-full object-contain rounded"
+                      />
+                    )}
+                  </div>
+
+                  {screenshots.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveSlide((prev) =>
+                          prev === screenshots.length - 1 ? 0 : prev + 1
+                        )
+                      }
+                      className="absolute right-2 top-1/2 -translate-y-1/2 z-10 h-8 w-8 rounded-full bg-white/95 border border-slate-200 shadow-sm hover:bg-white flex items-center justify-center text-slate-700 cursor-pointer"
+                      title="Next slip"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openDocumentPreview(
-                      payment.screenshotUrl!,
-                      `Payment Slip Proof — ₹${payment.amount.toLocaleString("en-IN")}`,
-                      "image"
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-600 hover:text-sky-700 hover:underline cursor-pointer"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  View Full Resolution Screenshot
-                </button>
+
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDocumentPreview(
+                        currentShot,
+                        `Payment Slip ${safeSlideIdx + 1} of ${screenshots.length} — ₹${payment.amount.toLocaleString("en-IN")}`,
+                        isPdfUrl(currentShot) ? "pdf" : "image"
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-600 hover:text-sky-700 hover:underline cursor-pointer"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    View Full Resolution {screenshots.length > 1 ? `(Slip ${safeSlideIdx + 1})` : "Screenshot"}
+                  </button>
+                </div>
+
+                {/* Responsive Thumbnail Grid for Split Payments */}
+                {screenshots.length > 1 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
+                    {screenshots.map((url, idx) => {
+                      const isSelected = idx === safeSlideIdx;
+                      return (
+                        <div
+                          key={`${url}-${idx}`}
+                          className={`rounded-lg border p-1.5 transition-all bg-slate-50/70 ${
+                            isSelected
+                              ? "border-[#F0944D] ring-2 ring-[#F0944D]/25 bg-orange-50/30"
+                              : "border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          <div
+                            onClick={() => setActiveSlide(idx)}
+                            className="h-20 w-full rounded overflow-hidden bg-white border border-slate-100 flex items-center justify-center cursor-pointer"
+                            title={`Select Slip ${idx + 1} of ${screenshots.length}`}
+                          >
+                            {isPdfUrl(url) ? (
+                              <FileText className="h-6 w-6 text-rose-500" />
+                            ) : (
+                              <img
+                                src={url}
+                                alt={`Slip ${idx + 1}`}
+                                className="h-full w-full object-contain"
+                              />
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-1 pt-1.5 px-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setActiveSlide(idx)}
+                              className="text-[10px] font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+                            >
+                              Slip {idx + 1} of {screenshots.length}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openDocumentPreview(
+                                  url,
+                                  `Payment Slip ${idx + 1} of ${screenshots.length} — ₹${payment.amount.toLocaleString("en-IN")}`,
+                                  isPdfUrl(url) ? "pdf" : "image"
+                                )
+                              }
+                              className="text-[10px] font-semibold text-sky-600 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                              title="Open full resolution"
+                            >
+                              <Eye className="h-2.5 w-2.5" />
+                              Zoom
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             ) : (
               <p className="text-slate-400 italic text-xs">No screenshot uploaded for this payment.</p>
@@ -251,7 +393,23 @@ export default function PaymentDetailModal({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100 mt-3">
+        <div className="flex items-center justify-between gap-2 pt-4 border-t border-slate-100 mt-3">
+          <div>
+            {canEdit && onEdit && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  onOpenChange(false);
+                  onEdit(payment);
+                }}
+                className="text-xs font-semibold text-slate-800 border-slate-300 hover:bg-slate-100 gap-1.5"
+              >
+                <Pencil className="h-3.5 w-3.5 text-[#F0944D]" />
+                Edit Record
+              </Button>
+            )}
+          </div>
           <Button
             type="button"
             variant="outline"

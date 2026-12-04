@@ -22,7 +22,9 @@ import {
   Sparkles,
   ArrowRight,
   Eye,
+  Pencil,
   Trash2,
+  Lock,
   Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,6 +34,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 import PaymentRecordFormModal from "@/components/crm/PaymentRecordFormModal";
 import PaymentDetailModal from "@/components/crm/PaymentDetailModal";
+import EditPaymentModal from "@/components/crm/EditPaymentModal";
 import AccountsPaymentVerifyModal from "@/components/crm/AccountsPaymentVerifyModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
@@ -46,14 +49,12 @@ import {
   SerializedPaymentRecord,
   PaymentRecordFormData,
   PaymentMasterData,
-  paymentRecordSchema,
+  normalizePaymentScreenshots,
 } from "@/lib/validations/payment";
 import {
-  createPaymentRecordAction,
   verifyPaymentRecordAction,
   rejectPaymentRecordAction,
   convertPaymentToDraftDealAction,
-  deletePaymentRecordAction,
   bulkUploadPaymentsAction,
 } from "@/lib/actions/payments";
 import {
@@ -67,6 +68,7 @@ interface PaymentsViewProps {
   masterData: PaymentMasterData;
   isAccountsUser: boolean;
   canManageAll: boolean;
+  currentUserId?: string;
 }
 
 export default function PaymentsView({
@@ -74,6 +76,7 @@ export default function PaymentsView({
   masterData,
   isAccountsUser,
   canManageAll,
+  currentUserId = "",
 }: PaymentsViewProps) {
   const router = useRouter();
   const [payments, setPayments] = useState<SerializedPaymentRecord[]>(initialPayments);
@@ -84,6 +87,7 @@ export default function PaymentsView({
   // Modal States
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [viewPayment, setViewPayment] = useState<SerializedPaymentRecord | null>(null);
+  const [editTarget, setEditTarget] = useState<SerializedPaymentRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [verifyTarget, setVerifyTarget] = useState<SerializedPaymentRecord | null>(null);
@@ -162,15 +166,21 @@ export default function PaymentsView({
     return true;
   });
 
-  // Handle Form Submit
+  // Handle Form Submit via /api/crm/payments (POST)
   const handleCreatePayment = async (data: PaymentRecordFormData) => {
     setIsSubmitting(true);
     try {
-      const res = await createPaymentRecordAction(data);
-      if (res.success && res.data) {
+      const response = await fetch("/api/crm/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      const res = await response.json();
+      if (response.ok && res.success && res.data) {
         setPayments((prev) => [res.data!, ...prev]);
         toast.success(`Payment receipt ${res.data.receiptNumber} recorded! Accounts notified.`);
         setIsFormOpen(false);
+        router.refresh();
       } else {
         toast.error(res.error || "Failed to save payment record.");
       }
@@ -272,16 +282,20 @@ export default function PaymentsView({
     }
   };
 
-  // Handle Delete
+  // Handle Delete via DELETE /api/crm/payments/[id]
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
     setIsDeleting(true);
     try {
-      const res = await deletePaymentRecordAction(deleteTarget.id);
-      if (res.success) {
+      const response = await fetch(`/api/crm/payments/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const res = await response.json();
+      if (response.ok && res.success) {
         setPayments((prev) => prev.filter((p) => p.id !== deleteTarget.id));
-        toast.success(`Payment receipt ${deleteTarget.receiptNumber} deleted.`);
+        toast.success(`Receipt #${deleteTarget.receiptNumber} deleted.`);
         setDeleteTarget(null);
+        router.refresh();
       } else {
         toast.error(res.error || "Failed to delete payment.");
       }
@@ -641,25 +655,48 @@ export default function PaymentsView({
 
                     {/* Proof Screenshot */}
                     <td className="px-4 py-3.5">
-                      {p.screenshotUrl ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openDocumentPreview(
-                              p.screenshotUrl!,
-                              `Payment Proof — ${p.clientName} (₹${p.amount.toLocaleString("en-IN")})`,
-                              "image"
-                            );
-                          }}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:text-sky-800 hover:underline cursor-pointer"
-                        >
-                          <Eye className="h-3 w-3" />
-                          Screenshot
-                        </button>
-                      ) : (
-                        <span className="text-slate-400 text-[11px] italic">None</span>
-                      )}
+                      {(() => {
+                        const screenshots = normalizePaymentScreenshots(
+                          p.screenshotUrls,
+                          p.screenshotUrl
+                        );
+                        if (screenshots.length === 0) {
+                          return <span className="text-slate-400 text-[11px] italic">None</span>;
+                        }
+                        if (screenshots.length > 1) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setViewPayment(p);
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:text-sky-800 hover:underline cursor-pointer"
+                              title="View all attached payment screenshots"
+                            >
+                              <Eye className="h-3 w-3" />
+                              Screenshots ({screenshots.length})
+                            </button>
+                          );
+                        }
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openDocumentPreview(
+                                screenshots[0],
+                                `Payment Proof — ${p.clientName} (₹${p.amount.toLocaleString("en-IN")})`,
+                                /\.pdf($|\?)/i.test(screenshots[0]) ? "pdf" : "image"
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:text-sky-800 hover:underline cursor-pointer"
+                          >
+                            <Eye className="h-3 w-3" />
+                            Screenshot
+                          </button>
+                        );
+                      })()}
                     </td>
 
                     {/* Staff / BDM & Accounts */}
@@ -678,76 +715,116 @@ export default function PaymentsView({
 
                     {/* Actions */}
                     <td className="px-4 py-3.5 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {/* View Payment Receipt */}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => setViewPayment(p)}
-                          className="h-7 w-7 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
-                          title="View Payment Details"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </Button>
+                      {(() => {
+                        const isOwner = Boolean(currentUserId && p.recordedById === currentUserId);
+                        const isPendingAccounts = p.status === PaymentVerificationStatus.UNVERIFIED;
+                        const canEditRow = isSuperAdmin || (isOwner && isPendingAccounts);
+                        const canDeleteRow = isSuperAdmin || (isOwner && isPendingAccounts);
+                        const showVerifiedLock =
+                          !isSuperAdmin &&
+                          isOwner &&
+                          p.status === PaymentVerificationStatus.VERIFIED;
 
-                        {/* 1-Click Convert to Deal or View Linked Deal */}
-                        {p.dealId ? (
-                          <Link
-                            href={`/crm/deals?openDealId=${p.dealId}`}
-                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
-                            title="Open Linked Deal"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            View Deal{p.dealNumber ? ` (${p.dealNumber})` : ""}
-                          </Link>
-                        ) : (
-                          canCreateDealFromPayment &&
-                          p.paymentType === PaymentType.FIRST_PAYMENT &&
-                          !p.isConvertedToDeal &&
-                          p.status === PaymentVerificationStatus.VERIFIED && (
+                        return (
+                          <div className="flex items-center justify-end gap-1.5">
+                            {/* View Payment Receipt */}
                             <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={Boolean(convertingId)}
-                              onClick={() => handleConvertToDeal(p)}
-                              className="h-7 text-[11px] font-semibold text-amber-700 border-amber-300 hover:bg-amber-50 gap-1"
-                              title="Convert Verified Payment into a Deal"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setViewPayment(p)}
+                              className="h-7 w-7 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
+                              title="View Payment Details"
                             >
-                              {convertingId === p.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Sparkles className="h-3 w-3 text-amber-600" />
-                              )}
-                              {convertingId === p.id ? "Converting..." : "Convert to Deal"}
+                              <Eye className="h-3.5 w-3.5" />
                             </Button>
-                          )
-                        )}
 
-                        {/* Accounts Review & Verify Button */}
-                        {isAccountsUser && canApprovePayment && p.status === PaymentVerificationStatus.UNVERIFIED && (
-                          <Button
-                            size="sm"
-                            onClick={() => setVerifyTarget(p)}
-                            className="h-7 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
-                          >
-                            <ShieldCheck className="h-3 w-3" />
-                            Verify
-                          </Button>
-                        )}
+                            {/* Edit Record (SUPER_ADMIN always, or creator BDM while Pending Accounts) */}
+                            {canEditRow && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setEditTarget(p)}
+                                className="h-7 w-7 text-slate-500 hover:text-[#C66318] hover:bg-orange-50 transition-colors"
+                                title={
+                                  isSuperAdmin
+                                    ? "Edit Payment Record (Super Admin)"
+                                    : "Edit Pending Payment Record"
+                                }
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
 
-                        {/* Delete Button */}
-                        {canDeletePayment && (canManageAll || p.status === PaymentVerificationStatus.UNVERIFIED) && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => setDeleteTarget(p)}
-                            className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
-                            title="Delete receipt"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </div>
+                            {/* Lock indicator once verified for non-Super Admin owner */}
+                            {showVerifiedLock && (
+                              <span
+                                title="Verified records can only be modified by Super Admin"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-300 cursor-not-allowed"
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                              </span>
+                            )}
+
+                            {/* 1-Click Convert to Deal or View Linked Deal */}
+                            {p.dealId ? (
+                              <Link
+                                href={`/crm/deals?openDealId=${p.dealId}`}
+                                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 transition-colors"
+                                title="Open Linked Deal"
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                View Deal{p.dealNumber ? ` (${p.dealNumber})` : ""}
+                              </Link>
+                            ) : (
+                              canCreateDealFromPayment &&
+                              p.paymentType === PaymentType.FIRST_PAYMENT &&
+                              !p.isConvertedToDeal &&
+                              p.status === PaymentVerificationStatus.VERIFIED && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={Boolean(convertingId)}
+                                  onClick={() => handleConvertToDeal(p)}
+                                  className="h-7 text-[11px] font-semibold text-amber-700 border-amber-300 hover:bg-amber-50 gap-1"
+                                  title="Convert Verified Payment into a Deal"
+                                >
+                                  {convertingId === p.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Sparkles className="h-3 w-3 text-amber-600" />
+                                  )}
+                                  {convertingId === p.id ? "Converting..." : "Convert to Deal"}
+                                </Button>
+                              )
+                            )}
+
+                            {/* Accounts Review & Verify Button */}
+                            {isAccountsUser && canApprovePayment && isPendingAccounts && (
+                              <Button
+                                size="sm"
+                                onClick={() => setVerifyTarget(p)}
+                                className="h-7 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
+                              >
+                                <ShieldCheck className="h-3 w-3" />
+                                Verify
+                              </Button>
+                            )}
+
+                            {/* Delete Button (SUPER_ADMIN always, or creator BDM while Pending Accounts) */}
+                            {canDeleteRow && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setDeleteTarget(p)}
+                                className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                                title="Delete receipt"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))
@@ -763,6 +840,13 @@ export default function PaymentsView({
         onOpenChange={(open) => !open && setViewPayment(null)}
         payment={viewPayment}
         isConverting={Boolean(viewPayment && convertingId === viewPayment.id)}
+        canEdit={Boolean(
+          viewPayment &&
+            (isSuperAdmin ||
+              (Boolean(currentUserId && viewPayment.recordedById === currentUserId) &&
+                viewPayment.status === PaymentVerificationStatus.UNVERIFIED))
+        )}
+        onEdit={(p) => setEditTarget(p)}
         onConvertToDeal={
           canCreateDealFromPayment &&
           viewPayment &&
@@ -775,6 +859,21 @@ export default function PaymentsView({
               }
             : undefined
         }
+      />
+
+      <EditPaymentModal
+        open={Boolean(editTarget)}
+        onOpenChange={(open) => !open && setEditTarget(null)}
+        payment={editTarget}
+        masterData={masterData}
+        isSuperAdmin={isSuperAdmin}
+        onSuccess={(updated) => {
+          setPayments((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+          setViewPayment((prev) => (prev?.id === updated.id ? updated : prev));
+          router.refresh();
+        }}
       />
 
       <PaymentRecordFormModal
@@ -798,7 +897,7 @@ export default function PaymentsView({
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
         title="Delete Payment Receipt"
-        description={`Are you sure you want to delete payment receipt ${deleteTarget?.receiptNumber} of ₹${deleteTarget?.amount.toLocaleString("en-IN")}? This cannot be undone.`}
+        description={`Are you sure you want to delete Receipt #${deleteTarget?.receiptNumber}? This action cannot be undone.`}
         confirmLabel="Delete Receipt"
         isDestructive={true}
         onConfirm={handleDeleteConfirm}

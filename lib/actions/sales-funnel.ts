@@ -15,22 +15,28 @@ import {
 import { getBranchKey } from "@/lib/constants/branches";
 import { getIstComponents } from "@/lib/hrms/attendance-rules";
 import {
+  buildExtendedFollowUpHodNotifications,
   buildHighValueTierNotifications,
+  canApproveExtendedFollowUp,
   canManageFunnelWorkspace,
+  computeFollowUpApprovalTransition,
   CORE_SYSTEM_COLUMN_KEYS,
   ensureCommonHighValueSheet,
   ensureOpenPoolSheet,
   ensureSalesFunnelDefaultColumns,
   ensureSalesFunnelSheetForEmployee,
   EscalationRunSummary,
+  findDuplicateSalesFunnelPhone,
   FUNNEL_ENTRY_STATUSES,
   FunnelEntryStatus,
   funnelEntryUpdateSchema,
   getFunnelDisplayLabel,
   getMissedEscalationTier,
   isBranchManagerTitle,
+  isExtendedFollowUpDate,
   isSalesDepartmentEmployee,
   isSalesHodEmployee,
+  normalizeSalesFunnelPhone,
   parseFollowUpDateInput,
   RemarkLogItem,
   runSalesFunnelEscalationEngine,
@@ -38,11 +44,17 @@ import {
   syncAllSalesFunnelSheets,
   validateFunnelRowAgainstColumns,
 } from "@/lib/hrms/sales-funnel";
+import { canPerformFunnelMassDelete } from "@/lib/hrms/sales-funnel-mass-delete";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
   data?: T;
   error?: string;
+  statusCode?: number;
+  code?: string;
+  notice?: string;
+  requiresHodVerification?: boolean;
+  followUpApprovalStatus?: string;
 }
 
 export interface SerializedFunnelColumn {
@@ -96,6 +108,14 @@ export interface SerializedFunnelEntry {
   status: string;
   notInterestedReason: string | null;
   followUpDate: string | null; // YYYY-MM-DD
+  followUpApprovalStatus: string;
+  requestedFollowUpDate: string | null; // YYYY-MM-DD
+  approvedFollowUpDate: string | null; // YYYY-MM-DD
+  followUpApprovalRequestedAt: string | null;
+  followUpReviewedById: string | null;
+  followUpReviewedByName: string | null;
+  followUpReviewedAt: string | null;
+  followUpReviewNote: string | null;
   remark: string | null;
   tlRemark: string | null;
   bmRemark: string | null;
@@ -118,6 +138,24 @@ export interface SerializedFunnelEntry {
   updatedAt: string;
 }
 
+export interface PendingHodApprovalItem {
+  id: string;
+  sheetId: string;
+  sheetName: string;
+  bdmId: string;
+  bdmName: string;
+  bdmBranch: string;
+  companyName: string;
+  contactPersonName: string;
+  phone: string;
+  serviceInquired: string;
+  ticketSize: number;
+  requestedFollowUpDate: string | null;
+  daysOut: number;
+  followUpApprovalRequestedAt: string | null;
+  remark: string | null;
+}
+
 export interface FunnelEmployeeOption {
   id: string;
   name: string;
@@ -135,8 +173,11 @@ export interface SalesFunnelWorkspacePayload {
   activeSheet: SerializedFunnelSheet | null;
   entries: SerializedFunnelEntry[];
   canManageWorkspace: boolean;
+  canMassDeleteFunnel: boolean;
   canRunEscalations: boolean;
   canEditActiveSheet: boolean;
+  canApproveExtendedFollowUp: boolean;
+  pendingHodApprovals: PendingHodApprovalItem[];
   userFunnelRole: "ADMIN" | "HOD" | "BM" | "TL" | "BDM";
   currentUserId: string;
   highValueCount: number;
@@ -201,6 +242,13 @@ function serializeEntry(
     status: string;
     notInterestedReason: string | null;
     followUpDate: Date | null;
+    followUpApprovalStatus?: string | null;
+    requestedFollowUpDate?: Date | null;
+    approvedFollowUpDate?: Date | null;
+    followUpApprovalRequestedAt?: Date | null;
+    followUpReviewedById?: string | null;
+    followUpReviewedAt?: Date | null;
+    followUpReviewNote?: string | null;
     remark: string | null;
     tlRemark: string | null;
     bmRemark: string | null;
@@ -223,6 +271,12 @@ function serializeEntry(
 ): SerializedFunnelEntry {
   const followUpKey = e.followUpDate
     ? new Date(e.followUpDate).toISOString().slice(0, 10)
+    : null;
+  const requestedFollowUpKey = e.requestedFollowUpDate
+    ? new Date(e.requestedFollowUpDate).toISOString().slice(0, 10)
+    : null;
+  const approvedFollowUpKey = e.approvedFollowUpDate
+    ? new Date(e.approvedFollowUpDate).toISOString().slice(0, 10)
     : null;
   const tierMeta = getMissedEscalationTier(Number(e.ticketSize || 0));
   const loc = splitCityAndState(e.city, e.state, e.cityState);
@@ -252,6 +306,20 @@ function serializeEntry(
     status: e.status,
     notInterestedReason: e.notInterestedReason,
     followUpDate: followUpKey,
+    followUpApprovalStatus: e.followUpApprovalStatus || "NONE",
+    requestedFollowUpDate: requestedFollowUpKey,
+    approvedFollowUpDate: approvedFollowUpKey,
+    followUpApprovalRequestedAt: e.followUpApprovalRequestedAt
+      ? e.followUpApprovalRequestedAt.toISOString()
+      : null,
+    followUpReviewedById: e.followUpReviewedById || null,
+    followUpReviewedByName: e.followUpReviewedById
+      ? empNameMap.get(e.followUpReviewedById) || null
+      : null,
+    followUpReviewedAt: e.followUpReviewedAt
+      ? e.followUpReviewedAt.toISOString()
+      : null,
+    followUpReviewNote: e.followUpReviewNote || null,
     remark: e.remark,
     tlRemark: e.tlRemark,
     bmRemark: e.bmRemark,
@@ -665,6 +733,86 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       branchManagerId: emp.branchManagerId,
     }));
 
+    const canApproveExt = canApproveExtendedFollowUp(
+      user,
+      currentEmp
+        ? {
+            department: currentEmp.department,
+            systemRole: currentEmp.systemRole,
+            designation: currentEmp.designation,
+            jobTitle: currentEmp.jobTitle,
+          }
+        : undefined
+    );
+
+    const pendingHodApprovals: PendingHodApprovalItem[] = canApproveExt
+      ? (
+          await db.salesFunnelEntry.findMany({
+            where: {
+              isOpenPool: false,
+              followUpApprovalStatus: "PENDING_HOD",
+            },
+            include: {
+              bdm: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  branch: true,
+                },
+              },
+              sheet: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
+            },
+            orderBy: [
+              { followUpApprovalRequestedAt: "asc" },
+              { importedAt: "asc" },
+            ],
+          })
+        ).map((item) => {
+          const targetDate = item.requestedFollowUpDate ?? item.followUpDate;
+          const extInfo = isExtendedFollowUpDate(targetDate);
+          return {
+            id: item.id,
+            sheetId: item.sheetId,
+            sheetName: item.sheet.name,
+            bdmId: item.bdmId,
+            bdmName: `${item.bdm.firstName} ${item.bdm.lastName}`.trim(),
+            bdmBranch: item.bdm.branch,
+            companyName: item.companyName || "",
+            contactPersonName: item.contactPersonName || "",
+            phone: item.phone || "",
+            serviceInquired: item.serviceInquired || "",
+            ticketSize: Number(item.ticketSize || 0),
+            requestedFollowUpDate: targetDate
+              ? targetDate.toISOString().slice(0, 10)
+              : null,
+            daysOut: extInfo.daysOut,
+            followUpApprovalRequestedAt: item.followUpApprovalRequestedAt
+              ? item.followUpApprovalRequestedAt.toISOString()
+              : item.importedAt.toISOString(),
+            remark: item.remark,
+          };
+        })
+      : [];
+
+    const canMassDeleteFunnel = await canPerformFunnelMassDelete(
+      user,
+      currentEmp
+        ? {
+            role: user.role,
+            systemRole: user.systemRole,
+            department: currentEmp.department,
+            designation: currentEmp.designation,
+            jobTitle: currentEmp.jobTitle,
+          }
+        : undefined
+    );
+
     return {
       success: true,
       data: {
@@ -673,8 +821,11 @@ export async function getSalesFunnelWorkspaceAction(params?: {
         activeSheet,
         entries: serializedEntries,
         canManageWorkspace: canManage,
+        canMassDeleteFunnel,
         canRunEscalations: canManage || isFullAdminOrLeadHandler || isSalesHod,
         canEditActiveSheet,
+        canApproveExtendedFollowUp: canApproveExt,
+        pendingHodApprovals,
         userFunnelRole,
         currentUserId: user.id,
         highValueCount: scopedHighValueEntries.length,
@@ -1206,6 +1357,18 @@ export async function updateFunnelEntryAction(raw: {
         ? normStr(d.contactPersonName)
         : existing.contactPersonName;
     const nextPhone = d.phone !== undefined ? normStr(d.phone) : existing.phone;
+    const nextNormPhone = normalizeSalesFunnelPhone(nextPhone);
+    if (nextNormPhone) {
+      const dupCheck = await findDuplicateSalesFunnelPhone(nextNormPhone, existing.id);
+      if (dupCheck.isDuplicate && dupCheck.message) {
+        return {
+          success: false,
+          statusCode: 409,
+          code: "DUPLICATE_PHONE",
+          error: dupCheck.message,
+        };
+      }
+    }
     const nextEmail = d.email !== undefined ? normStr(d.email) : existing.email;
     const nextServiceInquired =
       d.serviceInquired !== undefined
@@ -1334,58 +1497,122 @@ export async function updateFunnelEntryAction(raw: {
       });
     }
 
-    const updated = await db.salesFunnelEntry.update({
-      where: { id: d.entryId },
-      data: {
-        companyName: nextCompanyName,
-        contactPersonName: nextContactPerson,
-        phone: nextPhone,
-        email: nextEmail,
-        city: loc.city,
-        state: loc.state,
-        cityState: loc.cityState,
-        serviceInquired: nextServiceInquired,
-        ticketSize: nextTicketSize,
-        ticketTier: tierEval.tierMeta.tier,
-        assignedTlId: tierEval.assignedTlId,
-        assignedBmId: tierEval.assignedBmId,
-        assignedHodId: tierEval.assignedHodId,
-        lastHighValueNotifiedTier: tierEval.newLastHighValueNotifiedTier,
-        status: d.status,
-        notInterestedReason:
-          d.status === "Not Interested" ? (d.notInterestedReason || "").trim() : null,
-        followUpDate: parsedDate,
-        remark: nextRemark,
-        tlRemark: nextTlRemark,
-        bmRemark: nextBmRemark,
-        hodRemark: nextHodRemark,
-        remarkLog: nextLog as unknown as Prisma.InputJsonValue,
-        customFields: dynamicCheck.normalized.customFields as unknown as Prisma.InputJsonValue,
-        ...(anyRemarkEdited ? { remarkUpdatedAt: now } : {}),
-        ...(shouldClearMissed
-          ? {
-            isMissedFollowUp: false,
-            missedEscalationTier: null,
-            missedDetectedAt: null,
-          }
-          : {}),
-      },
-      include: {
-        bdm: {
-          select: {
-            id: true,
-            firstName: true,
-            lastName: true,
-            workEmail: true,
-            branch: true,
-          },
-        },
-      },
+    const approvalTransition = computeFollowUpApprovalTransition({
+      followUpDate: parsedDate,
+      canAutoApprove: canApproveExtendedFollowUp(user, currentEmp),
+      actorId: user.id,
+      existing,
+      now,
     });
 
-    if (tierEval.notifications.length > 0 && !existing.isOpenPool) {
+    const bdmDisplayName = `${existing.bdm.firstName} ${existing.bdm.lastName}`.trim();
+
+    let updated;
+    try {
+      updated = await db.salesFunnelEntry.update({
+        where: { id: d.entryId },
+        data: {
+          companyName: nextCompanyName,
+          contactPersonName: nextContactPerson,
+          phone: nextPhone,
+          normalizedPhone: nextNormPhone,
+          email: nextEmail,
+          city: loc.city,
+          state: loc.state,
+          cityState: loc.cityState,
+          serviceInquired: nextServiceInquired,
+          ticketSize: nextTicketSize,
+          ticketTier: tierEval.tierMeta.tier,
+          assignedTlId: tierEval.assignedTlId,
+          assignedBmId: tierEval.assignedBmId,
+          assignedHodId: tierEval.assignedHodId,
+          lastHighValueNotifiedTier: tierEval.newLastHighValueNotifiedTier,
+          status: d.status,
+          notInterestedReason:
+            d.status === "Not Interested" ? (d.notInterestedReason || "").trim() : null,
+          followUpDate: parsedDate,
+          followUpApprovalStatus: approvalTransition.fields.followUpApprovalStatus,
+          requestedFollowUpDate: approvalTransition.fields.requestedFollowUpDate,
+          approvedFollowUpDate: approvalTransition.fields.approvedFollowUpDate,
+          followUpApprovalRequestedAt:
+            approvalTransition.fields.followUpApprovalRequestedAt,
+          followUpApprovalRequestedById:
+            approvalTransition.fields.followUpApprovalRequestedById,
+          followUpReviewedById: approvalTransition.fields.followUpReviewedById,
+          followUpReviewedAt: approvalTransition.fields.followUpReviewedAt,
+          followUpReviewNote: approvalTransition.fields.followUpReviewNote,
+          remark: nextRemark,
+          tlRemark: nextTlRemark,
+          bmRemark: nextBmRemark,
+          hodRemark: nextHodRemark,
+          remarkLog: nextLog as unknown as Prisma.InputJsonValue,
+          customFields: dynamicCheck.normalized.customFields as unknown as Prisma.InputJsonValue,
+          ...(anyRemarkEdited ? { remarkUpdatedAt: now } : {}),
+          ...(shouldClearMissed
+            ? {
+                isMissedFollowUp: false,
+                missedEscalationTier: null,
+                missedDetectedAt: null,
+              }
+            : {}),
+        },
+        include: {
+          bdm: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              workEmail: true,
+              branch: true,
+            },
+          },
+        },
+      });
+    } catch (updateErr: unknown) {
+      if (
+        updateErr instanceof Prisma.PrismaClientKnownRequestError &&
+        updateErr.code === "P2002" &&
+        nextNormPhone
+      ) {
+        const dupAfterRace = await findDuplicateSalesFunnelPhone(nextNormPhone, existing.id);
+        return {
+          success: false,
+          statusCode: 409,
+          code: "DUPLICATE_PHONE",
+          error:
+            dupAfterRace.message ||
+            `Duplicate phone number: ${nextPhone || nextNormPhone} already exists in Sales Funnel.`,
+        };
+      }
+      throw updateErr;
+    }
+
+    const hodNotifications =
+      approvalTransition.requiresHodNotification && parsedDate && !existing.isOpenPool
+        ? buildExtendedFollowUpHodNotifications({
+            entryId: updated.id,
+            sheetId: updated.sheetId,
+            bdmName: bdmDisplayName,
+            companyName: updated.companyName,
+            contactPersonName: updated.contactPersonName,
+            phone: updated.phone,
+            requestedFollowUpDate: parsedDate,
+            daysOut: approvalTransition.daysOut,
+            allEmployees,
+            excludeRecipientId: user.id,
+          })
+        : [];
+
+    const notificationsToSend = [
+      ...(tierEval.notifications.length > 0 && !existing.isOpenPool
+        ? tierEval.notifications
+        : []),
+      ...hodNotifications,
+    ];
+
+    if (notificationsToSend.length > 0) {
       await db.notification.createMany({
-        data: tierEval.notifications,
+        data: notificationsToSend,
       });
     }
 
@@ -1398,6 +1625,11 @@ export async function updateFunnelEntryAction(raw: {
     return {
       success: true,
       data: serializeEntry(updated, empNameMap),
+      requiresHodVerification: approvalTransition.requiresHodNotification,
+      followUpApprovalStatus: approvalTransition.fields.followUpApprovalStatus,
+      notice: approvalTransition.requiresHodNotification
+        ? "Follow-up date is more than 14 days away — sent to Sales HOD for verification."
+        : undefined,
     };
   } catch (err: unknown) {
     return {
@@ -1425,10 +1657,10 @@ export async function createManualFunnelEntryAction(params: {
   followUpDate?: string;
   remark?: string;
   customFields?: Record<string, unknown>;
-}): Promise<ActionResult> {
+}): Promise<ActionResult<SerializedFunnelEntry>> {
   try {
     const user = await getCurrentUser();
-    if (!user) return { success: false, error: "Unauthorized." };
+    if (!user) return { success: false, statusCode: 401, error: "Unauthorized." };
 
     const sheet = await db.salesFunnelSheet.findUnique({
       where: { id: params.sheetId },
@@ -1468,7 +1700,7 @@ export async function createManualFunnelEntryAction(params: {
 
     const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
     if (!canManage && sheet.ownerBdmId !== user.id) {
-      return { success: false, error: "Forbidden." };
+      return { success: false, statusCode: 403, error: "Forbidden." };
     }
 
     const validation = validateFunnelRowAgainstColumns(
@@ -1518,47 +1750,98 @@ export async function createManualFunnelEntryAction(params: {
       }
     }
 
+    const normalizedPhone = normalizeSalesFunnelPhone(n.phone);
+    if (normalizedPhone) {
+      const dupCheck = await findDuplicateSalesFunnelPhone(normalizedPhone);
+      if (dupCheck.isDuplicate && dupCheck.message) {
+        return {
+          success: false,
+          statusCode: 409,
+          code: "DUPLICATE_PHONE",
+          error: dupCheck.message,
+        };
+      }
+    }
+
     const now = new Date();
     const tierMeta = getMissedEscalationTier(n.ticketSize);
-
-    const created = await db.salesFunnelEntry.create({
-      data: {
-        sheetId: sheet.id,
-        bdmId: ownerBdm.id,
-        bdmEmail: ownerBdm.workEmail,
-        companyName: n.companyName,
-        contactPersonName: n.contactPersonName,
-        phone: n.phone,
-        email: n.email,
-        city: n.city,
-        state: n.state,
-        cityState: n.cityState,
-        serviceInquired: n.serviceInquired,
-        ticketSize: n.ticketSize,
-        ticketTier: tierMeta.tier,
-        firstStatus: params.firstStatus?.trim() || "Dialed",
-        talkTimeMinutes: Number(params.talkTimeMinutes || 0),
-        status: n.status,
-        notInterestedReason: n.status === "Not Interested" ? n.notInterestedReason : null,
-        followUpDate: n.followUpDate,
-        remark: n.remark,
-        remarkUpdatedAt: n.remark ? now : null,
-        remarkLog: (n.remark
-          ? [
-              {
-                authorId: user.id,
-                authorName: currentEmp
-                  ? `${currentEmp.firstName} ${currentEmp.lastName}`.trim()
-                  : user.name || "User",
-                authorRole: ownerBdm.id === user.id ? "BDM" : "ADMIN",
-                text: n.remark,
-                updatedAt: now.toISOString(),
-              },
-            ]
-          : []) as unknown as Prisma.InputJsonValue,
-        customFields: n.customFields as unknown as Prisma.InputJsonValue,
-      },
+    const approvalTransition = computeFollowUpApprovalTransition({
+      followUpDate: n.followUpDate,
+      canAutoApprove: canApproveExtendedFollowUp(user, currentEmp),
+      actorId: user.id,
+      now,
     });
+
+    let created;
+    try {
+      created = await db.salesFunnelEntry.create({
+        data: {
+          sheetId: sheet.id,
+          bdmId: ownerBdm.id,
+          bdmEmail: ownerBdm.workEmail,
+          source: "MANUAL",
+          companyName: n.companyName,
+          contactPersonName: n.contactPersonName,
+          phone: n.phone,
+          normalizedPhone,
+          email: n.email,
+          city: n.city,
+          state: n.state,
+          cityState: n.cityState,
+          serviceInquired: n.serviceInquired,
+          ticketSize: n.ticketSize,
+          ticketTier: tierMeta.tier,
+          firstStatus: params.firstStatus?.trim() || "Dialed",
+          talkTimeMinutes: Number(params.talkTimeMinutes || 0),
+          status: n.status,
+          notInterestedReason: n.status === "Not Interested" ? n.notInterestedReason : null,
+          followUpDate: n.followUpDate,
+          followUpApprovalStatus: approvalTransition.fields.followUpApprovalStatus,
+          requestedFollowUpDate: approvalTransition.fields.requestedFollowUpDate,
+          approvedFollowUpDate: approvalTransition.fields.approvedFollowUpDate,
+          followUpApprovalRequestedAt:
+            approvalTransition.fields.followUpApprovalRequestedAt,
+          followUpApprovalRequestedById:
+            approvalTransition.fields.followUpApprovalRequestedById,
+          followUpReviewedById: approvalTransition.fields.followUpReviewedById,
+          followUpReviewedAt: approvalTransition.fields.followUpReviewedAt,
+          followUpReviewNote: approvalTransition.fields.followUpReviewNote,
+          remark: n.remark,
+          remarkUpdatedAt: n.remark ? now : null,
+          remarkLog: (n.remark
+            ? [
+                {
+                  authorId: user.id,
+                  authorName: currentEmp
+                    ? `${currentEmp.firstName} ${currentEmp.lastName}`.trim()
+                    : user.name || "User",
+                  authorRole: ownerBdm.id === user.id ? "BDM" : "ADMIN",
+                  text: n.remark,
+                  updatedAt: now.toISOString(),
+                },
+              ]
+            : []) as unknown as Prisma.InputJsonValue,
+          customFields: n.customFields as unknown as Prisma.InputJsonValue,
+        },
+      });
+    } catch (createErr: unknown) {
+      if (
+        createErr instanceof Prisma.PrismaClientKnownRequestError &&
+        createErr.code === "P2002" &&
+        normalizedPhone
+      ) {
+        const dupAfterRace = await findDuplicateSalesFunnelPhone(normalizedPhone);
+        return {
+          success: false,
+          statusCode: 409,
+          code: "DUPLICATE_PHONE",
+          error:
+            dupAfterRace.message ||
+            `Duplicate phone number: ${n.phone || normalizedPhone} already exists in Sales Funnel.`,
+        };
+      }
+      throw createErr;
+    }
 
     const tierEval = await buildHighValueTierNotifications({
       entryId: created.id,
@@ -1572,7 +1855,7 @@ export async function createManualFunnelEntryAction(params: {
       previousNotifiedTier: null,
     });
 
-    await db.salesFunnelEntry.update({
+    const finalUpdated = await db.salesFunnelEntry.update({
       where: { id: created.id },
       data: {
         assignedTlId: tierEval.assignedTlId,
@@ -1580,14 +1863,56 @@ export async function createManualFunnelEntryAction(params: {
         assignedHodId: tierEval.assignedHodId,
         lastHighValueNotifiedTier: tierEval.newLastHighValueNotifiedTier,
       },
+      include: {
+        bdm: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            workEmail: true,
+            branch: true,
+          },
+        },
+      },
     });
 
-    if (tierEval.notifications.length > 0) {
-      await db.notification.createMany({ data: tierEval.notifications });
+    const bdmDisplayName = `${ownerBdm.firstName} ${ownerBdm.lastName}`.trim();
+    const hodNotifications =
+      approvalTransition.requiresHodNotification && n.followUpDate
+        ? buildExtendedFollowUpHodNotifications({
+            entryId: finalUpdated.id,
+            sheetId: finalUpdated.sheetId,
+            bdmName: bdmDisplayName,
+            companyName: finalUpdated.companyName,
+            contactPersonName: finalUpdated.contactPersonName,
+            phone: finalUpdated.phone,
+            requestedFollowUpDate: n.followUpDate,
+            daysOut: approvalTransition.daysOut,
+            allEmployees,
+            excludeRecipientId: user.id,
+          })
+        : [];
+
+    const allNotifs = [...tierEval.notifications, ...hodNotifications];
+    if (allNotifs.length > 0) {
+      await db.notification.createMany({ data: allNotifs });
     }
 
+    const empNameMap = new Map(
+      allEmployees.map((emp) => [emp.id, `${emp.firstName} ${emp.lastName}`.trim()])
+    );
+
     revalidatePath("/crm/sales-funnel");
-    return { success: true };
+    return {
+      success: true,
+      statusCode: 201,
+      data: serializeEntry(finalUpdated, empNameMap),
+      requiresHodVerification: approvalTransition.requiresHodNotification,
+      followUpApprovalStatus: approvalTransition.fields.followUpApprovalStatus,
+      notice: approvalTransition.requiresHodNotification
+        ? "Follow-up date is more than 14 days away — sent to Sales HOD for verification."
+        : undefined,
+    };
   } catch (err: unknown) {
     return {
       success: false,
@@ -1703,6 +2028,14 @@ export async function claimOpenPoolLeadAction(
         isMissedFollowUp: false,
         missedEscalationTier: null,
         missedDetectedAt: null,
+        followUpApprovalStatus: "NONE",
+        requestedFollowUpDate: null,
+        approvedFollowUpDate: null,
+        followUpApprovalRequestedAt: null,
+        followUpApprovalRequestedById: null,
+        followUpReviewedById: null,
+        followUpReviewedAt: null,
+        followUpReviewNote: null,
         status: entry.status === "Pending" ? "Follow-Up" : entry.status,
       },
     });

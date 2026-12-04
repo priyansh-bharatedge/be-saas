@@ -17,6 +17,7 @@ export default async function PaymentsPage() {
   const payments = paymentsRes.data?.payments || [];
   const isAccountsUser = paymentsRes.data?.isAccountsUser ?? false;
   const canManageAll = paymentsRes.data?.canManageAll ?? false;
+  const currentUserId = paymentsRes.data?.currentUserId || "";
   const masterData = masterDataRes.data || { clients: [], deals: [] };
 
   return (
@@ -32,6 +33,7 @@ export default async function PaymentsPage() {
         masterData={masterData}
         isAccountsUser={isAccountsUser}
         canManageAll={canManageAll}
+        currentUserId={currentUserId}
       />
     </PageTransition>
   );

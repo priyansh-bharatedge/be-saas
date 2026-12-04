@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter } from "@/lib/auth/rbac";
+import { resolveAuthorizedViewAsUser } from "@/lib/auth/view-as";
 import { resolveUserPermissions } from "@/lib/auth/permissions";
 import {
   TrackerStatus,
@@ -82,6 +83,7 @@ export interface TodayAttendanceState {
   breaksCount: number;
   currentBreak: BreakData | null;
   totalBreakMinutes: number;
+  totalStoppedMinutes: number;
   attendanceStatus: AttendanceStatus;
   isLateComing: boolean;
   isHalfDay: boolean;
@@ -187,10 +189,15 @@ export async function getTodayAttendanceAction(
   employeeId?: string
 ): Promise<ActionResult<TodayAttendanceState>> {
   try {
-    const [employee, currentUser] = await Promise.all([
-      resolveEmployee(employeeId),
-      getCurrentUser(),
-    ]);
+    const currentUser = await getCurrentUser();
+    if (!currentUser) {
+      return { success: false, error: "Unauthorized." };
+    }
+    if (employeeId && employeeId !== currentUser.id) {
+      await resolveAuthorizedViewAsUser(currentUser, employeeId);
+    }
+
+    const employee = await resolveEmployee(employeeId);
     if (!employee) {
       return { success: false, error: "No associated employee record found." };
     }
@@ -247,6 +254,7 @@ export async function getTodayAttendanceAction(
           breaksCount: 0,
           currentBreak: null,
           totalBreakMinutes: 0,
+          totalStoppedMinutes: 0,
           attendanceStatus: AttendanceStatus.PRESENT,
           isLateComing: false,
           isHalfDay: false,
@@ -334,6 +342,7 @@ export async function getTodayAttendanceAction(
         breaksCount: breaksList.length,
         currentBreak,
         totalBreakMinutes,
+        totalStoppedMinutes: durationResult.stoppedMinutes,
         attendanceStatus: attendance.status,
         isLateComing: attendance.isLateComing,
         isHalfDay: attendance.isHalfDay,
@@ -1565,6 +1574,7 @@ export interface AttendanceRecordRow {
   lopDays: number;
   sessionsCount: number;
   totalBreakMinutes: number;
+  totalStoppedMinutes: number;
 }
 
 /**
@@ -1780,8 +1790,8 @@ export async function getAttendanceReportAction(
 
     // Serialize records for client components
     const records: AttendanceRecordRow[] = rawRecords.map((r) => {
-      // Calculate net working hours directly from shift timestamps minus completed/active breaks
-      const computedHours = calculateNetWorkingDuration({
+      // Calculate net working hours & tracker stopped minutes directly from shift timestamps minus breaks
+      const durationInfo = calculateNetWorkingDuration({
         clockInTime: r.clockInTime,
         clockOutTime: r.clockOutTime,
         currentStatus: r.currentStatus,
@@ -1790,7 +1800,8 @@ export async function getAttendanceReportAction(
         totalBreakMinutes: r.totalBreakMinutes,
         storedTotalActiveHours: r.totalActiveHours,
         now: reportNow,
-      }).netHours;
+      });
+      const computedHours = durationInfo.netHours;
 
       const totalBreakMinutes = (r.breaks || []).reduce((acc, b) => {
         if (b.durationMinutes) return acc + b.durationMinutes;
@@ -1820,6 +1831,7 @@ export async function getAttendanceReportAction(
         lopDays: r.lopDays || 0,
         sessionsCount: r.sessions.length,
         totalBreakMinutes,
+        totalStoppedMinutes: durationInfo.stoppedMinutes,
       };
     });
 

@@ -14,6 +14,7 @@ import {
   Layers,
   Eye,
   UploadCloud,
+  PauseCircle,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ import {
 } from "@/lib/actions/attendance";
 import { DEPARTMENT_FILTER_TABS } from "@/lib/constants/departments";
 import { ATTENDANCE_STATUS_UPDATED_EVENT } from "@/lib/hrms/portal-activity";
+import { formatTrackerDuration } from "@/lib/hrms/attendance-duration";
 
 function getIstDateString(date = new Date()): string {
   return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -764,16 +766,31 @@ export default function AttendanceReportView({
                         )}
                       </td>
 
-                      {/* Total Break Time */}
+                      {/* Total Break Time & Tracker Stopped */}
                       <td className="py-4 px-3 font-medium text-slate-700">
-                        {r.totalBreakMinutes > 0 ? (
-                          <div className="flex items-center gap-1 text-amber-700 font-semibold">
-                            <Coffee className="h-3 w-3 text-amber-500" />
-                            <span>{r.totalBreakMinutes} min</span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">0 min</span>
-                        )}
+                        <div className="flex flex-col items-start gap-1">
+                          {r.totalBreakMinutes > 0 ? (
+                            <div className="flex items-center gap-1 text-amber-700 font-semibold">
+                              <Coffee className="h-3 w-3 text-amber-500" />
+                              <span>{r.totalBreakMinutes} min</span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">0 min</span>
+                          )}
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                              (r.totalStoppedMinutes ?? 0) > 0
+                                ? "bg-amber-50/90 text-amber-700 border-amber-200/80"
+                                : "bg-slate-100/80 text-slate-500 border-slate-200/80"
+                            }`}
+                          >
+                            <PauseCircle className="h-2.5 w-2.5 shrink-0" />
+                            <span>
+                              Tracker Stopped:{" "}
+                              {formatTrackerDuration(r.totalStoppedMinutes ?? 0)}
+                            </span>
+                          </span>
+                        </div>
                       </td>
 
                       {/* Real-Time Tracker Status (Aesthetic soft colored text matching reference) */}

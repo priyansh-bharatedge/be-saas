@@ -692,14 +692,389 @@ export function isSalesDepartmentEmployee(emp: {
 }
 
 /**
- * Normalizes phone numbers for safe same-day re-import deduplication.
+ * Strictly canonicalizes phone numbers across Sales Funnel:
+ * - Strips all non-digits
+ * - 12 digits starting with "91" -> last 10 digits
+ * - 11 digits starting with "0" -> last 10 digits
+ * - Returns null if empty
  */
-export function normalizeFunnelPhoneKey(phone?: string | null): string {
-  const digits = String(phone || "").replace(/\D/g, "");
-  if (digits.length > 10) {
+export function normalizeSalesFunnelPhone(raw?: string | null): string | null {
+  const digits = String(raw ?? "").replace(/\D/g, "");
+  if (!digits) return null;
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return digits.slice(-10);
+  }
+  if (digits.length === 11 && digits.startsWith("0")) {
     return digits.slice(-10);
   }
   return digits;
+}
+
+/**
+ * Legacy string wrapper around normalizeSalesFunnelPhone for backward-compatible keys.
+ */
+export function normalizeFunnelPhoneKey(phone?: string | null): string {
+  return normalizeSalesFunnelPhone(phone) || "";
+}
+
+/**
+ * Checks whether a user is authorized to approve/reject >14-day Sales Funnel follow-ups
+ * (strictly Sales HOD, non-IT ADMIN, or SUPER_ADMIN).
+ */
+export function canApproveExtendedFollowUp(
+  user: Pick<AuthUser, "role" | "systemRole" | "department" | "jobTitle">,
+  empMeta?: {
+    department?: string | null;
+    systemRole?: SystemRole;
+    designation?: string | null;
+    jobTitle?: string | null;
+  } | null
+): boolean {
+  if (isSuperAdminUser(user)) return true;
+  if (user.systemRole === SystemRole.ADMIN && !isItDepartmentName(user.department)) {
+    return true;
+  }
+  return isSalesHodEmployee({
+    department: empMeta?.department ?? user.department,
+    systemRole: empMeta?.systemRole ?? user.systemRole,
+    designation: empMeta?.designation ?? null,
+    jobTitle: empMeta?.jobTitle ?? user.jobTitle ?? null,
+  });
+}
+
+/**
+ * Returns true strictly when followUpDate in IST is more than 14 calendar days
+ * from today's IST date (followUpYmd > todayIst + 14 days).
+ */
+export function isExtendedFollowUpDate(
+  followUpDate: Date | string | null | undefined,
+  now: Date = new Date()
+): {
+  isExtended: boolean;
+  daysOut: number;
+  followUpYmd: string | null;
+  todayYmd: string;
+  thresholdYmd: string;
+} {
+  const todayYmd = getIstDateKey(now);
+  const thresholdYmd = addDaysToYmdKey(todayYmd, 14);
+  if (!followUpDate) {
+    return {
+      isExtended: false,
+      daysOut: 0,
+      followUpYmd: null,
+      todayYmd,
+      thresholdYmd,
+    };
+  }
+
+  let followUpYmd: string | null = null;
+  if (followUpDate instanceof Date) {
+    if (!isNaN(followUpDate.getTime())) {
+      followUpYmd = followUpDate.toISOString().slice(0, 10);
+    }
+  } else {
+    const parsed = parseFollowUpDateInput(followUpDate);
+    if (parsed) {
+      followUpYmd = parsed.toISOString().slice(0, 10);
+    }
+  }
+
+  if (!followUpYmd) {
+    return {
+      isExtended: false,
+      daysOut: 0,
+      followUpYmd: null,
+      todayYmd,
+      thresholdYmd,
+    };
+  }
+
+  const [ty, tm, td] = todayYmd.split("-").map(Number);
+  const [fy, fm, fd] = followUpYmd.split("-").map(Number);
+  const todayUtcMs = Date.UTC(ty, tm - 1, td);
+  const followUpUtcMs = Date.UTC(fy, fm - 1, fd);
+  const daysOut = Math.round((followUpUtcMs - todayUtcMs) / 86400000);
+
+  return {
+    isExtended: followUpYmd > thresholdYmd,
+    daysOut,
+    followUpYmd,
+    todayYmd,
+    thresholdYmd,
+  };
+}
+
+export type FollowUpApprovalStatusValue =
+  | "NONE"
+  | "PENDING_HOD"
+  | "APPROVED"
+  | "REJECTED";
+
+export interface ExistingApprovalSnapshot {
+  followUpApprovalStatus?: string | null;
+  requestedFollowUpDate?: Date | null;
+  approvedFollowUpDate?: Date | null;
+  followUpApprovalRequestedAt?: Date | null;
+  followUpApprovalRequestedById?: string | null;
+  followUpReviewedById?: string | null;
+  followUpReviewedAt?: Date | null;
+  followUpReviewNote?: string | null;
+}
+
+export function computeFollowUpApprovalTransition(params: {
+  followUpDate: Date | null;
+  canAutoApprove: boolean;
+  actorId: string;
+  existing?: ExistingApprovalSnapshot | null;
+  now?: Date;
+}) {
+  const now = params.now ?? new Date();
+  const ext = isExtendedFollowUpDate(params.followUpDate, now);
+
+  if (!params.followUpDate || !ext.isExtended) {
+    return {
+      isExtended: false,
+      daysOut: ext.daysOut,
+      followUpYmd: ext.followUpYmd,
+      requiresHodNotification: false,
+      fields: {
+        followUpApprovalStatus: "NONE" as FollowUpApprovalStatusValue,
+        requestedFollowUpDate: null as Date | null,
+        approvedFollowUpDate: null as Date | null,
+        followUpApprovalRequestedAt: null as Date | null,
+        followUpApprovalRequestedById: null as string | null,
+        followUpReviewedById: null as string | null,
+        followUpReviewedAt: null as Date | null,
+        followUpReviewNote: null as string | null,
+      },
+    };
+  }
+
+  if (params.canAutoApprove) {
+    const prevApprovedYmd = params.existing?.approvedFollowUpDate
+      ? params.existing.approvedFollowUpDate.toISOString().slice(0, 10)
+      : null;
+    if (
+      params.existing?.followUpApprovalStatus === "APPROVED" &&
+      prevApprovedYmd === ext.followUpYmd
+    ) {
+      return {
+        isExtended: true,
+        daysOut: ext.daysOut,
+        followUpYmd: ext.followUpYmd,
+        requiresHodNotification: false,
+        fields: {
+          followUpApprovalStatus: "APPROVED" as FollowUpApprovalStatusValue,
+          requestedFollowUpDate:
+            params.existing.requestedFollowUpDate ?? params.followUpDate,
+          approvedFollowUpDate:
+            params.existing.approvedFollowUpDate ?? params.followUpDate,
+          followUpApprovalRequestedAt:
+            params.existing.followUpApprovalRequestedAt ?? now,
+          followUpApprovalRequestedById:
+            params.existing.followUpApprovalRequestedById ?? params.actorId,
+          followUpReviewedById:
+            params.existing.followUpReviewedById ?? params.actorId,
+          followUpReviewedAt: params.existing.followUpReviewedAt ?? now,
+          followUpReviewNote:
+            params.existing.followUpReviewNote ?? "Approved by Sales HOD / Admin",
+        },
+      };
+    }
+
+    return {
+      isExtended: true,
+      daysOut: ext.daysOut,
+      followUpYmd: ext.followUpYmd,
+      requiresHodNotification: false,
+      fields: {
+        followUpApprovalStatus: "APPROVED" as FollowUpApprovalStatusValue,
+        requestedFollowUpDate: params.followUpDate,
+        approvedFollowUpDate: params.followUpDate,
+        followUpApprovalRequestedAt:
+          params.existing?.followUpApprovalRequestedAt ?? now,
+        followUpApprovalRequestedById:
+          params.existing?.followUpApprovalRequestedById ?? params.actorId,
+        followUpReviewedById: params.actorId,
+        followUpReviewedAt: now,
+        followUpReviewNote: "Auto-approved by Sales HOD / Admin",
+      },
+    };
+  }
+
+  const prevApprovedYmd = params.existing?.approvedFollowUpDate
+    ? params.existing.approvedFollowUpDate.toISOString().slice(0, 10)
+    : null;
+  if (
+    params.existing?.followUpApprovalStatus === "APPROVED" &&
+    prevApprovedYmd === ext.followUpYmd
+  ) {
+    return {
+      isExtended: true,
+      daysOut: ext.daysOut,
+      followUpYmd: ext.followUpYmd,
+      requiresHodNotification: false,
+      fields: {
+        followUpApprovalStatus: "APPROVED" as FollowUpApprovalStatusValue,
+        requestedFollowUpDate:
+          params.existing.requestedFollowUpDate ?? params.followUpDate,
+        approvedFollowUpDate:
+          params.existing.approvedFollowUpDate ?? params.followUpDate,
+        followUpApprovalRequestedAt:
+          params.existing.followUpApprovalRequestedAt ?? now,
+        followUpApprovalRequestedById:
+          params.existing.followUpApprovalRequestedById ?? params.actorId,
+        followUpReviewedById: params.existing.followUpReviewedById ?? null,
+        followUpReviewedAt: params.existing.followUpReviewedAt ?? null,
+        followUpReviewNote: params.existing.followUpReviewNote ?? null,
+      },
+    };
+  }
+
+  const prevRequestedYmd = params.existing?.requestedFollowUpDate
+    ? params.existing.requestedFollowUpDate.toISOString().slice(0, 10)
+    : null;
+  const alreadyPendingSameDate =
+    params.existing?.followUpApprovalStatus === "PENDING_HOD" &&
+    prevRequestedYmd === ext.followUpYmd;
+
+  if (alreadyPendingSameDate) {
+    return {
+      isExtended: true,
+      daysOut: ext.daysOut,
+      followUpYmd: ext.followUpYmd,
+      requiresHodNotification: false,
+      fields: {
+        followUpApprovalStatus: "PENDING_HOD" as FollowUpApprovalStatusValue,
+        requestedFollowUpDate:
+          params.existing?.requestedFollowUpDate ?? params.followUpDate,
+        approvedFollowUpDate: null as Date | null,
+        followUpApprovalRequestedAt:
+          params.existing?.followUpApprovalRequestedAt ?? now,
+        followUpApprovalRequestedById:
+          params.existing?.followUpApprovalRequestedById ?? params.actorId,
+        followUpReviewedById: null as string | null,
+        followUpReviewedAt: null as Date | null,
+        followUpReviewNote: null as string | null,
+      },
+    };
+  }
+
+  return {
+    isExtended: true,
+    daysOut: ext.daysOut,
+    followUpYmd: ext.followUpYmd,
+    requiresHodNotification: true,
+    fields: {
+      followUpApprovalStatus: "PENDING_HOD" as FollowUpApprovalStatusValue,
+      requestedFollowUpDate: params.followUpDate,
+      approvedFollowUpDate: null as Date | null,
+      followUpApprovalRequestedAt: now,
+      followUpApprovalRequestedById: params.actorId,
+      followUpReviewedById: null as string | null,
+      followUpReviewedAt: null as Date | null,
+      followUpReviewNote: null as string | null,
+    },
+  };
+}
+
+export function buildExtendedFollowUpHodNotifications(params: {
+  entryId: string;
+  sheetId: string;
+  bdmName: string;
+  companyName?: string | null;
+  contactPersonName?: string | null;
+  phone?: string | null;
+  requestedFollowUpDate: Date;
+  daysOut: number;
+  allEmployees: Array<{
+    id: string;
+    department?: string | null;
+    systemRole?: SystemRole;
+    designation?: string | null;
+    jobTitle?: string | null;
+  }>;
+  excludeRecipientId?: string | null;
+}) {
+  const hodRecipients = params.allEmployees.filter(
+    (emp) => isSalesHodEmployee(emp) && emp.id !== params.excludeRecipientId
+  );
+  if (hodRecipients.length === 0) return [];
+
+  const displayLabel = getFunnelDisplayLabel({
+    companyName: params.companyName,
+    contactPersonName: params.contactPersonName,
+    phone: params.phone,
+  });
+  const dateDisplay = params.requestedFollowUpDate.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+  const phoneDisplay = (params.phone || "").trim() || "N/A";
+
+  return hodRecipients.map((hod) => ({
+    recipientId: hod.id,
+    title: `HOD Approval Needed: >14-Day Follow-Up (${displayLabel})`,
+    message: `${params.bdmName} set a follow-up ${params.daysOut} days out (${dateDisplay}) for ${displayLabel} (Phone: ${phoneDisplay}). Approve to protect from Open Sheet rotation, or Reject to move to Open Sheet.`,
+    type: NotificationType.ACTION_REQUIRED,
+    actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(params.sheetId)}&entryId=${encodeURIComponent(params.entryId)}&hodApprovals=1`,
+  }));
+}
+
+export async function findDuplicateSalesFunnelPhone(
+  normalizedPhone: string,
+  excludeEntryId?: string
+): Promise<{
+  isDuplicate: boolean;
+  message: string | null;
+  existing: {
+    id: string;
+    phone: string | null;
+    status: string;
+    isOpenPool: boolean;
+    ownerLabel: string;
+  } | null;
+}> {
+  const hit = await db.salesFunnelEntry.findFirst({
+    where: {
+      normalizedPhone,
+      ...(excludeEntryId ? { id: { not: excludeEntryId } } : {}),
+    },
+    select: {
+      id: true,
+      phone: true,
+      status: true,
+      isOpenPool: true,
+      bdm: {
+        select: {
+          firstName: true,
+          lastName: true,
+        },
+      },
+    },
+  });
+
+  if (!hit) {
+    return { isDuplicate: false, message: null, existing: null };
+  }
+
+  const bdmName = `${hit.bdm.firstName} ${hit.bdm.lastName}`.trim();
+  const ownerLabel = hit.isOpenPool ? "Open Sheet" : `${bdmName}'s sheet`;
+  const phoneDisplay = hit.phone || normalizedPhone;
+
+  return {
+    isDuplicate: true,
+    message: `Duplicate phone number: ${phoneDisplay} already exists in ${ownerLabel} (${hit.status})`,
+    existing: {
+      id: hit.id,
+      phone: hit.phone,
+      status: hit.status,
+      isOpenPool: hit.isOpenPool,
+      ownerLabel,
+    },
+  };
 }
 
 /**
@@ -1230,8 +1605,12 @@ export async function runSalesFunnelEscalationEngine(
   }> = [];
 
   for (const entry of activeEntries) {
-    if (!entry.followUpDate) continue;
-    const followUpKey = entry.followUpDate.toISOString().slice(0, 10);
+    if (!entry.followUpDate && !entry.approvedFollowUpDate) continue;
+    const effectiveFollowUpDate =
+      entry.followUpApprovalStatus === "APPROVED" && entry.approvedFollowUpDate
+        ? entry.approvedFollowUpDate
+        : entry.followUpDate!;
+    const followUpKey = effectiveFollowUpDate.toISOString().slice(0, 10);
     const tierMeta = getMissedEscalationTier(entry.ticketSize);
     const recipients = resolveEscalationRecipients(
       entry.bdm,
@@ -1246,11 +1625,67 @@ export async function runSalesFunnelEscalationEngine(
     const formattedTicket = `₹${Number(entry.ticketSize || 0).toLocaleString("en-IN", {
       maximumFractionDigits: 0,
     })}`;
-    const formattedFollowUpDate = entry.followUpDate.toLocaleDateString("en-IN", {
+    const formattedFollowUpDate = effectiveFollowUpDate.toLocaleDateString("en-IN", {
       day: "2-digit",
       month: "short",
       year: "numeric",
     });
+
+    // 0. Pending >14-Day Sales HOD Approval Gate (>3 days unapproved -> auto-rotate to Open Sheet)
+    if (entry.followUpApprovalStatus === "PENDING_HOD") {
+      const requestedAt = entry.followUpApprovalRequestedAt || entry.importedAt;
+      const requestedIstKey = getIstDateKey(requestedAt);
+      const pendingDeadlineKey = addDaysToYmdKey(requestedIstKey, 3);
+
+      if (todayKey > pendingDeadlineKey) {
+        await db.salesFunnelEntry.update({
+          where: { id: entry.id },
+          data: {
+            isOpenPool: true,
+            movedToOpenAt: now,
+            previousBdmId: entry.bdmId,
+            followUpApprovalStatus: "REJECTED",
+            followUpReviewedAt: now,
+            followUpReviewNote:
+              "Auto-rotated: >14-day follow-up not approved by Sales HOD",
+            isMissedFollowUp: true,
+            missedEscalationTier: tierMeta.tier,
+            missedDetectedAt: entry.missedDetectedAt || now,
+            ticketTier: tierMeta.tier,
+            assignedTlId: recipients.tlIds[0] || entry.assignedTlId,
+            assignedBmId: recipients.bmIds[0] || entry.assignedBmId,
+            assignedHodId: recipients.salesHodIds[0] || entry.assignedHodId,
+          },
+        });
+
+        const hodIds = allEmployees.filter(isSalesHodEmployee).map((h) => h.id);
+        const autoRotateRecipients = Array.from(new Set([entry.bdmId, ...hodIds]));
+        for (const recipientId of autoRotateRecipients) {
+          notificationsToCreate.push({
+            recipientId,
+            title: `Moved to Open Sheet (>14d Unapproved): ${displayLabel}`,
+            message: `${displayLabel} (${displayService}, Ticket: ${formattedTicket}) assigned to ${bdmFullName} was auto-rotated to the Open Sheet because its >14-day follow-up (${formattedFollowUpDate}) was not approved by Sales HOD within 3 days.`,
+            type: NotificationType.WARNING,
+            actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(openPoolSheet.id)}&entryId=${encodeURIComponent(entry.id)}`,
+          });
+        }
+
+        movedToOpenPool += 1;
+        continue;
+      }
+
+      if (entry.isMissedFollowUp) {
+        await db.salesFunnelEntry.update({
+          where: { id: entry.id },
+          data: {
+            isMissedFollowUp: false,
+            missedEscalationTier: null,
+            missedDetectedAt: null,
+          },
+        });
+      }
+      continue;
+    }
 
     // 1. Due Today Follow-Up Reminders (idempotent per IST day, sent to all tier stakeholders)
     if (followUpKey === todayKey) {

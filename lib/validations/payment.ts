@@ -39,6 +39,78 @@ export const paymentRecordSchema = z.object({
 
 export type PaymentRecordFormData = z.infer<typeof paymentRecordSchema>;
 
+export const superAdminEditPaymentSchema = z.object({
+  clientId: z.string().optional().or(z.literal("")),
+  clientName: z.string().trim().min(2, "Client name must be at least 2 characters"),
+  clientPhone: z
+    .string()
+    .trim()
+    .min(10, "Phone number must be at least 10 digits")
+    .max(20, "Phone number cannot exceed 20 digits"),
+  clientEmail: z
+    .string()
+    .trim()
+    .email("Valid email address required")
+    .optional()
+    .or(z.literal("")),
+  dealId: z.string().optional().or(z.literal("")),
+  amount: z.coerce
+    .number()
+    .positive("Collected amount must be greater than 0")
+    .min(1, "Amount must be at least ₹1"),
+  bankType: z.nativeEnum(SalaryEntity),
+  paymentType: z.nativeEnum(PaymentType),
+  paymentMode: z.string().trim().min(1, "Payment mode is required"),
+  transactionRef: z.string().trim().optional().or(z.literal("")),
+  paymentDate: z.string().min(1, "Payment date is required"),
+  status: z.nativeEnum(PaymentVerificationStatus).optional(),
+  recordedById: z.string().optional().or(z.literal("")),
+  screenshotUrl: z.string().trim().optional().or(z.literal("")),
+  screenshotKey: z.string().trim().optional().or(z.literal("")),
+  screenshotUrls: z.array(z.string().trim()).default([]),
+  remarks: z.string().trim().optional().or(z.literal("")),
+});
+
+export type SuperAdminEditPaymentData = z.infer<typeof superAdminEditPaymentSchema>;
+
+/**
+ * Normalizes multi-screenshot URLs alongside legacy single `screenshotUrl`
+ * into a deduplicated ordered array without mutating legacy records.
+ */
+export function normalizePaymentScreenshots(
+  screenshotUrls?: unknown,
+  screenshotUrl?: string | null
+): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  const pushUrl = (raw?: unknown) => {
+    if (typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) return;
+    seen.add(trimmed);
+    result.push(trimmed);
+  };
+
+  if (Array.isArray(screenshotUrls)) {
+    for (const url of screenshotUrls) pushUrl(url);
+  } else if (typeof screenshotUrls === "string" && screenshotUrls.trim()) {
+    try {
+      const parsed = JSON.parse(screenshotUrls);
+      if (Array.isArray(parsed)) {
+        for (const url of parsed) pushUrl(url);
+      } else {
+        pushUrl(screenshotUrls);
+      }
+    } catch {
+      pushUrl(screenshotUrls);
+    }
+  }
+
+  pushUrl(screenshotUrl);
+  return result;
+}
+
 export interface SerializedPaymentRecord {
   id: string;
   receiptNumber: string;
@@ -91,5 +163,11 @@ export interface PaymentMasterData {
     totalValue: number;
     amountReceived: number;
     amountPending: number;
+  }[];
+  employees?: {
+    id: string;
+    name: string;
+    department: string;
+    employeeId: string;
   }[];
 }

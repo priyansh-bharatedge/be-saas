@@ -214,38 +214,49 @@ export default function PaymentRecordFormModal({
 
     setIsUploadingScreenshot(true);
     try {
-      const newUploads: { url: string; key?: string; name: string }[] = [];
-      for (const file of Array.from(files)) {
-        const formData = new FormData();
-        formData.append("file", file);
-        formData.append("folder", "payments");
+      const results = await Promise.all(
+        Array.from(files).map(async (file) => {
+          const formData = new FormData();
+          formData.append("file", file);
+          formData.append("folder", "payments");
 
-        const res = await fetch("/api/upload", {
-          method: "POST",
-          body: formData,
-        });
-
-        const data = await res.json();
-        if (data.success && data.url) {
-          newUploads.push({
-            url: data.url,
-            key: data.key,
-            name: file.name,
+          const res = await fetch("/api/upload", {
+            method: "POST",
+            body: formData,
           });
-        }
-      }
+          const data = await res.json();
+          if (res.ok && data.success && data.url) {
+            return {
+              url: data.url as string,
+              key: (data.key as string | undefined) ?? undefined,
+              name: file.name,
+            };
+          }
+          return null;
+        })
+      );
+
+      const newUploads = results.filter(
+        (item): item is NonNullable<typeof item> => item !== null
+      );
 
       if (newUploads.length > 0) {
-        const updated = [...uploadedScreenshots, ...newUploads];
-        setUploadedScreenshots(updated);
-        setValue("screenshotUrls", updated.map((s) => s.url));
-        setValue("screenshotUrl", updated[0]?.url || "");
-        setValue("screenshotKey", updated[0]?.key || "");
+        setUploadedScreenshots((prev) => {
+          const existingUrls = new Set(prev.map((s) => s.url));
+          const merged = [
+            ...prev,
+            ...newUploads.filter((u) => !existingUrls.has(u.url)),
+          ];
+          setValue("screenshotUrls", merged.map((s) => s.url));
+          setValue("screenshotUrl", merged[0]?.url || "");
+          setValue("screenshotKey", merged[0]?.key || "");
+          return merged;
+        });
         toast.success(`${newUploads.length} payment screenshot(s) uploaded!`);
       } else {
         toast.error("Upload failed.");
       }
-    } catch (err: any) {
+    } catch {
       toast.error("Network error during file upload.");
     } finally {
       setIsUploadingScreenshot(false);

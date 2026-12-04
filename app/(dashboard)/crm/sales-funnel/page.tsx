@@ -65,8 +65,11 @@ export default async function SalesFunnelPage({
           initialActiveSheet={d.activeSheet}
           initialEntries={d.entries}
           canManageWorkspace={d.canManageWorkspace}
+          canMassDeleteFunnel={d.canMassDeleteFunnel}
           canRunEscalations={d.canRunEscalations}
           canEditActiveSheet={d.canEditActiveSheet}
+          canApproveExtendedFollowUp={d.canApproveExtendedFollowUp}
+          initialPendingHodApprovals={d.pendingHodApprovals}
           userFunnelRole={d.userFunnelRole}
           currentUserId={d.currentUserId}
           initialHighValueCount={d.highValueCount}

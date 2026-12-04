@@ -25,7 +25,10 @@ import {
   Loader2,
   AlertTriangle,
 } from "lucide-react";
-import { SerializedPaymentRecord } from "@/lib/validations/payment";
+import {
+  SerializedPaymentRecord,
+  normalizePaymentScreenshots,
+} from "@/lib/validations/payment";
 import { SalaryEntity } from "@prisma/client";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 
@@ -54,6 +57,11 @@ export default function AccountsPaymentVerifyModal({
   const [rejectReason, setRejectReason] = useState("");
 
   if (!payment) return null;
+
+  const screenshots = normalizePaymentScreenshots(
+    payment.screenshotUrls,
+    payment.screenshotUrl
+  );
 
   const handleVerifyClick = async () => {
     await onVerify(payment.id, selectedBankType, remarks);
@@ -145,15 +153,15 @@ export default function AccountsPaymentVerifyModal({
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                 <Landmark className="h-3.5 w-3.5 text-slate-500" />
-                Payment Proof / Screenshot
+                Payment Proof / Screenshots {screenshots.length > 1 ? `(${screenshots.length})` : ""}
               </span>
-              {payment.screenshotUrl && (
+              {screenshots[0] && (
                 <button
                   type="button"
                   onClick={() =>
                     openDocumentPreview(
-                      payment.screenshotUrl!,
-                      `Payment Proof — ₹${payment.amount.toLocaleString("en-IN")}`,
+                      screenshots[0],
+                      `Payment Proof 1 of ${screenshots.length} — ₹${payment.amount.toLocaleString("en-IN")}`,
                       "image"
                     )
                   }
@@ -165,20 +173,32 @@ export default function AccountsPaymentVerifyModal({
               )}
             </div>
 
-            {payment.screenshotUrl ? (
-              <div className="max-h-52 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center">
-                <img
-                  src={payment.screenshotUrl}
-                  alt="Receipt Screenshot"
-                  className="max-h-52 w-auto object-contain cursor-pointer hover:opacity-95"
-                  onClick={() =>
-                    openDocumentPreview(
-                      payment.screenshotUrl!,
-                      `Payment Proof — ₹${payment.amount.toLocaleString("en-IN")}`,
-                      "image"
-                    )
-                  }
-                />
+            {screenshots.length > 0 ? (
+              <div className={screenshots.length > 1 ? "grid grid-cols-2 gap-2" : ""}>
+                {screenshots.map((url, idx) => (
+                  <div
+                    key={`${url}-${idx}`}
+                    className="max-h-52 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 flex flex-col items-center justify-center p-1.5"
+                  >
+                    <img
+                      src={url}
+                      alt={`Receipt Screenshot ${idx + 1}`}
+                      className="max-h-44 w-auto object-contain cursor-pointer hover:opacity-95"
+                      onClick={() =>
+                        openDocumentPreview(
+                          url,
+                          `Payment Proof ${idx + 1} of ${screenshots.length} — ₹${payment.amount.toLocaleString("en-IN")}`,
+                          "image"
+                        )
+                      }
+                    />
+                    {screenshots.length > 1 && (
+                      <span className="text-[10px] font-semibold text-slate-500 mt-1">
+                        Slip {idx + 1} of {screenshots.length}
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
             ) : (
               <div className="p-6 rounded-lg bg-amber-50/60 border border-amber-200/60 text-center text-xs text-amber-700">

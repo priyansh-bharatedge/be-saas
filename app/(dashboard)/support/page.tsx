@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import DepartmentHeader from "@/components/layout/DepartmentHeader";
 import PageTransition from "@/components/animations/PageTransition";
 import HoverCard from "@/components/animations/HoverCard";
@@ -5,16 +6,57 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Headphones, CheckCircle2, Clock, AlertTriangle, Plus, FileCheck, ArrowRight } from "lucide-react";
 import Link from "next/link";
+import { getCurrentUser } from "@/lib/auth/session";
+import {
+  resolveAuthorizedViewAsUser,
+  ViewAsAuthorizationError,
+} from "@/lib/auth/view-as";
 import { getTicketsAction, getQualityAuditDashboardAction } from "@/lib/actions/support";
+import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
+
+export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "Support Desk & Quality | BharatEdge",
   description: "Customer ticketing operations and independent quality compliance audits.",
 };
 
-export default async function SupportOverviewPage() {
+interface SupportOverviewPageProps {
+  searchParams: Promise<{ viewAsUserId?: string }>;
+}
+
+export default async function SupportOverviewPage({ searchParams }: SupportOverviewPageProps) {
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect("/login");
+  }
+
+  const sp = await searchParams;
+  let viewAsContext;
+  try {
+    viewAsContext = await resolveAuthorizedViewAsUser(user, sp.viewAsUserId);
+  } catch (err) {
+    const message =
+      err instanceof ViewAsAuthorizationError
+        ? err.message
+        : "Forbidden: You are not authorized to inspect this employee's dashboard.";
+    return (
+      <div className="p-8 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-900/40 text-center space-y-3">
+        <p className="text-sm font-bold text-rose-700 dark:text-rose-400">
+          Inspection Access Denied
+        </p>
+        <p className="text-xs text-slate-500">{message}</p>
+        <Link href="/admin">
+          <Button variant="outline" size="sm" className="h-8 text-xs rounded-full mt-2">
+            Back to Super Admin Command Center
+          </Button>
+        </Link>
+      </div>
+    );
+  }
+
   const [ticketsRes, qualityRes] = await Promise.all([
-    getTicketsAction({ page: 1, pageSize: 5 }),
+    getTicketsAction({ page: 1, pageSize: 5, viewAsUserId: sp.viewAsUserId }),
     getQualityAuditDashboardAction(),
   ]);
 
@@ -55,26 +97,40 @@ export default async function SupportOverviewPage() {
     },
   ];
 
+  const isInspecting = viewAsContext.isInspecting;
+  const inspectedEmployee = viewAsContext.inspectedEmployee;
+
   return (
     <PageTransition>
+      {isInspecting && inspectedEmployee && (
+        <div className="mb-6">
+          <ViewAsOversightBanner
+            inspectedEmployee={inspectedEmployee}
+            currentSurface="SUPPORT"
+          />
+        </div>
+      )}
+
       <DepartmentHeader
         title="Customer Support Desk & Quality"
         description="Unified ticketing integrated with website inquiries, audited by the Quality Department."
         departmentBadge="DEPT-SUPPORT-QUALITY"
         actions={
-          <div className="flex gap-2">
-            <Link href="/support/quality">
-              <Button variant="outline">
-                <FileCheck className="h-4 w-4 mr-1 text-indigo-600" />
-                Quality Desk
-              </Button>
-            </Link>
-            <Link href="/support/tickets">
-              <Button className="bg-[#F0944D] hover:bg-[#F0944D]/90 text-white">
-                <Plus className="h-4 w-4 mr-1" /> New Ticket
-              </Button>
-            </Link>
-          </div>
+          !isInspecting ? (
+            <div className="flex gap-2">
+              <Link href="/support/quality">
+                <Button variant="outline">
+                  <FileCheck className="h-4 w-4 mr-1 text-indigo-600" />
+                  Quality Desk
+                </Button>
+              </Link>
+              <Link href="/support/tickets">
+                <Button className="bg-[#F0944D] hover:bg-[#F0944D]/90 text-white">
+                  <Plus className="h-4 w-4 mr-1" /> New Ticket
+                </Button>
+              </Link>
+            </div>
+          ) : undefined
         }
       />
 

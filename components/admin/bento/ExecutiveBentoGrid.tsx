@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   ArrowUpRight,
   Clock,
@@ -177,9 +178,28 @@ export function ExecutiveBentoGrid({
   onRefresh,
   searchQuery = "",
 }: ExecutiveBentoGridProps) {
-  // Telemetry Popups State (Reference Images 3 & 4: Self Telemetry vs Team Roll-Up)
-  const [selectedIndividual, setSelectedIndividual] = useState<IndividualTelemetryData | null>(null);
+  const router = useRouter();
   const [selectedTeam, setSelectedTeam] = useState<TeamRollUpData | null>(null);
+
+  const openEmployeeDashboard = (employeeId: string, department?: string | null) => {
+    const encodedId = encodeURIComponent(employeeId);
+    const dept = (department || "").trim().toLowerCase();
+    if (dept.includes("support")) {
+      router.push(`/support?viewAsUserId=${encodedId}`);
+      return;
+    }
+    if (
+      dept === "hr" ||
+      dept.includes("human resource") ||
+      dept === "it" ||
+      dept.startsWith("it ") ||
+      dept.startsWith("it-")
+    ) {
+      router.push(`/hrms?viewAsUserId=${encodedId}`);
+      return;
+    }
+    router.push(`/crm/dashboard?viewAsUserId=${encodedId}`);
+  };
 
   // Progressive Hierarchy Tree Expansions (Branch -> HOD -> TL -> TM)
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(() => {
@@ -940,13 +960,13 @@ export function ExecutiveBentoGrid({
 
                       {/* TM Row (Soft Sky/Mint Frosted Tint with Sky/Emerald Left Accent Bar) */}
                       <div
-                        onClick={() => setSelectedIndividual(tmToIndividualTelemetry(tm))}
+                        onClick={() => openEmployeeDashboard(tm.id, tm.department)}
                         className="p-2.5 sm:p-3 rounded-xl bg-gradient-to-r from-sky-50/80 via-white/90 to-emerald-50/45 border border-sky-200/70 border-l-[3px] border-l-sky-500 shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex items-center justify-between gap-3 cursor-pointer group/tm"
-                        title="Click to view Individual Telemetry"
+                        title="Open Employee Full Dashboard (Read-Only)"
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div className="w-6 h-6 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center group-hover/tm:bg-sky-500 group-hover/tm:text-white transition-all shrink-0 border border-slate-200/80">
-                            <User className="w-3 h-3" />
+                            <Eye className="w-3 h-3" />
                           </div>
 
                           <RosterAvatar
@@ -1159,14 +1179,14 @@ export function ExecutiveBentoGrid({
                           {/* HOD Row (Soft Lavender/Indigo Frosted Tint with Violet Left Accent Bar) */}
                           <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-violet-50/85 via-white/90 to-indigo-50/50 border border-violet-200/70 border-l-[3px] border-l-violet-600 shadow-2xs hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group/hod">
                             <div className="flex items-center gap-3 min-w-0 flex-1">
-                              {/* Circular White Action Button (Self Telemetry Trigger) */}
+                              {/* Circular White Action Button (Full Employee Dashboard Oversight Trigger) */}
                               {!hod.isSyntheticDeptNode && (
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setSelectedIndividual(hodToIndividualTelemetry(hod));
+                                    openEmployeeDashboard(hod.id, hod.department);
                                   }}
-                                  title="View Personal Telemetry"
+                                  title="Open Employee Full Dashboard (Read-Only)"
                                   className="w-8 h-8 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center hover:bg-violet-600 hover:text-white transition-all shrink-0 cursor-pointer group-hover/hod:scale-105 border border-slate-200/80"
                                 >
                                   <Eye className="w-4 h-4" />
@@ -1178,13 +1198,17 @@ export function ExecutiveBentoGrid({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (!hod.isSyntheticDeptNode) {
-                                    setSelectedIndividual(hodToIndividualTelemetry(hod));
+                                    openEmployeeDashboard(hod.id, hod.department);
                                   } else {
                                     toggleNode(hod.id);
                                   }
                                 }}
                                 className="cursor-pointer shrink-0"
-                                title={hod.isSyntheticDeptNode ? "Expand Department Staff" : "View Personal Telemetry"}
+                                title={
+                                  hod.isSyntheticDeptNode
+                                    ? "Expand Department Staff"
+                                    : "Open Employee Full Dashboard (Read-Only)"
+                                }
                               >
                                 <RosterAvatar
                                   name={hodFormattedName}
@@ -1322,9 +1346,9 @@ export function ExecutiveBentoGrid({
                                             <button
                                               onClick={(e) => {
                                                 e.stopPropagation();
-                                                setSelectedIndividual(tlToIndividualTelemetry(tl));
+                                                openEmployeeDashboard(tl.id, tl.department);
                                               }}
-                                              title="View TL Individual Telemetry"
+                                              title="Open TL Full Dashboard (Read-Only)"
                                               className="w-7 h-7 rounded-full bg-white text-slate-700 shadow-2xs flex items-center justify-center hover:bg-[#E86C2C] hover:text-white transition-all shrink-0 cursor-pointer border border-slate-200/80"
                                             >
                                               <Eye className="w-3.5 h-3.5" />
@@ -1333,10 +1357,10 @@ export function ExecutiveBentoGrid({
                                             <div
                                               onClick={(e) => {
                                                 e.stopPropagation();
-                                                setSelectedIndividual(tlToIndividualTelemetry(tl));
+                                                openEmployeeDashboard(tl.id, tl.department);
                                               }}
                                               className="cursor-pointer shrink-0"
-                                              title="View TL Individual Telemetry"
+                                              title="Open TL Full Dashboard (Read-Only)"
                                             >
                                               <RosterAvatar
                                                 name={tlFormattedName}
@@ -1488,7 +1512,7 @@ export function ExecutiveBentoGrid({
 
         {/* Bottom Footnote on Full-Width Light Frosted Card */}
         <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
-          <span>Select avatar or eye for Self Telemetry • Click Team for roll-up</span>
+          <span>Select avatar or eye to inspect full employee dashboard • Click Team for roll-up</span>
 
         </div>
       </div>
@@ -1514,39 +1538,39 @@ export function ExecutiveBentoGrid({
       )}
 
       {/* =========================================================================
-          TELEMETRY MODALS (Self Telemetry Modal + Team Roll-Up Modal)
+          TEAM ROLL-UP MODAL
          ========================================================================= */}
-      <IndividualTelemetryModal
-        isOpen={!!selectedIndividual}
-        onClose={() => setSelectedIndividual(null)}
-        person={selectedIndividual}
-      />
-
       <TeamRollUpModal
         isOpen={!!selectedTeam}
         onClose={() => setSelectedTeam(null)}
         team={selectedTeam}
         onSelectMember={(memberId) => {
-          // Find member across branches and open their individual telemetry
           for (const branch of data.branches) {
             for (const hod of branch.hods) {
               if (hod.id === memberId) {
                 setSelectedTeam(null);
-                setSelectedIndividual(hodToIndividualTelemetry(hod));
+                openEmployeeDashboard(hod.id, hod.department);
                 return;
               }
               for (const tl of hod.teamLeaders) {
                 if (tl.id === memberId) {
                   setSelectedTeam(null);
-                  setSelectedIndividual(tlToIndividualTelemetry(tl));
+                  openEmployeeDashboard(tl.id, tl.department);
                   return;
                 }
                 for (const tm of tl.teamMembers) {
                   if (tm.id === memberId) {
                     setSelectedTeam(null);
-                    setSelectedIndividual(tmToIndividualTelemetry(tm));
+                    openEmployeeDashboard(tm.id, tm.department);
                     return;
                   }
+                }
+              }
+              for (const m of [...(hod.directMembers || []), ...(hod.unassignedMembers || [])]) {
+                if (m.id === memberId) {
+                  setSelectedTeam(null);
+                  openEmployeeDashboard(m.id, m.department);
+                  return;
                 }
               }
             }
