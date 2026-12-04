@@ -48,6 +48,13 @@ export const PERMISSION_CATALOG: PermissionCatalogModule[] = [
   { product: "HRMS", moduleKey: "dashboard", label: "HRMS Overview", description: "Workforce summary or personal employee hub.", href: "/hrms" },
   { product: "HRMS", moduleKey: "employees", label: "Employee Directory", description: "Workforce profiles, onboarding, and directory export.", href: "/hrms/directory" },
   { product: "HRMS", moduleKey: "attendance", label: "Attendance & Shifts", description: "Clock-in/out geofence logs and attendance reports.", href: "/hrms/attendance" },
+  {
+    product: "HRMS",
+    moduleKey: "geo_location_exempt",
+    label: "Geo-Location Clock-In / Clock-Out Bypass",
+    description: "Allow employee to clock in/out without branch GPS or office IP verification.",
+    href: "/hrms/attendance",
+  },
   { product: "HRMS", moduleKey: "leaves", label: "Leave & Time Off", description: "Leave applications, balances, and TL/HR approvals.", href: "/hrms/leave" },
   { product: "HRMS", moduleKey: "regularization", label: "Attendance Regularization", description: "Missed punch requests and manager review queue.", href: "/hrms/attendance" },
   { product: "HRMS", moduleKey: "payroll", label: "Payroll & Payslips", description: "Salary runs, statutory compliance, and payslips.", href: "/hrms/payroll" },
@@ -170,6 +177,20 @@ export function getDefaultModulePermission(
   // SUPER_ADMIN: Full unrestricted access everywhere
   if (legacyRole === Role.Admin || systemRole === SystemRole.SUPER_ADMIN) {
     return { ...FULL_ALL };
+  }
+
+  // Geo-Location Clock-In / Clock-Out Bypass defaults to strictly OFF (false) for all standard roles
+  if (product === "HRMS" && moduleKey === "geo_location_exempt") {
+    return {
+      canView: false,
+      canCreate: false,
+      canEdit: false,
+      canDelete: false,
+      canApprove: false,
+      canImport: false,
+      canExport: false,
+      dataScope: PermissionDataScope.OWN,
+    };
   }
 
   const dept = (department || "").trim().toLowerCase();

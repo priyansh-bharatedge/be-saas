@@ -84,12 +84,12 @@ export interface GeofenceValidationResult {
   latitude: number | null;
   longitude: number | null;
   overrideUsed: boolean;
-  punchMethod?: "GPS" | "OFFICE_IP" | "SUPER_ADMIN_OVERRIDE";
+  punchMethod?: "GPS" | "OFFICE_IP" | "ADMIN_EXEMPT" | "SUPER_ADMIN_OVERRIDE";
   error?: string;
 }
 
 /**
- * Server- and client-reusable strict 100m geofence + office IP fallback validation helper.
+ * Server- and client-reusable strict 100m geofence + office IP fallback + Admin/HR exemption validation helper.
  */
 export function validateBranchGeofence(params: {
   branch?: string | null;
@@ -98,6 +98,8 @@ export function validateBranchGeofence(params: {
   actionType?: "clock-in" | "clock-out";
   allowRemoteOverride?: boolean;
   allowOfficeIpFallback?: boolean;
+  allowUserExempt?: boolean;
+  preferAdminExempt?: boolean;
 }): GeofenceValidationResult {
   const geofence = resolveBranchGeofence(params.branch);
   const actionLabel = params.actionType === "clock-out" ? "Clock-out" : "Clock-in";
@@ -136,6 +138,19 @@ export function validateBranchGeofence(params: {
     };
   }
 
+  if (params.allowUserExempt && params.preferAdminExempt) {
+    return {
+      allowed: true,
+      status: 200,
+      geofence,
+      distanceMeters,
+      latitude: hasValidCoords ? params.latitude! : null,
+      longitude: hasValidCoords ? params.longitude! : null,
+      overrideUsed: true,
+      punchMethod: "ADMIN_EXEMPT",
+    };
+  }
+
   if (hasValidCoords && distanceMeters !== null && distanceMeters <= geofence.radiusMeters) {
     return {
       allowed: true,
@@ -159,6 +174,19 @@ export function validateBranchGeofence(params: {
       longitude: hasValidCoords ? params.longitude! : null,
       overrideUsed: false,
       punchMethod: "OFFICE_IP",
+    };
+  }
+
+  if (params.allowUserExempt) {
+    return {
+      allowed: true,
+      status: 200,
+      geofence,
+      distanceMeters,
+      latitude: hasValidCoords ? params.latitude! : null,
+      longitude: hasValidCoords ? params.longitude! : null,
+      overrideUsed: true,
+      punchMethod: "ADMIN_EXEMPT",
     };
   }
 

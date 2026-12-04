@@ -112,7 +112,7 @@ export function DialogContent({
   return createPortal(
     <AnimatePresence>
       {context.open && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-6">
+        <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 sm:p-6">
           {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -137,7 +137,7 @@ export function DialogContent({
             <button
               type="button"
               onClick={() => context.setOpen(false)}
-              className="absolute right-5 top-5 rounded-full p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="absolute right-5 top-5 z-20 rounded-full p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <X className="h-4 w-4" />
             </button>

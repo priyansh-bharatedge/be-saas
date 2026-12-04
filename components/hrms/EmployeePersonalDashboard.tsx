@@ -362,7 +362,14 @@ export function EmployeePersonalDashboard({
                   {initialClockData && initialClockData.currentStatus !== "CLOCKED_OUT" ? (
                     <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      Clocked In • {initialClockData.currentStatus === "MEETING_MODE" ? "Meeting Mode" : "Active Shift"}
+                      Clocked In •{" "}
+                      {initialClockData.currentStatus === "MEETING_MODE"
+                        ? "Meeting Mode"
+                        : initialClockData.currentStatus === "ON_BREAK"
+                        ? "On Break"
+                        : initialClockData.currentStatus === "IDLE"
+                        ? "Idle (Paused)"
+                        : "Active (Working)"}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-slate-400 font-medium">

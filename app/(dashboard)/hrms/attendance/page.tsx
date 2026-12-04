@@ -9,6 +9,7 @@ import {
   getTodayAttendanceAction,
   getAttendanceReportAction,
 } from "@/lib/actions/attendance";
+import { getIstComponents } from "@/lib/hrms/attendance-rules";
 import PageTransition from "@/components/animations/PageTransition";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Time & Attendance Logs • BharatEdge HRMS",
   description:
-    "Real-time clock-in/out tracking with 5-minute idle auto-detection and administration reporting",
+    "Real-time clock-in/out tracking with 20-minute portal inactivity detection and administration reporting",
 };
 
 export default async function HRMSAttendancePage() {
@@ -46,8 +47,10 @@ export default async function HRMSAttendancePage() {
   // For HR Admin: default to today (organization-wide)
   // For Self-Service: default to 30-day window so employee sees their recent daily attendance history
   const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+  const todayStr = getIstComponents(now).normalizedDate.toISOString().split("T")[0];
+  const thirtyDaysAgo = getIstComponents(new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000))
+    .normalizedDate.toISOString()
+    .split("T")[0];
 
   const reportRes = await getAttendanceReportAction({
     startDate: isHrAdmin ? todayStr : thirtyDaysAgo,
@@ -63,6 +66,8 @@ export default async function HRMSAttendancePage() {
     : {
       totalEmployees: 0,
       activeNow: 0,
+      inMeetingNow: 0,
+      onBreakNow: 0,
       idleNow: 0,
       clockedOut: 0,
       avgWorkingHours: 0,

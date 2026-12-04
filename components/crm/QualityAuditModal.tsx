@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -69,7 +70,28 @@ export default function QualityAuditModal({
     }
   }, [operation, open, reset]);
 
-  if (!open || !operation) return null;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!open || !operation) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onOpenChange(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, operation, onOpenChange]);
+
+  if (!mounted || !open || !operation) return null;
 
   const currentScore = watch("qualityScore");
 
@@ -82,18 +104,21 @@ export default function QualityAuditModal({
     await onAuditSubmit(data);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/40 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl bg-white/95 backdrop-blur-xl border border-slate-200/80 rounded-2xl shadow-2xl overflow-hidden my-6">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200/80 bg-gradient-to-r from-purple-50 via-white to-amber-50 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-purple-100 border border-purple-200 flex items-center justify-center text-purple-700 shadow-2xs">
+  return createPortal(
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-xs overflow-hidden animate-in fade-in duration-200">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-2xl my-6 max-h-[90vh] bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+      >
+        {/* 1. Fixed Header */}
+        <div className="shrink-0 px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 shrink-0 rounded-xl bg-purple-100 border border-purple-200 flex items-center justify-center text-purple-700 shadow-2xs">
               <Award className="h-5 w-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   Quality Audit Console
                 </h2>
                 <Badge
@@ -103,25 +128,28 @@ export default function QualityAuditModal({
                   Stage: QUALITY REVIEW
                 </Badge>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Auditing: <strong className="text-slate-800">{operation.operationNumber}</strong> •{" "}
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                Auditing: <strong className="text-slate-800 dark:text-slate-200">{operation.operationNumber}</strong> •{" "}
                 {operation.serviceName}
               </p>
             </div>
           </div>
 
           <Button
+            type="button"
             variant="ghost"
             size="icon"
             onClick={() => onOpenChange(false)}
-            className="h-8 w-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            className="h-8 w-8 shrink-0 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
           >
             <X className="h-4 w-4" />
           </Button>
         </div>
 
-        {/* Content Form */}
-        <form onSubmit={handleSubmit(handleFormSubmit)} className="p-6 space-y-5">
+        {/* Form Flex Wrapper */}
+        <form onSubmit={handleSubmit(handleFormSubmit)} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          {/* 2. Scrollable Middle Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
           {/* Operation & Deal Summary Card */}
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
             <div>
@@ -287,8 +315,10 @@ export default function QualityAuditModal({
             )}
           </div>
 
-          {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-200/80">
+          </div>
+
+          {/* 3. Solid Non-Overlapping Footer */}
+          <div className="shrink-0 px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-end gap-3">
             <Button
               type="button"
               variant="outline"
@@ -318,6 +348,7 @@ export default function QualityAuditModal({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

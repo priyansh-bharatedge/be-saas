@@ -80,7 +80,7 @@ export function WorkforceAttendanceView({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
           {/* Total Workforce */}
           <div className="p-3.5 rounded-2xl bg-white/80 backdrop-blur-md border border-slate-200/80 shadow-xs flex flex-col justify-between">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
@@ -93,26 +93,51 @@ export function WorkforceAttendanceView({
           </div>
 
           {/* Currently Active */}
-          <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 shadow-xs flex flex-col justify-between">
-            <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+          <div className="p-3.5 rounded-2xl bg-[#EBF3F6]/80 border border-[#ACCAD5]/60 shadow-xs flex flex-col justify-between">
+            <span className="text-[10px] font-bold text-[#3D6472] uppercase tracking-wider flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-[#588594] animate-pulse" />
               Active
             </span>
-            <div className="text-xl sm:text-2xl font-black text-emerald-700 tabular-nums mt-1">
+            <div className="text-xl sm:text-2xl font-black text-[#274854] tabular-nums mt-1">
               {snapshot.currentlyActive}
             </div>
-            <span className="text-[11px] text-emerald-600 mt-1 font-medium">Clocked In</span>
+            <span className="text-[11px] text-[#588594] mt-1 font-medium">Active (Working)</span>
           </div>
 
-          {/* Idle */}
+          {/* In Meeting (Meeting Mode) */}
+          <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 shadow-xs flex flex-col justify-between">
+            <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              In Meeting
+            </span>
+            <div className="text-xl sm:text-2xl font-black text-emerald-700 tabular-nums mt-1">
+              {snapshot.inMeeting ?? 0}
+            </div>
+            <span className="text-[11px] text-emerald-600 mt-1 font-medium">
+              {snapshot.inMeeting ?? 0} In Meeting
+            </span>
+          </div>
+
+          {/* On Break */}
           <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 shadow-xs flex flex-col justify-between">
             <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider">
-              Idle
+              On Break
             </span>
             <div className="text-xl sm:text-2xl font-black text-amber-700 tabular-nums mt-1">
+              {snapshot.onBreak ?? 0}
+            </div>
+            <span className="text-[11px] text-amber-600 mt-1 font-medium">Scheduled Break</span>
+          </div>
+
+          {/* Idle / Paused */}
+          <div className="p-3.5 rounded-2xl bg-[#FDEFE6]/80 border border-[#F0944D]/40 shadow-xs flex flex-col justify-between">
+            <span className="text-[10px] font-bold text-[#C66318] uppercase tracking-wider">
+              Idle (Paused)
+            </span>
+            <div className="text-xl sm:text-2xl font-black text-[#9C4206] tabular-nums mt-1">
               {snapshot.idle}
             </div>
-            <span className="text-[11px] text-amber-600 mt-1 font-medium">Inactive Session</span>
+            <span className="text-[11px] text-[#C66318] mt-1 font-medium">&gt; 20m inactivity</span>
           </div>
 
           {/* Clocked Out */}
@@ -123,29 +148,20 @@ export function WorkforceAttendanceView({
             <div className="text-xl sm:text-2xl font-black text-slate-700 tabular-nums mt-1">
               {snapshot.clockedOut}
             </div>
-            <span className="text-[11px] text-slate-500 mt-1 font-medium">Shift Ended</span>
+            <span className="text-[11px] text-slate-500 mt-1 font-medium">Shift Ended / Off</span>
           </div>
 
-          {/* On Leave */}
+          {/* On Leave / Absent */}
           <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200/80 shadow-xs flex flex-col justify-between">
             <span className="text-[10px] font-bold text-sky-800 uppercase tracking-wider">
-              On Leave
+              Leave / Off
             </span>
             <div className="text-xl sm:text-2xl font-black text-sky-700 tabular-nums mt-1">
               {snapshot.onLeave}
             </div>
-            <span className="text-[11px] text-sky-600 mt-1 font-medium">Approved Off</span>
-          </div>
-
-          {/* Absent Today */}
-          <div className="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200/80 shadow-xs flex flex-col justify-between">
-            <span className="text-[10px] font-bold text-rose-800 uppercase tracking-wider">
-              Absent
+            <span className="text-[11px] text-rose-600 mt-1 font-medium">
+              {snapshot.absentToday} not punched
             </span>
-            <div className="text-xl sm:text-2xl font-black text-rose-700 tabular-nums mt-1">
-              {snapshot.absentToday}
-            </div>
-            <span className="text-[11px] text-rose-600 mt-1 font-medium">Unexcused</span>
           </div>
 
           {/* Average Working Hours */}
@@ -205,8 +221,10 @@ export function WorkforceAttendanceView({
             className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#F0944D]/40"
           >
             <option value="ALL">All Statuses</option>
-            <option value="ACTIVE">Active</option>
-            <option value="IDLE">Idle</option>
+            <option value="ACTIVE">Active (Working)</option>
+            <option value="MEETING_MODE">In Meeting</option>
+            <option value="ON_BREAK">On Break</option>
+            <option value="IDLE">Idle (Paused)</option>
             <option value="CLOCKED_OUT">Clocked Out</option>
           </select>
         </div>
@@ -263,13 +281,25 @@ export function WorkforceAttendanceView({
                       {row.status === "ACTIVE" && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Active
+                          Active (Working)
+                        </span>
+                      )}
+                      {row.status === "MEETING_MODE" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                          In Meeting
+                        </span>
+                      )}
+                      {row.status === "ON_BREAK" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                          On Break
                         </span>
                       )}
                       {row.status === "IDLE" && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                          Idle
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FDEFE6] text-[#C66318] border border-[#F0944D]/40">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#F0944D]" />
+                          Idle (Paused)
                         </span>
                       )}
                       {row.status === "CLOCKED_OUT" && (

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   X,
   User,
@@ -170,8 +171,9 @@ export function ContactInfoDrawer({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30 backdrop-blur-xs animate-in fade-in duration-150">
+  return typeof document !== "undefined"
+    ? createPortal(
+        <div className="fixed inset-0 z-[10000] flex justify-end bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="w-full max-w-sm h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
         {/* Drawer Header */}
         <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-white/90 backdrop-blur-sm sticky top-0 z-10">
@@ -479,6 +481,8 @@ export function ContactInfoDrawer({
           </div>
         </div>
       </div>
-    </div>
-  );
+    </div>,
+    document.body
+      )
+    : null;
 }

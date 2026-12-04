@@ -24,8 +24,10 @@ import { db } from "@/lib/db";
 import EmployeePersonalDashboard from "@/components/hrms/EmployeePersonalDashboard";
 import { getTodaysBirthdaysAndNotify } from "@/lib/hrms/birthdays";
 import { getIstComponents } from "@/lib/hrms/attendance-rules";
+import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
 import { getDailyQuoteIndex, getIstDateClockInfo } from "@/lib/hrms/daily-quotes";
 import HrmsHeroGreeting from "@/components/hrms/HrmsHeroGreeting";
+import HrmsOverviewAutoRefresh from "@/components/hrms/HrmsOverviewAutoRefresh";
 
 export const dynamic = "force-dynamic";
 
@@ -90,8 +92,26 @@ export default async function HRMSOverviewPage() {
           where: { employeeId: employee.id },
           orderBy: { date: "desc" },
           take: 5,
+          include: {
+            sessions: { select: { startTime: true, endTime: true, status: true } },
+            breaks: { select: { breakInAt: true, breakOutAt: true, durationMinutes: true } },
+          },
         }),
       ]);
+
+    const normalizedRecentLogs = recentAttendanceLogs.map((log) => ({
+      ...log,
+      totalActiveHours: calculateNetWorkingDuration({
+        clockInTime: log.clockInTime,
+        clockOutTime: log.clockOutTime,
+        currentStatus: log.currentStatus,
+        sessions: log.sessions,
+        breaks: log.breaks,
+        totalBreakMinutes: log.totalBreakMinutes,
+        storedTotalActiveHours: log.totalActiveHours,
+        now,
+      }).netHours,
+    }));
 
     const daysPresent = monthlyAttendance.filter(
       (a) => a.clockInTime !== null || a.totalActiveHours > 0
@@ -154,7 +174,7 @@ export default async function HRMSOverviewPage() {
         totalRemainingDays={totalRemainingDays}
         pendingRequestsCount={pendingRequestsCount}
         recentLeaveRequests={recentLeaveRequests as any}
-        recentAttendanceLogs={recentAttendanceLogs as any}
+        recentAttendanceLogs={normalizedRecentLogs as any}
         todaysBirthdays={todaysBirthdays}
       />
     );
@@ -206,8 +226,30 @@ export default async function HRMSOverviewPage() {
   ]);
 
   const totalHeadcount = activeEmployees.length;
+  const activeStaffEmployees = activeEmployees.filter((e) => e.status === "ACTIVE");
+  const activeStaffIds = new Set(activeStaffEmployees.map((e) => e.id));
   const onboardingCount = activeEmployees.filter((e) => e.status === "ONBOARDING").length;
   const onlineNowCount = activeEmployees.filter((e) => e.isOnline).length;
+
+  let activeNowCount = 0;
+  let inMeetingNowCount = 0;
+  let onBreakNowCount = 0;
+  let idleNowCount = 0;
+  let clockedOutRecordedCount = 0;
+  const seenTodayActiveEmpIds = new Set<string>();
+
+  for (const att of todaysAttendances) {
+    if (!activeStaffIds.has(att.employeeId)) continue;
+    seenTodayActiveEmpIds.add(att.employeeId);
+    if (att.currentStatus === "ACTIVE") activeNowCount++;
+    else if (att.currentStatus === "MEETING_MODE") inMeetingNowCount++;
+    else if (att.currentStatus === "ON_BREAK") onBreakNowCount++;
+    else if (att.currentStatus === "IDLE") idleNowCount++;
+    else clockedOutRecordedCount++;
+  }
+
+  const clockedOutTotalCount =
+    clockedOutRecordedCount + Math.max(0, activeStaffIds.size - seenTodayActiveEmpIds.size);
 
   const punchedToday = todaysAttendances.filter(
     (a) => a.clockInTime !== null || a.totalActiveHours > 0
@@ -241,7 +283,7 @@ export default async function HRMSOverviewPage() {
       change:
         onboardingCount > 0
           ? `${onboardingCount} onboarding • ${onlineNowCount} online`
-          : `${onlineNowCount} online right now`,
+          : `${activeNowCount} active • ${idleNowCount} idle • ${clockedOutTotalCount} off`,
       icon: Users,
       tint: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border-emerald-200/80 dark:border-emerald-800/60",
       badgeColor: "text-emerald-600 dark:text-emerald-400",
@@ -249,10 +291,18 @@ export default async function HRMSOverviewPage() {
     {
       title: "Present Today",
       value: `${presentPercentage}%`,
-      change: `${presentTodayCount} clocked-in today`,
+      change: `${activeNowCount} active • ${onBreakNowCount} break • ${idleNowCount} idle`,
       icon: UserCheck,
       tint: "bg-blue-500/12 text-blue-600 dark:text-blue-400 border-blue-200/80 dark:border-blue-800/60",
       badgeColor: "text-blue-600 dark:text-blue-400",
+    },
+    {
+      title: "In Meeting",
+      value: String(inMeetingNowCount),
+      change: `${inMeetingNowCount} In Meeting • counts as active work`,
+      icon: Activity,
+      tint: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-300/80 dark:border-emerald-700/60",
+      badgeColor: "text-emerald-700 dark:text-emerald-400",
     },
     {
       title: "On Approved Leave",
@@ -280,6 +330,7 @@ export default async function HRMSOverviewPage() {
 
   return (
     <PageTransition>
+      <HrmsOverviewAutoRefresh />
       {/* 1. Dynamic Time-Aware Greeting Hero, Daily Quote & Quick Pill Actions */}
       <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4 pb-6 mb-6 border-b border-slate-300/50 dark:border-slate-800/70">
         <HrmsHeroGreeting
@@ -346,8 +397,8 @@ export default async function HRMSOverviewPage() {
         <ClockWidget initialData={initialClockData} />
       </div>
 
-      {/* 3. 4-Column KPI Frosted-Glass Metric Tiles */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-7">
+      {/* 3. 5-Column KPI Frosted-Glass Metric Tiles */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-7">
         {metrics.map((item) => {
           const Icon = item.icon;
           return (
@@ -545,8 +596,28 @@ export default async function HRMSOverviewPage() {
                         <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
                           {clockTime}
                         </span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                          {att.currentStatus.replace(/_/g, " ")}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                            att.currentStatus === "MEETING_MODE"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                              : att.currentStatus === "ON_BREAK"
+                              ? "bg-amber-50 text-amber-700 border-amber-200/80"
+                              : att.currentStatus === "IDLE"
+                              ? "bg-[#FDEFE6] text-[#C66318] border-[#F0944D]/40"
+                              : att.currentStatus === "CLOCKED_OUT"
+                              ? "bg-slate-100 text-slate-600 border-slate-200"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                          }`}
+                        >
+                          {att.currentStatus === "MEETING_MODE"
+                            ? "In Meeting"
+                            : att.currentStatus === "ACTIVE"
+                            ? "Active (Working)"
+                            : att.currentStatus === "ON_BREAK"
+                            ? "On Break"
+                            : att.currentStatus === "IDLE"
+                            ? "Idle (Paused)"
+                            : "Clocked Out"}
                         </span>
                       </div>
                     </div>
@@ -560,7 +631,7 @@ export default async function HRMSOverviewPage() {
               <div className="py-2.5 flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-slate-400">Idle Detection</span>
                 <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                  Active (5m Threshold)
+                  Active (20m Portal Threshold)
                 </span>
               </div>
               <div className="py-2.5 flex items-center justify-between text-xs">

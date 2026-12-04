@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   Calendar as CalendarIcon,
@@ -31,6 +31,11 @@ import {
   exportAttendanceCSVAction,
 } from "@/lib/actions/attendance";
 import { DEPARTMENT_FILTER_TABS } from "@/lib/constants/departments";
+import { ATTENDANCE_STATUS_UPDATED_EVENT } from "@/lib/hrms/portal-activity";
+
+function getIstDateString(date = new Date()): string {
+  return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
 
 interface AttendanceReportViewProps {
   initialRecords: AttendanceRecordRow[];
@@ -38,6 +43,8 @@ interface AttendanceReportViewProps {
   initialStats: {
     totalEmployees: number;
     activeNow: number;
+    inMeetingNow?: number;
+    onBreakNow?: number;
     idleNow: number;
     clockedOut: number;
     avgWorkingHours: number;
@@ -49,10 +56,10 @@ const DEPARTMENTS = DEPARTMENT_FILTER_TABS;
 
 const STATUS_OPTIONS = [
   { value: "ALL", label: "All Statuses" },
-  { value: "ACTIVE", label: "Active Working" },
+  { value: "ACTIVE", label: "Active (Working)" },
   { value: "ON_BREAK", label: "On Break" },
   { value: "MEETING_MODE", label: "Meeting Mode" },
-  { value: "IDLE", label: "Idle / Paused" },
+  { value: "IDLE", label: "Idle (Paused)" },
   { value: "CLOCKED_OUT", label: "Clocked Out" },
 ];
 
@@ -71,8 +78,8 @@ export default function AttendanceReportView({
   const [selectedDept, setSelectedDept] = useState("ALL");
   const [selectedStatus, setSelectedStatus] = useState("ALL");
   const [datePreset, setDatePreset] = useState<"today" | "yesterday" | "last7" | "all">("today");
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().split("T")[0]);
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [startDate, setStartDate] = useState(() => getIstDateString());
+  const [endDate, setEndDate] = useState(() => getIstDateString());
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
@@ -101,52 +108,72 @@ export default function AttendanceReportView({
   const [isExporting, setIsExporting] = useState(false);
 
   // Fetch filtered data
-  const refetchData = (
-    p = currentPage,
-    dept = selectedDept,
-    stat = selectedStatus,
-    q = search,
-    start = startDate,
-    end = endDate
-  ) => {
-    startTransition(async () => {
-      const res = await getAttendanceReportAction({
-        page: p,
-        pageSize,
-        department: dept,
-        status: stat,
-        search: q,
-        startDate: start || undefined,
-        endDate: end || undefined,
+  const refetchData = useCallback(
+    (
+      p = currentPage,
+      dept = selectedDept,
+      stat = selectedStatus,
+      q = search,
+      start = startDate,
+      end = endDate
+    ) => {
+      startTransition(async () => {
+        const res = await getAttendanceReportAction({
+          page: p,
+          pageSize,
+          department: dept,
+          status: stat,
+          search: q,
+          startDate: start || undefined,
+          endDate: end || undefined,
+        });
+
+        if (res.success && res.data) {
+          setRecords(res.data.records);
+          setTotal(res.data.total);
+          setStats(res.data.stats);
+          setCurrentPage(res.data.page);
+        }
       });
+    },
+    [currentPage, selectedDept, selectedStatus, search, startDate, endDate]
+  );
 
-      if (res.success && res.data) {
-        setRecords(res.data.records);
-        setTotal(res.data.total);
-        setStats(res.data.stats);
-        setCurrentPage(res.data.page);
+  // Keep table & Total Working Hours synced live with tracker transitions and every 60s
+  useEffect(() => {
+    const handleSync = () => {
+      refetchData(currentPage);
+    };
+
+    window.addEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, handleSync);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        handleSync();
       }
-    });
-  };
+    }, 30_000);
 
-  // Date preset handler
+    return () => {
+      window.removeEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, handleSync);
+      clearInterval(interval);
+    };
+  }, [refetchData, currentPage]);
+
+  // Date preset handler (IST calendar boundaries)
   const handleDatePresetChange = (preset: "today" | "yesterday" | "last7" | "all") => {
     setDatePreset(preset);
     const today = new Date();
     let start = "";
-    let end = today.toISOString().split("T")[0];
+    let end = getIstDateString(today);
 
     if (preset === "today") {
       start = end;
     } else if (preset === "yesterday") {
-      const y = new Date(today);
-      y.setDate(y.getDate() - 1);
-      start = y.toISOString().split("T")[0];
+      const y = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+      start = getIstDateString(y);
       end = start;
     } else if (preset === "last7") {
-      const d7 = new Date(today);
-      d7.setDate(d7.getDate() - 6);
-      start = d7.toISOString().split("T")[0];
+      const d7 = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
+      start = getIstDateString(d7);
     } else if (preset === "all") {
       start = "";
       end = "";
@@ -285,21 +312,36 @@ export default function AttendanceReportView({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
           {/* Total Staff */}
-          <div className="p-5 rounded-[26px] bg-white/75 backdrop-blur-xl border border-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)]">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedStatus("ALL");
+              refetchData(1, selectedDept, "ALL");
+            }}
+            className="text-left p-4 rounded-[24px] bg-white/75 backdrop-blur-xl border border-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all cursor-pointer"
+          >
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-1">
               <span>Total Staff</span>
               <Layers className="h-4 w-4 text-[#588594]" />
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
               {stats.totalEmployees}
             </div>
             <p className="text-[11px] text-slate-400 mt-1 font-medium">Configured workforce</p>
-          </div>
+          </button>
 
           {/* Currently Active (Brand Cyan Accent #ACCAD5) */}
-          <div className="p-5 rounded-[26px] bg-[#EBF3F6]/85 backdrop-blur-xl border border-[#ACCAD5]/60 shadow-[0_8px_30px_rgba(0,0,0,0.02)]">
+          <button
+            type="button"
+            onClick={() => {
+              const next = selectedStatus === "ACTIVE" ? "ALL" : "ACTIVE";
+              setSelectedStatus(next);
+              refetchData(1, selectedDept, next);
+            }}
+            className="text-left p-4 rounded-[24px] bg-[#EBF3F6]/85 backdrop-blur-xl border border-[#ACCAD5]/60 shadow-[0_8px_30px_rgba(0,0,0,0.02)] hover:border-[#588594] transition-all cursor-pointer"
+          >
             <div className="flex items-center justify-between text-xs font-semibold text-[#3D6472] mb-1">
               <span>Currently Active</span>
               <span className="relative flex h-2 w-2">
@@ -307,43 +349,104 @@ export default function AttendanceReportView({
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-[#588594]"></span>
               </span>
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-[#274854] tracking-tight">
+            <div className="text-2xl sm:text-3xl font-extrabold text-[#274854] tracking-tight tabular-nums">
               {stats.activeNow}
             </div>
-            <p className="text-[11px] text-[#588594] mt-1 font-medium">Real-time working</p>
-          </div>
+            <p className="text-[11px] text-[#588594] mt-1 font-medium">Active (Working)</p>
+          </button>
+
+          {/* In Meeting (Meeting Mode) */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = selectedStatus === "MEETING_MODE" ? "ALL" : "MEETING_MODE";
+              setSelectedStatus(next);
+              refetchData(1, selectedDept, next);
+            }}
+            className="text-left p-4 rounded-[24px] bg-emerald-50/85 backdrop-blur-xl border border-emerald-200/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)] hover:border-emerald-400 transition-all cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-emerald-800 mb-1">
+              <span>In Meeting</span>
+              <span className="relative flex h-2 w-2">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
+              </span>
+            </div>
+            <div className="text-2xl sm:text-3xl font-extrabold text-emerald-900 tracking-tight tabular-nums">
+              {stats.inMeetingNow ?? 0}
+            </div>
+            <p className="text-[11px] text-emerald-700 mt-1 font-medium">
+              {stats.inMeetingNow ?? 0} In Meeting
+            </p>
+          </button>
+
+          {/* On Break */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = selectedStatus === "ON_BREAK" ? "ALL" : "ON_BREAK";
+              setSelectedStatus(next);
+              refetchData(1, selectedDept, next);
+            }}
+            className="text-left p-4 rounded-[24px] bg-amber-50/85 backdrop-blur-xl border border-amber-200/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)] hover:border-amber-400 transition-all cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-amber-800 mb-1">
+              <span>On Break</span>
+              <Coffee className="h-4 w-4 text-amber-600" />
+            </div>
+            <div className="text-2xl sm:text-3xl font-extrabold text-amber-900 tracking-tight tabular-nums">
+              {stats.onBreakNow ?? 0}
+            </div>
+            <p className="text-[11px] text-amber-700 mt-1 font-medium">Scheduled break</p>
+          </button>
 
           {/* Idle / Paused (Brand Sunset Amber Accent #F0944D) */}
-          <div className="p-5 rounded-[26px] bg-[#FDEFE6]/85 backdrop-blur-xl border border-[#F0944D]/35 shadow-[0_8px_30px_rgba(0,0,0,0.02)]">
+          <button
+            type="button"
+            onClick={() => {
+              const next = selectedStatus === "IDLE" ? "ALL" : "IDLE";
+              setSelectedStatus(next);
+              refetchData(1, selectedDept, next);
+            }}
+            className="text-left p-4 rounded-[24px] bg-[#FDEFE6]/85 backdrop-blur-xl border border-[#F0944D]/35 shadow-[0_8px_30px_rgba(0,0,0,0.02)] hover:border-[#F0944D] transition-all cursor-pointer"
+          >
             <div className="flex items-center justify-between text-xs font-semibold text-[#C66318] mb-1">
               <span>Idle / Paused</span>
               <Coffee className="h-4 w-4 text-[#F0944D]" />
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-[#9C4206] tracking-tight">
+            <div className="text-2xl sm:text-3xl font-extrabold text-[#9C4206] tracking-tight tabular-nums">
               {stats.idleNow}
             </div>
-            <p className="text-[11px] text-[#C66318] mt-1 font-medium">&gt; 5m inactivity</p>
-          </div>
+            <p className="text-[11px] text-[#C66318] mt-1 font-medium">&gt; 20m inactivity</p>
+          </button>
 
           {/* Clocked Out / Off */}
-          <div className="p-5 rounded-[26px] bg-white/75 backdrop-blur-xl border border-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)]">
+          <button
+            type="button"
+            onClick={() => {
+              const next = selectedStatus === "CLOCKED_OUT" ? "ALL" : "CLOCKED_OUT";
+              setSelectedStatus(next);
+              refetchData(1, selectedDept, next);
+            }}
+            className="text-left p-4 rounded-[24px] bg-white/75 backdrop-blur-xl border border-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all cursor-pointer"
+          >
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-1">
               <span>Clocked Out / Off</span>
               <UserX className="h-4 w-4 text-slate-400" />
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
               {stats.clockedOut}
             </div>
             <p className="text-[11px] text-slate-400 mt-1 font-medium">Shift completed / off</p>
-          </div>
+          </button>
 
           {/* Avg Working Hours */}
-          <div className="p-5 rounded-[26px] bg-white/75 backdrop-blur-xl border border-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)] col-span-2 sm:col-span-1">
+          <div className="p-4 rounded-[24px] bg-white/75 backdrop-blur-xl border border-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)] col-span-2 sm:col-span-1">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-1">
               <span>Avg Working Hours</span>
               <Clock className="h-4 w-4 text-[#588594]" />
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
               {stats.avgWorkingHours}h
             </div>
             <p className="text-[11px] text-slate-400 mt-1 font-medium">Today&apos;s shift average</p>
@@ -676,9 +779,9 @@ export default function AttendanceReportView({
                       {/* Real-Time Tracker Status (Aesthetic soft colored text matching reference) */}
                       <td className="py-4 px-3">
                         {r.currentStatus === "ACTIVE" && (
-                          <span className="text-[#10B981] font-semibold flex items-center gap-1.5 text-xs">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            Active
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-xs">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Active (Working)
                           </span>
                         )}
 

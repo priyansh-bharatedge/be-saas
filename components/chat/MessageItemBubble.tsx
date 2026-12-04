@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import {
   FileText,
   FileSpreadsheet,
@@ -427,28 +428,31 @@ export function MessageItemBubble({
       )}
 
       {/* Lightbox Modal for Full Image View */}
-      {activeLightboxUrl && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in"
-          onClick={() => setActiveLightboxUrl(null)}
-        >
-          <div className="relative max-w-4xl max-h-[90vh] flex flex-col items-center">
-            <button
-              onClick={() => setActiveLightboxUrl(null)}
-              className="absolute -top-10 right-0 p-1.5 rounded-full bg-white/20 text-white hover:bg-white/40 transition-colors"
-              title="Close image preview"
-            >
-              <X className="h-5 w-5" />
-            </button>
-            <img
-              src={activeLightboxUrl}
-              alt="Enlarged preview"
-              className="max-h-[85vh] max-w-full rounded-2xl object-contain shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            />
-          </div>
-        </div>
-      )}
+      {activeLightboxUrl &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in"
+            onClick={() => setActiveLightboxUrl(null)}
+          >
+            <div className="relative max-w-4xl max-h-[90vh] flex flex-col items-center">
+              <button
+                onClick={() => setActiveLightboxUrl(null)}
+                className="absolute -top-10 right-0 p-1.5 rounded-full bg-white/20 text-white hover:bg-white/40 transition-colors"
+                title="Close image preview"
+              >
+                <X className="h-5 w-5" />
+              </button>
+              <img
+                src={activeLightboxUrl}
+                alt="Enlarged preview"
+                className="max-h-[85vh] max-w-full rounded-2xl object-contain shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

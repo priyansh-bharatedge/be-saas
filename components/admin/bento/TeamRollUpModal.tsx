@@ -222,7 +222,9 @@ export function TeamRollUpModal({
                 </div>
               ) : (
                 team.subordinates.map((sub) => {
-                  const isOnline = sub.attendanceStatus === "ACTIVE";
+                  const isOnline =
+                    sub.attendanceStatus === "ACTIVE" ||
+                    sub.attendanceStatus === "MEETING_MODE";
                   return (
                     <button
                       key={sub.id}

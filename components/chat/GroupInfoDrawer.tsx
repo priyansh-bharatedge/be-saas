@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   X,
   Users,
@@ -210,8 +211,9 @@ export function GroupInfoDrawer({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30 backdrop-blur-xs animate-in fade-in duration-150">
+  return typeof document !== "undefined"
+    ? createPortal(
+        <div className="fixed inset-0 z-[10000] flex justify-end bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="w-full max-w-sm h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
         {/* Header */}
         <div className="p-5 border-b border-slate-100 flex items-center justify-between">
@@ -532,6 +534,8 @@ export function GroupInfoDrawer({
           </div>
         )}
       </div>
-    </div>
-  );
+    </div>,
+    document.body
+      )
+    : null;
 }

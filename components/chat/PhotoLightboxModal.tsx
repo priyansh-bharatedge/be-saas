@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
@@ -81,9 +82,10 @@ export function PhotoLightboxModal({
     }
   };
 
-  return (
-    <AnimatePresence>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md select-none">
+  return typeof document !== "undefined"
+    ? createPortal(
+        <AnimatePresence>
+          <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/90 backdrop-blur-md select-none">
         {/* Top Header Bar */}
         <div className="absolute top-0 inset-x-0 p-4 sm:p-6 flex items-center justify-between text-white z-20 bg-gradient-to-b from-black/80 to-transparent">
           <div className="min-w-0 pr-4">
@@ -209,6 +211,8 @@ export function PhotoLightboxModal({
           )}
         </div>
       </div>
-    </AnimatePresence>
-  );
+    </AnimatePresence>,
+    document.body
+      )
+    : null;
 }

@@ -105,8 +105,8 @@ function RosterAvatar({
   attendanceStatus: string;
   size?: "sm" | "md" | "lg";
 }) {
-  const isOnline = attendanceStatus === "ACTIVE";
-  const isIdle = attendanceStatus === "IDLE";
+  const isOnline = attendanceStatus === "ACTIVE" || attendanceStatus === "MEETING_MODE";
+  const isIdle = attendanceStatus === "IDLE" || attendanceStatus === "ON_BREAK";
   const initials = getInitials(name);
   const gradient = getGradientClass(name || id);
 
@@ -347,7 +347,9 @@ export function ExecutiveBentoGrid({
           : data.company.totalDealsCount;
 
   const activeStaff = activeTM
-    ? activeTM.attendanceStatus === "ACTIVE" ? 1 : 0
+    ? activeTM.attendanceStatus === "ACTIVE" || activeTM.attendanceStatus === "MEETING_MODE"
+      ? 1
+      : 0
     : activeTL
       ? activeTL.teamActiveStaffCount
       : activeHOD

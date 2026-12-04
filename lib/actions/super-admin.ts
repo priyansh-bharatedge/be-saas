@@ -24,6 +24,7 @@ import {
   getIstBoundsForRange,
   parseIstDateStr,
 } from "@/lib/dashboard/revenue";
+import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
 
 export interface SuperAdminDashboardParams {
   range?: "daily" | "weekly" | "monthly" | "last_month" | "quarterly" | "yearly" | "custom";
@@ -250,6 +251,8 @@ export interface SuperAdminDashboardData {
     snapshot: {
       totalWorkforce: number;
       currentlyActive: number;
+      inMeeting: number;
+      onBreak: number;
       idle: number;
       clockedOut: number;
       onLeave: number;
@@ -269,7 +272,7 @@ export interface SuperAdminDashboardData {
       clockOutTime: string | null;
       totalActiveHours: number;
       totalIdleHours: number;
-      status: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
+      status: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
     }>;
   };
 }
@@ -515,7 +518,14 @@ export async function getSuperAdminDashboardData(
             department: true,
             designation: true,
             employeeId: true,
+            status: true,
           },
+        },
+        sessions: {
+          select: { startTime: true, endTime: true, status: true },
+        },
+        breaks: {
+          select: { breakInAt: true, breakOutAt: true, durationMinutes: true },
         },
       },
     }),
@@ -533,6 +543,12 @@ export async function getSuperAdminDashboardData(
             designation: true,
             employeeId: true,
           },
+        },
+        sessions: {
+          select: { startTime: true, endTime: true, status: true },
+        },
+        breaks: {
+          select: { breakInAt: true, breakOutAt: true, durationMinutes: true },
         },
       },
       orderBy: { date: "desc" },
@@ -1018,8 +1034,16 @@ export async function getSuperAdminDashboardData(
     })
     .filter((bdm) => bdm.todayRevenue === 0)
     .sort((a, b) => {
-      const rank: Record<string, number> = { ACTIVE: 0, IDLE: 1, CLOCKED_OUT: 2, ABSENT: 3, ON_LEAVE: 4 };
-      return (rank[a.attendanceStatus] ?? 5) - (rank[b.attendanceStatus] ?? 5);
+      const rank: Record<string, number> = {
+        ACTIVE: 0,
+        MEETING_MODE: 0,
+        ON_BREAK: 1,
+        IDLE: 2,
+        CLOCKED_OUT: 3,
+        ABSENT: 4,
+        ON_LEAVE: 5,
+      };
+      return (rank[a.attendanceStatus] ?? 6) - (rank[b.attendanceStatus] ?? 6);
     });
 
   // =========================================================================
@@ -1188,32 +1212,56 @@ export async function getSuperAdminDashboardData(
   // 4. ORGANIZATION ATTENDANCE DATA & SNAPSHOT
   // =========================================================================
   const totalWorkforce = allEmployees.length;
+  const activeEmpIdSet = new Set(allEmployees.map((e) => e.id));
   let currentlyActive = 0;
+  let inMeeting = 0;
+  let onBreak = 0;
   let idle = 0;
   let clockedOut = 0;
   const onLeave = todayLeaves.length;
+  const seenTodayEmpIds = new Set<string>();
+  const nowRef = new Date();
+  let todayHoursSum = 0;
+  let todayRecordedCount = 0;
 
   for (const att of todayAttendance) {
+    if (!activeEmpIdSet.has(att.employeeId)) continue;
+    seenTodayEmpIds.add(att.employeeId);
+    todayRecordedCount++;
+
     if (att.currentStatus === TrackerStatus.ACTIVE) currentlyActive += 1;
+    else if (att.currentStatus === TrackerStatus.MEETING_MODE) inMeeting += 1;
+    else if (att.currentStatus === TrackerStatus.ON_BREAK) onBreak += 1;
     else if (att.currentStatus === TrackerStatus.IDLE) idle += 1;
     else clockedOut += 1;
+
+    todayHoursSum += calculateNetWorkingDuration({
+      clockInTime: att.clockInTime,
+      clockOutTime: att.clockOutTime,
+      currentStatus: att.currentStatus,
+      sessions: att.sessions,
+      breaks: att.breaks,
+      totalBreakMinutes: att.totalBreakMinutes,
+      storedTotalActiveHours: att.totalActiveHours,
+      now: nowRef,
+    }).netHours;
   }
 
-  const absentToday = Math.max(0, totalWorkforce - (todayAttendance.length + onLeave));
+  const unrecordedTodayCount = Math.max(0, totalWorkforce - seenTodayEmpIds.size);
+  clockedOut += unrecordedTodayCount;
 
-  const completedAttendance = periodAttendance.filter((a) => a.totalActiveHours > 0);
+  const absentToday = Math.max(0, totalWorkforce - (seenTodayEmpIds.size + onLeave));
+
   const averageDailyHours =
-    completedAttendance.length > 0
-      ? Math.round(
-          (completedAttendance.reduce((acc, a) => acc + a.totalActiveHours, 0) /
-            completedAttendance.length) *
-            10
-        ) / 10
-      : 8.0;
+    todayRecordedCount > 0
+      ? Math.round((todayHoursSum / todayRecordedCount) * 10) / 10
+      : 0;
 
   const attendanceSnapshot = {
     totalWorkforce,
     currentlyActive,
+    inMeeting,
+    onBreak,
     idle,
     clockedOut,
     onLeave,
@@ -1223,6 +1271,16 @@ export async function getSuperAdminDashboardData(
 
   const employeeAttendanceList = periodAttendance.map((att) => {
     const emp = att.employee;
+    const liveHours = calculateNetWorkingDuration({
+      clockInTime: att.clockInTime,
+      clockOutTime: att.clockOutTime,
+      currentStatus: att.currentStatus,
+      sessions: att.sessions,
+      breaks: att.breaks,
+      totalBreakMinutes: att.totalBreakMinutes,
+      storedTotalActiveHours: att.totalActiveHours,
+      now: nowRef,
+    }).netHours;
     return {
       id: att.id,
       employeeId: emp.employeeId || emp.id.slice(0, 8),
@@ -1242,9 +1300,14 @@ export async function getSuperAdminDashboardData(
       clockOutTime: att.clockOutTime
         ? new Date(att.clockOutTime).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })
         : null,
-      totalActiveHours: Math.round(att.totalActiveHours * 10) / 10,
+      totalActiveHours: Math.round(liveHours * 10) / 10,
       totalIdleHours: 0,
-      status: att.currentStatus as "ACTIVE" | "IDLE" | "CLOCKED_OUT",
+      status: att.currentStatus as
+        | "ACTIVE"
+        | "MEETING_MODE"
+        | "ON_BREAK"
+        | "IDLE"
+        | "CLOCKED_OUT",
     };
   });
 

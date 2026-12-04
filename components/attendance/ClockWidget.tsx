@@ -18,6 +18,7 @@ import {
   MapPin,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,14 @@ import {
   calculateHaversineDistanceMeters,
   resolveBranchGeofence,
 } from "@/lib/hrms/geofence";
+import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
+import {
+  ATTENDANCE_STATUS_UPDATED_EVENT,
+  PORTAL_IDLE_TIMEOUT_MS,
+  emitAttendanceStatusUpdated,
+  getSharedPortalLastActivityAt,
+  recordSharedPortalActivity,
+} from "@/lib/hrms/portal-activity";
 
 interface ClockWidgetProps {
   initialData?: TodayAttendanceState | null;
@@ -228,8 +237,10 @@ export default function ClockWidget({
   }, [checkOfficeNetworkFallback, data?.branch, data?.branchGeofence]);
 
   useEffect(() => {
-    requestGpsPosition();
-  }, [requestGpsPosition]);
+    if (!data?.isGeoLocationExempt) {
+      requestGpsPosition();
+    }
+  }, [requestGpsPosition, data?.isGeoLocationExempt]);
 
   // Detect mobile/tablet devices (viewport, coarse touch pointer, or mobile UA)
   useEffect(() => {
@@ -248,13 +259,27 @@ export default function ClockWidget({
     return () => window.removeEventListener("resize", checkDevice);
   }, []);
 
+  const computeLiveSeconds = useCallback((state: TodayAttendanceState | null) => {
+    if (!state) return 0;
+    return calculateNetWorkingDuration({
+      clockInTime: state.clockInTime,
+      clockOutTime: state.clockOutTime,
+      currentStatus: state.currentStatus,
+      sessions: state.sessions,
+      breaks: state.breaks,
+      totalBreakMinutes: state.totalBreakMinutes,
+      storedTotalActiveHours: state.totalActiveHours,
+      now: Date.now(),
+    }).netSeconds;
+  }, []);
+
   // Sync initialData changes
   useEffect(() => {
     if (initialData) {
       setData(initialData);
-      setLiveActiveSeconds(initialData.totalActiveSeconds);
+      setLiveActiveSeconds(computeLiveSeconds(initialData));
     }
-  }, [initialData]);
+  }, [initialData, computeLiveSeconds]);
 
   // Fetch initial data if not provided
   useEffect(() => {
@@ -263,30 +288,73 @@ export default function ClockWidget({
         const res = await getTodayAttendanceAction(employeeId);
         if (res.success && res.data) {
           setData(res.data);
-          setLiveActiveSeconds(res.data.totalActiveSeconds);
+          setLiveActiveSeconds(computeLiveSeconds(res.data));
         }
       });
     }
-  }, [employeeId, initialData]);
+  }, [employeeId, initialData, computeLiveSeconds]);
 
   const currentStatus = data?.currentStatus || "CLOCKED_OUT";
 
-  // Real-time ticking counter (keeps running uninterrupted during ACTIVE, MEETING_MODE, and ON_BREAK)
+  // Timestamp-driven live ticker: immune to Chrome background tab throttling, IDLE status, or tab switches
   useEffect(() => {
-    if (
-      currentStatus !== "ACTIVE" &&
-      currentStatus !== "MEETING_MODE" &&
-      currentStatus !== "ON_BREAK"
-    ) {
+    setLiveActiveSeconds(computeLiveSeconds(data));
+    if (currentStatus === "CLOCKED_OUT") {
       return;
     }
 
-    const interval = setInterval(() => {
-      setLiveActiveSeconds((prev) => prev + 1);
-    }, 1000);
+    const syncNow = () => {
+      setLiveActiveSeconds(computeLiveSeconds(data));
+    };
 
-    return () => clearInterval(interval);
-  }, [currentStatus]);
+    const interval = setInterval(syncNow, 1000);
+    window.addEventListener("focus", syncNow);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncNow();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", syncNow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [currentStatus, data, computeLiveSeconds]);
+
+  // Sync widget state when global portal heartbeat updates attendance status or tab regains focus
+  useEffect(() => {
+    const refreshFromServer = async () => {
+      const res = await getTodayAttendanceAction(employeeId);
+      if (res.success && res.data) {
+        setData(res.data);
+        setLiveActiveSeconds(computeLiveSeconds(res.data));
+      }
+    };
+
+    const onStatusUpdated = () => {
+      refreshFromServer();
+    };
+    window.addEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, onStatusUpdated);
+
+    let lastVisibilityRefresh = Date.now();
+    const onVisibilityRefresh = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastVisibilityRefresh >= 15_000
+      ) {
+        lastVisibilityRefresh = Date.now();
+        refreshFromServer();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityRefresh);
+
+    return () => {
+      window.removeEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, onStatusUpdated);
+      document.removeEventListener("visibilitychange", onVisibilityRefresh);
+    };
+  }, [employeeId, computeLiveSeconds]);
 
   // Real-time ticking break counter (when ON_BREAK)
   useEffect(() => {
@@ -306,15 +374,33 @@ export default function ClockWidget({
     return () => clearInterval(interval);
   }, [currentStatus, data?.currentBreak]);
 
-  // Handle Idle Detection via custom hook
+  // Handle Idle Detection via custom hook (only after >= 20m zero portal activity)
   const handleIdleTransition = async () => {
     if (!data || currentStatus !== "ACTIVE") return;
 
     startTransition(async () => {
-      const res = await updateTrackerStatusAction(data.employeeId, "IDLE");
+      const res = await updateTrackerStatusAction(data.employeeId, "IDLE", {
+        lastInteractionAtMs: getSharedPortalLastActivityAt(),
+      });
       if (res.success && res.data) {
         setData(res.data);
-        setLiveActiveSeconds(res.data.totalActiveSeconds);
+        setLiveActiveSeconds(computeLiveSeconds(res.data));
+        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+      }
+    });
+  };
+
+  const handleSimulateIdle = async () => {
+    if (!data || currentStatus !== "ACTIVE") return;
+
+    startTransition(async () => {
+      const res = await updateTrackerStatusAction(data.employeeId, "IDLE", {
+        force: true,
+      });
+      if (res.success && res.data) {
+        setData(res.data);
+        setLiveActiveSeconds(computeLiveSeconds(res.data));
+        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
       }
     });
   };
@@ -322,12 +408,14 @@ export default function ClockWidget({
   // Handle Auto-Resume via custom hook
   const handleAutoResume = async () => {
     if (!data || currentStatus !== "IDLE") return;
+    recordSharedPortalActivity(Date.now());
 
     startTransition(async () => {
       const res = await updateTrackerStatusAction(data.employeeId, "ACTIVE");
       if (res.success && res.data) {
         setData(res.data);
-        setLiveActiveSeconds(res.data.totalActiveSeconds);
+        setLiveActiveSeconds(computeLiveSeconds(res.data));
+        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
       }
     });
   };
@@ -338,7 +426,8 @@ export default function ClockWidget({
       const res = await startMeetingModeAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
         setData(res.data);
-        setLiveActiveSeconds(res.data.totalActiveSeconds);
+        setLiveActiveSeconds(computeLiveSeconds(res.data));
+        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
       }
     });
   };
@@ -348,7 +437,8 @@ export default function ClockWidget({
       const res = await stopMeetingModeAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
         setData(res.data);
-        setLiveActiveSeconds(res.data.totalActiveSeconds);
+        setLiveActiveSeconds(computeLiveSeconds(res.data));
+        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
       }
     });
   };
@@ -359,7 +449,8 @@ export default function ClockWidget({
       const res = await breakInAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
         setData(res.data);
-        setLiveActiveSeconds(res.data.totalActiveSeconds);
+        setLiveActiveSeconds(computeLiveSeconds(res.data));
+        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
       }
     });
   };
@@ -369,16 +460,18 @@ export default function ClockWidget({
       const res = await breakOutAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
         setData(res.data);
-        setLiveActiveSeconds(res.data.totalActiveSeconds);
+        setLiveActiveSeconds(computeLiveSeconds(res.data));
+        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
       }
     });
   };
 
-  const { isIdle, simulateIdle } = useIdleTracker({
+  const { simulateIdle } = useIdleTracker({
     status: currentStatus,
-    idleTimeoutMs: 5 * 60 * 1000, // Exactly 5 minutes
+    idleTimeoutMs: PORTAL_IDLE_TIMEOUT_MS, // 20 minutes across all portal interactions
     onIdle: handleIdleTransition,
     onAutoResume: handleAutoResume,
+    onSimulateIdle: handleSimulateIdle,
   });
 
   const branchGeofence =
@@ -398,17 +491,21 @@ export default function ClockWidget({
   const isOfficeNetworkVerified =
     gpsStatus === "OFFICE_NETWORK" && Boolean(officeNetwork?.verified);
   const isSuperAdmin = Boolean(data?.isSuperAdmin);
+  const isGeoLocationExempt = Boolean(data?.isGeoLocationExempt);
   const canPunchWithGeo =
-    isInsideGeofence || isOfficeNetworkVerified || (isSuperAdmin && remoteOverride);
+    isGeoLocationExempt ||
+    isInsideGeofence ||
+    isOfficeNetworkVerified ||
+    (isSuperAdmin && remoteOverride);
 
-  // Clock In handler (calls Desktop + 100m Geofence / Office IP enforced API endpoint)
+  // Clock In handler (calls Desktop + 100m Geofence / Office IP / Admin Exempt enforced API endpoint)
   const handleClockIn = () => {
     if (isMobileOrTablet) {
       toast.error("Time Tracker can only be started from a Desktop or Laptop.");
       return;
     }
 
-    if (!isSuperAdmin || !remoteOverride) {
+    if (!isGeoLocationExempt && (!isSuperAdmin || !remoteOverride)) {
       if (!isOfficeNetworkVerified) {
         if (gpsStatus !== "READY" || !gpsCoords) {
           toast.error(
@@ -431,9 +528,11 @@ export default function ClockWidget({
         const punchMethod =
           isSuperAdmin && remoteOverride
             ? "SUPER_ADMIN_OVERRIDE"
-            : isOfficeNetworkVerified && !isInsideGeofence
-              ? "OFFICE_IP"
-              : "GPS";
+            : isGeoLocationExempt
+              ? "ADMIN_EXEMPT"
+              : isOfficeNetworkVerified && !isInsideGeofence
+                ? "OFFICE_IP"
+                : "GPS";
 
         const freshCoords =
           punchMethod === "GPS" ? gpsCoords || (await requestGpsPosition()) : null;
@@ -451,17 +550,21 @@ export default function ClockWidget({
         });
         const res = await response.json();
         if (response.ok && res.success && res.data) {
+          recordSharedPortalActivity(Date.now());
           setData(res.data);
-          setLiveActiveSeconds(res.data.totalActiveSeconds);
+          setLiveActiveSeconds(computeLiveSeconds(res.data));
+          emitAttendanceStatusUpdated({ status: res.data.currentStatus });
           if (res.data.lateReason) {
             toast.warning(res.data.lateReason);
           } else {
             toast.success(
               isSuperAdmin && remoteOverride
                 ? "Clocked in (Super Admin remote override)."
-                : punchMethod === "OFFICE_IP"
-                  ? `Clocked in via ${officeNetwork?.branch || branchGeofence.label} Office Network.`
-                  : `Clocked in within ${branchGeofence.label} geofence.`
+                : punchMethod === "ADMIN_EXEMPT"
+                  ? "Clocked in via Admin/HR Location Exemption."
+                  : punchMethod === "OFFICE_IP"
+                    ? `Clocked in via ${officeNetwork?.branch || branchGeofence.label} Office Network.`
+                    : `Clocked in within ${branchGeofence.label} geofence.`
             );
           }
         } else {
@@ -473,9 +576,9 @@ export default function ClockWidget({
     });
   };
 
-  // Clock Out handler (enforces 100m Geofence or Branch Office IP on server side)
+  // Clock Out handler (enforces 100m Geofence, Branch Office IP, or Admin/HR Location Exemption on server side)
   const handleClockOut = () => {
-    if (!isSuperAdmin || !remoteOverride) {
+    if (!isGeoLocationExempt && (!isSuperAdmin || !remoteOverride)) {
       if (!isOfficeNetworkVerified) {
         if (gpsStatus !== "READY" || !gpsCoords) {
           toast.error(
@@ -498,9 +601,11 @@ export default function ClockWidget({
         const punchMethod =
           isSuperAdmin && remoteOverride
             ? "SUPER_ADMIN_OVERRIDE"
-            : isOfficeNetworkVerified && !isInsideGeofence
-              ? "OFFICE_IP"
-              : "GPS";
+            : isGeoLocationExempt
+              ? "ADMIN_EXEMPT"
+              : isOfficeNetworkVerified && !isInsideGeofence
+                ? "OFFICE_IP"
+                : "GPS";
 
         const freshCoords =
           punchMethod === "GPS" ? gpsCoords || (await requestGpsPosition()) : null;
@@ -518,14 +623,18 @@ export default function ClockWidget({
         });
         const res = await response.json();
         if (response.ok && res.success && res.data) {
+          recordSharedPortalActivity(Date.now());
           setData(res.data);
-          setLiveActiveSeconds(res.data.totalActiveSeconds);
+          setLiveActiveSeconds(computeLiveSeconds(res.data));
+          emitAttendanceStatusUpdated({ status: res.data.currentStatus });
           toast.success(
             isSuperAdmin && remoteOverride
               ? "Clocked out (Super Admin remote override)."
-              : punchMethod === "OFFICE_IP"
-                ? `Clocked out via ${officeNetwork?.branch || branchGeofence.label} Office Network.`
-                : `Clocked out within ${branchGeofence.label} geofence.`
+              : punchMethod === "ADMIN_EXEMPT"
+                ? "Clocked out via Admin/HR Location Exemption."
+                : punchMethod === "OFFICE_IP"
+                  ? `Clocked out via ${officeNetwork?.branch || branchGeofence.label} Office Network.`
+                  : `Clocked out within ${branchGeofence.label} geofence.`
           );
         } else {
           toast.error(res.error || "Clock-out denied.");
@@ -681,8 +790,8 @@ export default function ClockWidget({
       </div>
 
       {/* Centerpiece Bento Glass Grid: Left Timer Sub-Tile + Right Action Zone Sub-Tile */}
-      <div className="relative my-5 grid grid-cols-1 lg:grid-cols-12 items-stretch gap-4">
-        <div className="lg:col-span-7 flex flex-col sm:flex-row items-center gap-5 p-5 rounded-2xl bg-white/55 dark:bg-slate-800/55 border border-white/85 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 backdrop-blur-xl shadow-xs">
+      <div className="relative my-5 grid grid-cols-1 xl:grid-cols-12 items-stretch gap-4">
+        <div className="xl:col-span-6 min-w-0 overflow-hidden flex flex-col sm:flex-row items-center gap-5 p-5 rounded-2xl bg-white/55 dark:bg-slate-800/55 border border-white/85 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 backdrop-blur-xl shadow-xs">
           {/* Circular Shift Progress Ring */}
           <div className="relative h-[88px] w-[88px] shrink-0 flex items-center justify-center">
             <svg className="h-full w-full -rotate-90" viewBox="0 0 88 88">
@@ -752,66 +861,81 @@ export default function ClockWidget({
         </div>
 
         {/* Right Action Zone Bento Glass Sub-Tile */}
-        <div className="lg:col-span-5 flex flex-col justify-center items-stretch sm:items-end gap-3 p-5 rounded-2xl bg-white/50 dark:bg-slate-800/45 border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 backdrop-blur-xl shadow-xs">
-          {/* Live Branch 100m Geofence Status Indicator */}
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {gpsStatus === "LOADING" && (
-              <div className="px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 backdrop-blur-md border border-slate-200/80 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5 shadow-2xs">
-                <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#588594]" />
-                <span>Acquiring {branchGeofence.label} GPS...</span>
-              </div>
-            )}
-
-            {gpsStatus === "READY" && distanceMeters !== null && isInsideGeofence && (
-              <div className="px-3 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 shadow-2xs">
-                <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+        <div className="xl:col-span-6 min-w-0 overflow-hidden flex flex-col justify-between items-stretch gap-3 p-5 rounded-2xl bg-white/50 dark:bg-slate-800/45 border border-white/80 dark:border-slate-700/70 ring-1 ring-slate-900/5 dark:ring-white/5 backdrop-blur-xl shadow-xs">
+          {/* Live Branch 100m Geofence Status Indicator / Admin-HR Location Exemption Pill */}
+          <div className="flex items-center justify-between gap-2 w-full">
+            <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
+            {isGeoLocationExempt ? (
+              <div className="max-w-full px-3 py-1.5 rounded-xl bg-emerald-50/95 dark:bg-emerald-950/40 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 shadow-2xs">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                 <span>
-                  Within {branchGeofence.label} Geofence ({Math.round(distanceMeters)}m away) • Ready to Punch
+                  Location Exemption Active (Approved by Admin/HR) • Ready to Punch
                 </span>
               </div>
-            )}
+            ) : (
+              <>
+                {gpsStatus === "LOADING" && (
+                  <div className="max-w-full px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 backdrop-blur-md border border-slate-200/80 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5 shadow-2xs">
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[#588594]" />
+                    <span className="truncate">Acquiring {branchGeofence.label} GPS...</span>
+                  </div>
+                )}
 
-            {isOfficeNetworkVerified && officeNetwork && (
-              <div className="px-3 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 shadow-2xs">
-                <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                <span>
-                  Verified via {officeNetwork.branch} Office Network • Ready to Punch
-                </span>
-              </div>
-            )}
+                {gpsStatus === "READY" && distanceMeters !== null && isInsideGeofence && (
+                  <div className="max-w-full px-3 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 shadow-2xs">
+                    <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                    <span>
+                      Within {branchGeofence.label} Geofence ({Math.round(distanceMeters)}m away) • Ready to Punch
+                    </span>
+                  </div>
+                )}
 
-            {gpsStatus === "READY" && distanceMeters !== null && !isInsideGeofence && (
-              <div className="px-3 py-1.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 backdrop-blur-md border border-rose-200 dark:border-rose-800/70 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 shadow-2xs">
-                <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
-                <span>
-                  Outside {branchGeofence.label} Geofence ({Math.round(distanceMeters)}m away — must be within {branchGeofence.radiusMeters}m)
-                </span>
-              </div>
-            )}
+                {isOfficeNetworkVerified && officeNetwork && (
+                  <div className="max-w-full px-3 py-1.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 shadow-2xs">
+                    <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                    <span>
+                      Verified via {officeNetwork.branch} Office Network • Ready to Punch
+                    </span>
+                  </div>
+                )}
 
-            {(gpsStatus === "DENIED" || gpsStatus === "UNAVAILABLE") && (
-              <div className="px-3 py-1.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 backdrop-blur-md border border-amber-200 dark:border-amber-800/70 text-xs font-medium text-amber-800 dark:text-amber-300 flex items-center gap-1.5 shadow-2xs">
-                <MapPin className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                <span>
-                  {gpsErrorMsg ||
-                    "Enable browser GPS/Location access to punch attendance."}
-                </span>
-              </div>
-            )}
+                {gpsStatus === "READY" && distanceMeters !== null && !isInsideGeofence && (
+                  <div className="max-w-full px-3 py-1.5 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 backdrop-blur-md border border-rose-200 dark:border-rose-800/70 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5 shadow-2xs">
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+                    <span>
+                      Outside {branchGeofence.label} Geofence ({Math.round(distanceMeters)}m away — must be within {branchGeofence.radiusMeters}m)
+                    </span>
+                  </div>
+                )}
 
-            <button
-              type="button"
-              onClick={() => requestGpsPosition()}
-              title="Refresh Location"
-              className="p-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-[#588594] hover:border-[#ACCAD5] transition-colors shadow-2xs cursor-pointer"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${gpsStatus === "LOADING" ? "animate-spin text-[#588594]" : ""}`}
-              />
-            </button>
+                {(gpsStatus === "DENIED" || gpsStatus === "UNAVAILABLE") && (
+                  <div className="max-w-full px-3 py-1.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 backdrop-blur-md border border-amber-200 dark:border-amber-800/70 text-xs font-medium text-amber-800 dark:text-amber-300 flex items-center gap-1.5 shadow-2xs">
+                    <MapPin className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                    <span>
+                      {gpsErrorMsg ||
+                        "Enable browser GPS/Location access to punch attendance."}
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+            </div>
+
+            {!isGeoLocationExempt && (
+              <button
+                type="button"
+                onClick={() => requestGpsPosition()}
+                title="Refresh Location"
+                className="shrink-0 p-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-[#588594] hover:border-[#ACCAD5] transition-colors shadow-2xs cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${gpsStatus === "LOADING" ? "animate-spin text-[#588594]" : ""}`}
+                />
+              </button>
+            )}
           </div>
 
-          {isSuperAdmin && !isInsideGeofence && !isOfficeNetworkVerified && (
+          {!isGeoLocationExempt && isSuperAdmin && !isInsideGeofence && !isOfficeNetworkVerified && (
             <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -824,7 +948,7 @@ export default function ClockWidget({
             </label>
           )}
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 w-full">
           {currentStatus === "CLOCKED_OUT" ? (
             <div className="flex flex-col items-stretch sm:items-end gap-2">
               <Button
@@ -882,7 +1006,7 @@ export default function ClockWidget({
                   title={
                     currentStatus === "ON_BREAK"
                       ? "Cannot start Meeting Mode while on break. End break first."
-                      : "Enable Meeting Mode during client meetings to bypass 5m idle pause"
+                      : "Enable Meeting Mode during client meetings to bypass 20m idle pause"
                   }
                   className="border border-emerald-300 bg-emerald-50/90 hover:bg-emerald-100/90 text-emerald-800 font-semibold text-xs px-4 py-5 rounded-2xl flex items-center gap-1.5 transition-all shadow-2xs disabled:opacity-40"
                 >
@@ -928,15 +1052,15 @@ export default function ClockWidget({
                 </Button>
               )}
 
-              {currentStatus === "ACTIVE" && (
+              {process.env.NODE_ENV !== "production" && currentStatus === "ACTIVE" && (
                 <Button
                   onClick={simulateIdle}
                   variant="outline"
-                  title="Simulates 5-minute inactivity timeout immediately for testing"
+                  title="Simulates 20-minute inactivity timeout immediately for testing"
                   className="border border-[#ACCAD5]/60 bg-[#EBF3F6]/80 hover:bg-[#EBF3F6] text-[#3D6472] font-medium text-xs px-4 py-5 rounded-2xl flex items-center gap-1.5 transition-all shadow-2xs"
                 >
                   <Coffee className="h-3.5 w-3.5 text-[#588594]" />
-                  Simulate 5m Idle
+                  Simulate Idle
                 </Button>
               )}
 
@@ -1008,7 +1132,7 @@ export default function ClockWidget({
                     </span>
                   </div>
                   <div className="text-[11px] text-amber-700 mt-0.5">
-                    Working hours continue counting uninterrupted while 5-minute idle auto-pause is suppressed. Break duration is logged separately.
+                    Working hours continue counting from First Clock-In minus break duration while 20-minute idle auto-pause is suppressed.
                   </div>
                 </div>
               </div>
@@ -1039,7 +1163,7 @@ export default function ClockWidget({
               <div className="flex items-center gap-2.5">
                 <Briefcase className="h-4 w-4 text-emerald-600 shrink-0" />
                 <div>
-                  <strong className="text-emerald-950 font-semibold">Meeting Mode Active:</strong> In physical client meeting. The 5-minute idle pause is bypassed and working hours continue uninterrupted.
+                  <strong className="text-emerald-950 font-semibold">Meeting Mode Active:</strong> In physical client meeting. The 20-minute idle pause is bypassed and working hours continue uninterrupted.
                   <div className="text-[11px] text-emerald-700 mt-0.5">
                     HR Admins and your assigned Team Leader have been notified.
                   </div>
@@ -1072,7 +1196,7 @@ export default function ClockWidget({
               <div className="flex items-center gap-2.5">
                 <AlertTriangle className="h-4 w-4 text-[#F0944D] shrink-0" />
                 <div>
-                  <strong className="text-slate-900">Tracker Paused:</strong> Inactive for 5 minutes. Time logging is paused to preserve net working hours accuracy.
+                  <strong className="text-slate-900">Idle (Paused):</strong> No portal interaction heartbeat detected for 20 minutes. Net working hours still track accurately from your shift timestamps.
                   <div className="text-[11px] text-[#A64F10] mt-0.5">
                     Move mouse, type on keyboard, or scroll anywhere to <strong className="text-[#C66318]">Auto-Resume</strong>.
                   </div>

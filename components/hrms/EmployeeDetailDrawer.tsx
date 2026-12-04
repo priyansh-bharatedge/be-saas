@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
@@ -35,6 +36,7 @@ interface EmployeeDetailDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   isSuperAdmin?: boolean;
+  canEditHrFields?: boolean;
 }
 
 export function EmployeeDetailDrawer({
@@ -42,11 +44,75 @@ export function EmployeeDetailDrawer({
   isOpen,
   onClose,
   isSuperAdmin = false,
+  canEditHrFields = false,
 }: EmployeeDetailDrawerProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [isAdjustLeaveOpen, setIsAdjustLeaveOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [locationRequired, setLocationRequired] = useState<boolean>(true);
+  const [geoSettingSource, setGeoSettingSource] = useState<string>("DEFAULT");
+  const [loadingGeoSetting, setLoadingGeoSetting] = useState<boolean>(false);
+  const [savingGeoSetting, setSavingGeoSetting] = useState<boolean>(false);
 
-  if (!employee) return null;
+  const canManageLocationControl =
+    (isSuperAdmin || canEditHrFields) && employee?.systemRole !== "SUPER_ADMIN";
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || !employee?.id || !canManageLocationControl) return;
+    let active = true;
+    setLoadingGeoSetting(true);
+    fetch(`/api/hrms/employees/${employee.id}/geo-bypass`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((json) => {
+        if (!active) return;
+        if (json?.success && typeof json.locationVerificationRequired === "boolean") {
+          setLocationRequired(json.locationVerificationRequired);
+          setGeoSettingSource(json.source || "DEFAULT");
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingGeoSetting(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, employee?.id, canManageLocationControl]);
+
+  const handleToggleLocationRequirement = async () => {
+    if (!employee?.id || savingGeoSetting) return;
+    const nextRequired = !locationRequired;
+    setSavingGeoSetting(true);
+    try {
+      const res = await fetch(`/api/hrms/employees/${employee.id}/geo-bypass`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locationVerificationRequired: nextRequired }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        toast.error(json?.error || "Failed to update location verification setting.");
+        return;
+      }
+      setLocationRequired(Boolean(json.locationVerificationRequired));
+      setGeoSettingSource(json.source || "USER_OVERRIDE");
+      toast.success(
+        nextRequired
+          ? "Location Verification (GPS / Office IP) re-enabled for this employee."
+          : "Location Exemption enabled — employee can punch without branch GPS / Office IP."
+      );
+    } catch {
+      toast.error("Failed to update location verification setting.");
+    } finally {
+      setSavingGeoSetting(false);
+    }
+  };
+
+  if (!mounted || !employee) return null;
 
   const handleCopyPassword = (pwd: string) => {
     navigator.clipboard.writeText(pwd);
@@ -62,7 +128,7 @@ export function EmployeeDetailDrawer({
     });
   };
 
-  return (
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <>
@@ -72,7 +138,7 @@ export function EmployeeDetailDrawer({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 bg-slate-900/30 backdrop-blur-xs z-50"
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-[10000]"
           />
 
           {/* Drawer Card */}
@@ -81,10 +147,10 @@ export function EmployeeDetailDrawer({
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
             transition={{ type: "spring", damping: 30, stiffness: 300 }}
-            className="fixed top-0 right-0 h-full w-full max-w-2xl bg-white/95 backdrop-blur-2xl shadow-2xl border-l border-slate-200/80 z-50 overflow-y-auto flex flex-col"
+            className="fixed top-0 right-0 h-full w-full max-w-2xl bg-white dark:bg-slate-900 shadow-2xl border-l border-slate-200/80 dark:border-slate-800 z-[10000] overflow-hidden flex flex-col"
           >
             {/* Header */}
-            <div className="sticky top-0 z-10 bg-white/90 backdrop-blur-md px-6 py-5 border-b border-slate-200/80 flex items-center justify-between">
+            <div className="shrink-0 bg-white dark:bg-slate-900 px-6 py-5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <div className="h-12 w-12 rounded-2xl bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white flex items-center justify-center font-bold text-base shadow-sm">
                   {employee.firstName?.charAt(0)}
@@ -124,7 +190,7 @@ export function EmployeeDetailDrawer({
             </div>
 
             {/* Content Body */}
-            <div className="p-6 space-y-6 flex-1 text-xs">
+            <div className="px-6 py-5 space-y-6 flex-1 min-h-0 overflow-y-auto text-xs">
               {/* Status Banner */}
               <div className="flex items-center justify-between p-4 rounded-2xl bg-[#FCFAF7] border border-slate-200/80">
                 <div className="flex items-center gap-3">
@@ -138,6 +204,56 @@ export function EmployeeDetailDrawer({
                   {employee.systemRole?.replace("_", " ")}
                 </span>
               </div>
+
+              {/* HR / Super Admin Attendance Location Control Card */}
+              {canManageLocationControl && (
+                <div className="rounded-2xl border border-slate-200/80 p-4 bg-white/85 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <MapPin className="h-4 w-4 text-[#588594] shrink-0" />
+                      <h3 className="font-bold text-slate-900 text-xs">
+                        Location Verification Required (GPS / Office IP)
+                      </h3>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          locationRequired
+                            ? "bg-slate-100 text-slate-700 border-slate-200"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        }`}
+                      >
+                        {locationRequired ? "Enforced (100m GPS / IP)" : "Exempt (Bypass Active)"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Turn OFF to allow {employee.firstName} to clock in/out without branch GPS or office Wi-Fi/IP verification (syncs with Permissions Manager • {geoSettingSource}).
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={locationRequired}
+                    disabled={loadingGeoSetting || savingGeoSetting}
+                    onClick={handleToggleLocationRequirement}
+                    className={`relative inline-flex h-7 w-14 shrink-0 cursor-pointer items-center rounded-full border transition-colors px-1 disabled:opacity-50 ${
+                      locationRequired
+                        ? "bg-slate-900 border-slate-900"
+                        : "bg-emerald-600 border-emerald-600"
+                    }`}
+                    title={
+                      locationRequired
+                        ? "Click to disable GPS/IP requirement (Enable Location Exemption)"
+                        : "Click to enforce GPS/IP requirement"
+                    }
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                        locationRequired ? "translate-x-7" : "translate-x-0"
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
 
               {/* Super Admin-Only Security & Credentials Card */}
               {isSuperAdmin && (
@@ -478,7 +594,7 @@ export function EmployeeDetailDrawer({
             </div>
 
             {/* Footer */}
-            <div className="p-4 border-t border-slate-200/80 bg-slate-50/70 flex justify-between items-center">
+            <div className="shrink-0 px-6 py-4 border-t border-slate-200/80 bg-white dark:bg-slate-900 flex justify-between items-center">
               <button
                 onClick={() => setIsAdjustLeaveOpen(true)}
                 className="px-3.5 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-[#C66318] border border-orange-200/80 font-semibold text-xs transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs"
@@ -503,7 +619,8 @@ export function EmployeeDetailDrawer({
           </motion.div>
         </>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }
 

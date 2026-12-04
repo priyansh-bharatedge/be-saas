@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter } from "@/lib/auth/rbac";
+import { resolveUserPermissions } from "@/lib/auth/permissions";
 import {
   TrackerStatus,
   AttendanceStatus,
@@ -28,6 +29,7 @@ import {
   extractClientIpFromHeaders,
   verifyBranchOfficeIp,
 } from "@/lib/hrms/office-network";
+import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -61,6 +63,7 @@ export interface TodayAttendanceState {
   branch: string;
   branchGeofence: BranchGeofenceConfig;
   isSuperAdmin: boolean;
+  isGeoLocationExempt: boolean;
   date: string;
   clockInTime: string | null;
   clockOutTime: string | null;
@@ -130,28 +133,51 @@ async function resolveEmployee(employeeId?: string) {
 }
 
 /**
- * Calculates total active minutes from a list of sessions.
- * Working hours remain uninterrupted during ACTIVE, MEETING_MODE, and ON_BREAK sessions.
+ * Checks whether the employee has the per-user/role HRMS:geo_location_exempt permission active.
+ */
+async function resolveEmployeeGeoExempt(employee: {
+  id: string;
+  role: Role;
+  systemRole: SystemRole;
+  department: string;
+}): Promise<boolean> {
+  const resolved = await resolveUserPermissions({
+    id: employee.id,
+    role: employee.role,
+    systemRole: employee.systemRole,
+    department: employee.department,
+  });
+  if (resolved.isSuperAdmin) return false;
+  const perm = resolved.modules["HRMS:geo_location_exempt"];
+  return Boolean(perm?.canView || perm?.canCreate || perm?.canEdit);
+}
+
+/**
+ * Calculates total net working minutes directly from shift timestamps minus breaks.
+ * Never freezes or subtracts time during tab/app switches or IDLE session transitions.
  */
 function calculateTotalActiveMinutes(
-  sessions: { status: TrackerStatus; startTime: Date; endTime: Date | null }[]
-): number {
-  let totalMinutes = 0;
-  const now = new Date();
-
-  for (const session of sessions) {
-    if (
-      session.status === TrackerStatus.ACTIVE ||
-      session.status === TrackerStatus.MEETING_MODE ||
-      session.status === TrackerStatus.ON_BREAK
-    ) {
-      const end = session.endTime || now;
-      const diffMs = Math.max(0, end.getTime() - session.startTime.getTime());
-      totalMinutes += diffMs / (1000 * 60);
-    }
+  sessions: { status?: TrackerStatus; startTime: Date; endTime: Date | null }[],
+  options?: {
+    clockInTime?: Date | null;
+    clockOutTime?: Date | null;
+    currentStatus?: TrackerStatus | string | null;
+    breaks?: { breakInAt?: Date | null; breakOutAt?: Date | null; durationMinutes?: number | null }[];
+    totalBreakMinutes?: number | null;
+    storedTotalActiveHours?: number | null;
+    now?: Date;
   }
-
-  return totalMinutes;
+): number {
+  return calculateNetWorkingDuration({
+    clockInTime: options?.clockInTime ?? null,
+    clockOutTime: options?.clockOutTime ?? null,
+    currentStatus: options?.currentStatus ?? null,
+    sessions,
+    breaks: options?.breaks ?? null,
+    totalBreakMinutes: options?.totalBreakMinutes ?? null,
+    storedTotalActiveHours: options?.storedTotalActiveHours ?? null,
+    now: options?.now,
+  }).netMinutes;
 }
 
 /**
@@ -169,6 +195,7 @@ export async function getTodayAttendanceAction(
       return { success: false, error: "No associated employee record found." };
     }
     const isSuperAdmin = currentUser?.systemRole === SystemRole.SUPER_ADMIN;
+    const isGeoLocationExempt = await resolveEmployeeGeoExempt(employee);
     const branchGeofence = resolveBranchGeofence(employee.branch);
 
     const todayDate = getNormalizedDate();
@@ -201,6 +228,7 @@ export async function getTodayAttendanceAction(
           branch: employee.branch,
           branchGeofence,
           isSuperAdmin,
+          isGeoLocationExempt,
           date: todayDate.toISOString(),
           clockInTime: null,
           clockOutTime: null,
@@ -228,9 +256,17 @@ export async function getTodayAttendanceAction(
       };
     }
 
-    const totalActiveMinutes = calculateTotalActiveMinutes(attendance.sessions);
-    const totalActiveHours = Number((totalActiveMinutes / 60).toFixed(2));
-    const totalActiveSeconds = Math.round(totalActiveMinutes * 60);
+    const durationResult = calculateNetWorkingDuration({
+      clockInTime: attendance.clockInTime,
+      clockOutTime: attendance.clockOutTime,
+      currentStatus: attendance.currentStatus,
+      sessions: attendance.sessions,
+      breaks: attendance.breaks,
+      totalBreakMinutes: attendance.totalBreakMinutes,
+      storedTotalActiveHours: attendance.totalActiveHours,
+    });
+    const totalActiveHours = durationResult.netHours;
+    const totalActiveSeconds = durationResult.netSeconds;
 
     const openSession = attendance.sessions.find((s) => s.endTime === null);
 
@@ -273,6 +309,7 @@ export async function getTodayAttendanceAction(
         branch: employee.branch,
         branchGeofence,
         isSuperAdmin,
+        isGeoLocationExempt,
         date: attendance.date.toISOString(),
         clockInTime: attendance.clockInTime ? attendance.clockInTime.toISOString() : null,
         clockOutTime: attendance.clockOutTime ? attendance.clockOutTime.toISOString() : null,
@@ -349,6 +386,7 @@ export async function clockInAction(
     }
 
     const isSuperAdmin = currentUser?.systemRole === SystemRole.SUPER_ADMIN;
+    const isGeoLocationExempt = await resolveEmployeeGeoExempt(employee);
     const resolvedClientIp = geo?.clientIp || extractClientIpFromHeaders(reqHeaders);
     const officeNetworkCheck = verifyBranchOfficeIp(employee.branch, resolvedClientIp);
     const geoCheck = validateBranchGeofence({
@@ -358,6 +396,8 @@ export async function clockInAction(
       actionType: "clock-in",
       allowRemoteOverride: isSuperAdmin && Boolean(geo?.remoteOverride),
       allowOfficeIpFallback: officeNetworkCheck.verified,
+      allowUserExempt: isGeoLocationExempt,
+      preferAdminExempt: geo?.punchMethod === "ADMIN_EXEMPT",
     });
 
     if (!geoCheck.allowed) {
@@ -387,7 +427,11 @@ export async function clockInAction(
     const coordString =
       geoCheck.latitude !== null && geoCheck.longitude !== null
         ? `${geoCheck.latitude},${geoCheck.longitude}`
-        : undefined;
+        : geoCheck.punchMethod === "ADMIN_EXEMPT"
+          ? "ADMIN_EXEMPT"
+          : undefined;
+    const clockInMethodTag =
+      geoCheck.punchMethod === "ADMIN_EXEMPT" ? "[Punch Method: ADMIN_EXEMPT]" : null;
 
     if (!attendance) {
       // Evaluate Morning Late-Coming & Half-Day rule on first clock-in of the day
@@ -398,6 +442,10 @@ export async function clockInAction(
         now,
         ist,
       });
+
+      const initialRemarks = [morningEval.lateReason, clockInMethodTag]
+        .filter(Boolean)
+        .join(" • ") || undefined;
 
       attendance = await db.attendance.create({
         data: {
@@ -413,8 +461,9 @@ export async function clockInAction(
           lateReason: morningEval.lateReason,
           autoShortLeaveId: morningEval.autoShortLeaveId,
           lopDays: morningEval.lopDays,
-          remarks: morningEval.lateReason || undefined,
+          remarks: initialRemarks,
           ...(coordString ? { locationCoordinates: coordString } : {}),
+          ...(resolvedClientIp ? { ipAddress: resolvedClientIp } : {}),
           clockInLat: geoCheck.latitude,
           clockInLng: geoCheck.longitude,
           clockInDistanceMeters: geoCheck.distanceMeters,
@@ -431,6 +480,9 @@ export async function clockInAction(
           now,
           ist,
         });
+        const mergedRemarks = [morningEval.lateReason, clockInMethodTag]
+          .filter(Boolean)
+          .join(" • ");
         extraUpdate = {
           clockInTime: now,
           status: morningEval.status,
@@ -439,7 +491,11 @@ export async function clockInAction(
           lateReason: morningEval.lateReason,
           autoShortLeaveId: morningEval.autoShortLeaveId,
           lopDays: morningEval.lopDays,
-          ...(morningEval.lateReason ? { remarks: morningEval.lateReason } : {}),
+          ...(mergedRemarks ? { remarks: mergedRemarks } : {}),
+        };
+      } else if (clockInMethodTag && !(attendance.remarks || "").includes(clockInMethodTag)) {
+        extraUpdate = {
+          remarks: [attendance.remarks, clockInMethodTag].filter(Boolean).join(" • "),
         };
       }
 
@@ -450,6 +506,7 @@ export async function clockInAction(
             clockOutTime: null, // Re-opened shift
             currentStatus: TrackerStatus.ACTIVE,
             ...(coordString ? { locationCoordinates: coordString } : {}),
+            ...(resolvedClientIp ? { ipAddress: resolvedClientIp } : {}),
             ...(geoCheck.latitude !== null
               ? {
                   clockInLat: attendance.clockInLat ?? geoCheck.latitude,
@@ -497,6 +554,7 @@ export async function clockInAction(
 
     revalidatePath("/hrms");
     revalidatePath("/hrms/attendance");
+    revalidatePath("/admin");
 
     return await getTodayAttendanceAction(employee.id);
   } catch (error) {
@@ -532,6 +590,7 @@ export async function clockOutAction(
     }
 
     const isSuperAdmin = currentUser?.systemRole === SystemRole.SUPER_ADMIN;
+    const isGeoLocationExempt = await resolveEmployeeGeoExempt(employee);
     const resolvedClientIp = geo?.clientIp || extractClientIpFromHeaders(reqHeaders);
     const officeNetworkCheck = verifyBranchOfficeIp(employee.branch, resolvedClientIp);
     const geoCheck = validateBranchGeofence({
@@ -541,6 +600,8 @@ export async function clockOutAction(
       actionType: "clock-out",
       allowRemoteOverride: isSuperAdmin && Boolean(geo?.remoteOverride),
       allowOfficeIpFallback: officeNetworkCheck.verified,
+      allowUserExempt: isGeoLocationExempt,
+      preferAdminExempt: geo?.punchMethod === "ADMIN_EXEMPT",
     });
 
     if (!geoCheck.allowed) {
@@ -654,9 +715,23 @@ export async function clockOutAction(
       db.attendanceBreak.findMany({ where: { attendanceId: attendance.id } }),
     ]);
 
-    const totalActiveMinutes = calculateTotalActiveMinutes(allSessions);
-    const totalActiveHours = Number((totalActiveMinutes / 60).toFixed(2));
     const totalBreakMinutes = allBreaks.reduce((acc, b) => acc + (b.durationMinutes || 0), 0);
+    const totalActiveHours = calculateNetWorkingDuration({
+      clockInTime: attendance.clockInTime,
+      clockOutTime: now,
+      currentStatus: TrackerStatus.CLOCKED_OUT,
+      sessions: allSessions,
+      breaks: allBreaks,
+      totalBreakMinutes,
+      now,
+    }).netHours;
+
+    const clockOutMethodTag =
+      geoCheck.punchMethod === "ADMIN_EXEMPT" ? "[Clock-Out: ADMIN_EXEMPT]" : null;
+    const updatedOutRemarks =
+      clockOutMethodTag && !(attendance.remarks || "").includes(clockOutMethodTag)
+        ? [attendance.remarks, clockOutMethodTag].filter(Boolean).join(" • ")
+        : attendance.remarks;
 
     await db.attendance.update({
       where: { id: attendance.id },
@@ -668,6 +743,8 @@ export async function clockOutAction(
         clockOutLat: geoCheck.latitude,
         clockOutLng: geoCheck.longitude,
         clockOutDistanceMeters: geoCheck.distanceMeters,
+        ...(updatedOutRemarks ? { remarks: updatedOutRemarks } : {}),
+        ...(resolvedClientIp ? { ipAddress: resolvedClientIp } : {}),
       },
     });
 
@@ -682,6 +759,7 @@ export async function clockOutAction(
 
     revalidatePath("/hrms");
     revalidatePath("/hrms/attendance");
+    revalidatePath("/admin");
 
     return await getTodayAttendanceAction(employee.id);
   } catch (error) {
@@ -698,7 +776,8 @@ export async function clockOutAction(
  */
 export async function updateTrackerStatusAction(
   employeeId: string,
-  newStatus: "ACTIVE" | "IDLE"
+  newStatus: "ACTIVE" | "IDLE",
+  options?: { force?: boolean; lastInteractionAtMs?: number }
 ): Promise<ActionResult<TodayAttendanceState>> {
   try {
     const employee = await resolveEmployee(employeeId);
@@ -738,6 +817,16 @@ export async function updateTrackerStatusAction(
       return await getTodayAttendanceAction(employee.id);
     }
 
+    // Never transition to IDLE if recent portal interaction occurred within 15 minutes (unless forced)
+    if (
+      newStatus === "IDLE" &&
+      !options?.force &&
+      typeof options?.lastInteractionAtMs === "number" &&
+      now.getTime() - options.lastInteractionAtMs < 15 * 60 * 1000
+    ) {
+      return await getTodayAttendanceAction(employee.id);
+    }
+
     // Close any currently open session
     const openSessions = attendance.sessions.filter((s) => s.endTime === null);
     for (const openSession of openSessions) {
@@ -763,12 +852,20 @@ export async function updateTrackerStatusAction(
       },
     });
 
-    // Recalculate total active hours so far
-    const allSessions = await db.attendanceSession.findMany({
-      where: { attendanceId: attendance.id },
-    });
-    const totalActiveMinutes = calculateTotalActiveMinutes(allSessions);
-    const totalActiveHours = Number((totalActiveMinutes / 60).toFixed(2));
+    // Recalculate net working hours so far (shift sessions minus completed/active breaks)
+    const [allSessions, allBreaks] = await Promise.all([
+      db.attendanceSession.findMany({ where: { attendanceId: attendance.id } }),
+      db.attendanceBreak.findMany({ where: { attendanceId: attendance.id } }),
+    ]);
+    const totalActiveHours = calculateNetWorkingDuration({
+      clockInTime: attendance.clockInTime,
+      clockOutTime: null,
+      currentStatus: newStatus,
+      sessions: allSessions,
+      breaks: allBreaks,
+      totalBreakMinutes: attendance.totalBreakMinutes,
+      now,
+    }).netHours;
 
     await db.attendance.update({
       where: { id: attendance.id },
@@ -801,6 +898,7 @@ export async function updateTrackerStatusAction(
 
     revalidatePath("/hrms");
     revalidatePath("/hrms/attendance");
+    revalidatePath("/admin");
 
     return await getTodayAttendanceAction(employee.id);
   } catch (error) {
@@ -920,6 +1018,7 @@ export async function startMeetingModeAction(
 
     revalidatePath("/hrms");
     revalidatePath("/hrms/attendance");
+    revalidatePath("/admin");
 
     return await getTodayAttendanceAction(employee.id);
   } catch (error) {
@@ -990,12 +1089,20 @@ export async function stopMeetingModeAction(
       },
     });
 
-    // Recalculate total active hours
-    const allSessions = await db.attendanceSession.findMany({
-      where: { attendanceId: attendance.id },
-    });
-    const totalActiveMinutes = calculateTotalActiveMinutes(allSessions);
-    const totalActiveHours = Number((totalActiveMinutes / 60).toFixed(2));
+    // Recalculate net working hours
+    const [allSessions, allBreaks] = await Promise.all([
+      db.attendanceSession.findMany({ where: { attendanceId: attendance.id } }),
+      db.attendanceBreak.findMany({ where: { attendanceId: attendance.id } }),
+    ]);
+    const totalActiveHours = calculateNetWorkingDuration({
+      clockInTime: attendance.clockInTime,
+      clockOutTime: null,
+      currentStatus: TrackerStatus.ACTIVE,
+      sessions: allSessions,
+      breaks: allBreaks,
+      totalBreakMinutes: attendance.totalBreakMinutes,
+      now,
+    }).netHours;
 
     await db.attendance.update({
       where: { id: attendance.id },
@@ -1038,6 +1145,7 @@ export async function stopMeetingModeAction(
 
     revalidatePath("/hrms");
     revalidatePath("/hrms/attendance");
+    revalidatePath("/admin");
 
     return await getTodayAttendanceAction(employee.id);
   } catch (error) {
@@ -1187,6 +1295,7 @@ export async function breakInAction(
 
     revalidatePath("/hrms");
     revalidatePath("/hrms/attendance");
+    revalidatePath("/admin");
 
     return await getTodayAttendanceAction(employee.id);
   } catch (error) {
@@ -1282,9 +1391,16 @@ export async function breakOutAction(
       db.attendanceSession.findMany({ where: { attendanceId: attendance.id } }),
       db.attendanceBreak.findMany({ where: { attendanceId: attendance.id } }),
     ]);
-    const totalActiveMinutes = calculateTotalActiveMinutes(allSessions);
-    const totalActiveHours = Number((totalActiveMinutes / 60).toFixed(2));
     const totalBreakMinutes = allBreaks.reduce((acc, b) => acc + (b.durationMinutes || 0), 0);
+    const totalActiveHours = calculateNetWorkingDuration({
+      clockInTime: attendance.clockInTime,
+      clockOutTime: null,
+      currentStatus: TrackerStatus.ACTIVE,
+      sessions: allSessions,
+      breaks: allBreaks,
+      totalBreakMinutes,
+      now,
+    }).netHours;
 
     await db.attendance.update({
       where: { id: attendance.id },
@@ -1329,6 +1445,7 @@ export async function breakOutAction(
 
     revalidatePath("/hrms");
     revalidatePath("/hrms/attendance");
+    revalidatePath("/admin");
 
     return await getTodayAttendanceAction(employee.id);
   } catch (error) {
@@ -1466,6 +1583,8 @@ export async function getAttendanceReportAction(
     stats: {
       totalEmployees: number;
       activeNow: number;
+      inMeetingNow: number;
+      onBreakNow: number;
       idleNow: number;
       clockedOut: number;
       avgWorkingHours: number;
@@ -1582,41 +1701,64 @@ export async function getAttendanceReportAction(
           },
         },
       }),
-      // Query today's active/idle distribution for stats
+      // Query today's status distribution across ACTIVE staff (Active + In Meeting + On Break + Idle + Clocked Out === Total Staff)
       db.attendance.findMany({
         where: {
           date: getNormalizedDate(),
+          employee: { status: "ACTIVE" },
         },
         select: {
           currentStatus: true,
+          clockInTime: true,
+          clockOutTime: true,
           totalActiveHours: true,
+          totalBreakMinutes: true,
+          sessions: {
+            select: { startTime: true, endTime: true, status: true },
+          },
+          breaks: {
+            select: { breakInAt: true, breakOutAt: true, durationMinutes: true },
+          },
         },
       }),
       db.employee.count({ where: { status: "ACTIVE" } }),
     ]);
 
-    // Compute live stats
+    const reportNow = new Date();
+
+    // Compute exact live status breakdown so Active + In Meeting + On Break + Idle + Clocked Out === totalStaffCount
     let activeNow = 0;
+    let inMeetingNow = 0;
+    let onBreakNow = 0;
     let idleNow = 0;
     let clockedOut = 0;
     let sumHours = 0;
 
     for (const r of allTodayRecords) {
-      if (
-        r.currentStatus === TrackerStatus.ACTIVE ||
-        r.currentStatus === TrackerStatus.MEETING_MODE ||
-        r.currentStatus === TrackerStatus.ON_BREAK
-      ) {
+      if (r.currentStatus === TrackerStatus.ACTIVE) {
         activeNow++;
+      } else if (r.currentStatus === TrackerStatus.MEETING_MODE) {
+        inMeetingNow++;
+      } else if (r.currentStatus === TrackerStatus.ON_BREAK) {
+        onBreakNow++;
       } else if (r.currentStatus === TrackerStatus.IDLE) {
         idleNow++;
       } else {
         clockedOut++;
       }
-      sumHours += r.totalActiveHours;
+      sumHours += calculateNetWorkingDuration({
+        clockInTime: r.clockInTime,
+        clockOutTime: r.clockOutTime,
+        currentStatus: r.currentStatus,
+        sessions: r.sessions,
+        breaks: r.breaks,
+        totalBreakMinutes: r.totalBreakMinutes,
+        storedTotalActiveHours: r.totalActiveHours,
+        now: reportNow,
+      }).netHours;
     }
 
-    // Remaining staff who haven't clocked in today count as clocked out / not logged
+    // Remaining active staff who haven't clocked in today count as clocked out / off
     const unrecordedToday = Math.max(0, totalStaffCount - allTodayRecords.length);
     clockedOut += unrecordedToday;
 
@@ -1625,12 +1767,17 @@ export async function getAttendanceReportAction(
 
     // Serialize records for client components
     const records: AttendanceRecordRow[] = rawRecords.map((r) => {
-      // Calculate active hours dynamically if session is still open
-      const dynamicActiveMinutes = calculateTotalActiveMinutes(r.sessions);
-      const computedHours =
-        r.currentStatus !== TrackerStatus.CLOCKED_OUT
-          ? Number((dynamicActiveMinutes / 60).toFixed(2))
-          : r.totalActiveHours;
+      // Calculate net working hours directly from shift timestamps minus completed/active breaks
+      const computedHours = calculateNetWorkingDuration({
+        clockInTime: r.clockInTime,
+        clockOutTime: r.clockOutTime,
+        currentStatus: r.currentStatus,
+        sessions: r.sessions,
+        breaks: r.breaks,
+        totalBreakMinutes: r.totalBreakMinutes,
+        storedTotalActiveHours: r.totalActiveHours,
+        now: reportNow,
+      }).netHours;
 
       const totalBreakMinutes = (r.breaks || []).reduce((acc, b) => {
         if (b.durationMinutes) return acc + b.durationMinutes;
@@ -1674,6 +1821,8 @@ export async function getAttendanceReportAction(
         stats: {
           totalEmployees: totalStaffCount,
           activeNow,
+          inMeetingNow,
+          onBreakNow,
           idleNow,
           clockedOut,
           avgWorkingHours,

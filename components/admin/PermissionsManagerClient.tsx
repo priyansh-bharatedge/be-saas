@@ -875,6 +875,11 @@ export function PermissionsManagerClient() {
                                     {row.label}
                                   </span>
                                 </div>
+                                {row.description && (
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    {row.description}
+                                  </p>
+                                )}
                               </td>
                               <td className="py-2.5 px-2.5 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
                                 {row.source === "USER_OVERRIDE" ? (

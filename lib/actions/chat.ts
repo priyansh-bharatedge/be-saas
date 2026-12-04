@@ -11,6 +11,9 @@ import {
   SystemRole,
 } from "@prisma/client";
 import { getOrCreateSuperAdminAiConversation, AI_AGENT_EMAIL } from "@/lib/ai/agent";
+import { getIstComponents } from "@/lib/hrms/attendance-rules";
+import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
+import { SERVER_RECENT_HEARTBEAT_GUARD_MS } from "@/lib/hrms/portal-activity";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -1164,23 +1167,38 @@ export async function getUnreadChatCountAction(): Promise<
 }
 
 /**
- * Lightweight heartbeat action to track online presence and last seen,
- * strictly bound to active working hours (Attendance timer status).
+ * Lightweight heartbeat action to track online presence, cross-portal user activity,
+ * and automatic IDLE <-> ACTIVE transitions based on true >= 15–20m inactivity.
  */
 export async function updatePresenceAction(
-  status: "online" | "offline" = "online"
-): Promise<ActionResult<{ isOnline: boolean }>> {
+  status: "online" | "offline" | "idle_timeout" = "online",
+  options?: { activeInteraction?: boolean; lastInteractionAtMs?: number }
+): Promise<
+  ActionResult<{
+    isOnline: boolean;
+    trackerStatus?: string;
+    statusChanged?: boolean;
+  }>
+> {
   try {
     const user = await getCurrentUser();
     if (!user) {
       return { success: false, error: "Unauthorized." };
     }
 
+    const employee = await db.employee.findFirst({
+      where: {
+        OR: [{ id: user.id }, ...(user.email ? [{ workEmail: user.email }] : [])],
+      },
+      select: { id: true, lastActiveAt: true },
+    });
+    const empId = employee?.id ?? user.id;
+
     const now = new Date();
 
     if (status === "offline") {
       await db.employee.update({
-        where: { id: user.id },
+        where: { id: empId },
         data: {
           isOnline: false,
           lastSeen: now,
@@ -1189,39 +1207,195 @@ export async function updatePresenceAction(
       return { success: true, data: { isOnline: false } };
     }
 
-    // Check today's attendance timer status
-    const todayDate = new Date();
-    todayDate.setUTCHours(0, 0, 0, 0);
+    // Check today's attendance timer status using canonical IST calendar date
+    const todayDate = getIstComponents(now).normalizedDate;
 
     const attendance = await db.attendance.findUnique({
       where: {
         employeeId_date: {
-          employeeId: user.id,
+          employeeId: empId,
           date: todayDate,
         },
       },
-      select: { currentStatus: true },
+      include: {
+        sessions: { orderBy: { createdAt: "asc" } },
+        breaks: { orderBy: { breakNumber: "asc" } },
+      },
     });
+
+    // Handle 20-minute inactivity transition across portal tabs
+    if (status === "idle_timeout") {
+      if (!attendance || attendance.currentStatus !== TrackerStatus.ACTIVE) {
+        return {
+          success: true,
+          data: {
+            isOnline: attendance?.currentStatus === TrackerStatus.MEETING_MODE,
+            trackerStatus: attendance?.currentStatus ?? "CLOCKED_OUT",
+          },
+        };
+      }
+
+      // Guard against stale tab timers overriding a recent interaction or recent ACTIVE resume
+      const openSession = attendance.sessions.find((s) => s.endTime === null);
+      if (
+        (typeof options?.lastInteractionAtMs === "number" &&
+          now.getTime() - options.lastInteractionAtMs < SERVER_RECENT_HEARTBEAT_GUARD_MS) ||
+        (openSession &&
+          openSession.status === TrackerStatus.ACTIVE &&
+          now.getTime() - openSession.startTime.getTime() < SERVER_RECENT_HEARTBEAT_GUARD_MS)
+      ) {
+        return {
+          success: true,
+          data: { isOnline: true, trackerStatus: "ACTIVE", statusChanged: false },
+        };
+      }
+
+      const openSessions = attendance.sessions.filter((s) => s.endTime === null);
+      for (const s of openSessions) {
+        const durationMin = Math.max(0, (now.getTime() - s.startTime.getTime()) / (1000 * 60));
+        await db.attendanceSession.update({
+          where: { id: s.id },
+          data: {
+            endTime: now,
+            durationMinutes: Number(durationMin.toFixed(2)),
+          },
+        });
+      }
+
+      await db.attendanceSession.create({
+        data: {
+          attendanceId: attendance.id,
+          startTime: now,
+          status: TrackerStatus.IDLE,
+        },
+      });
+
+      const allSessions = await db.attendanceSession.findMany({
+        where: { attendanceId: attendance.id },
+      });
+      const totalActiveHours = calculateNetWorkingDuration({
+        clockInTime: attendance.clockInTime,
+        clockOutTime: null,
+        currentStatus: TrackerStatus.IDLE,
+        sessions: allSessions,
+        breaks: attendance.breaks,
+        totalBreakMinutes: attendance.totalBreakMinutes,
+        now,
+      }).netHours;
+
+      await db.attendance.update({
+        where: { id: attendance.id },
+        data: {
+          currentStatus: TrackerStatus.IDLE,
+          totalActiveHours,
+        },
+      });
+
+      await db.employee.update({
+        where: { id: empId },
+        data: {
+          isOnline: false,
+          lastSeen: now,
+        },
+      });
+
+      revalidatePath("/hrms");
+      revalidatePath("/hrms/attendance");
+      revalidatePath("/admin");
+
+      return {
+        success: true,
+        data: { isOnline: false, trackerStatus: "IDLE", statusChanged: true },
+      };
+    }
+
+    // Active portal interaction automatically resumes IDLE -> ACTIVE
+    if (attendance?.currentStatus === TrackerStatus.IDLE && options?.activeInteraction) {
+      const openSessions = attendance.sessions.filter((s) => s.endTime === null);
+      for (const s of openSessions) {
+        const durationMin = Math.max(0, (now.getTime() - s.startTime.getTime()) / (1000 * 60));
+        await db.attendanceSession.update({
+          where: { id: s.id },
+          data: {
+            endTime: now,
+            durationMinutes: Number(durationMin.toFixed(2)),
+          },
+        });
+      }
+
+      await db.attendanceSession.create({
+        data: {
+          attendanceId: attendance.id,
+          startTime: now,
+          status: TrackerStatus.ACTIVE,
+        },
+      });
+
+      const allSessions = await db.attendanceSession.findMany({
+        where: { attendanceId: attendance.id },
+      });
+      const totalActiveHours = calculateNetWorkingDuration({
+        clockInTime: attendance.clockInTime,
+        clockOutTime: null,
+        currentStatus: TrackerStatus.ACTIVE,
+        sessions: allSessions,
+        breaks: attendance.breaks,
+        totalBreakMinutes: attendance.totalBreakMinutes,
+        now,
+      }).netHours;
+
+      await db.attendance.update({
+        where: { id: attendance.id },
+        data: {
+          currentStatus: TrackerStatus.ACTIVE,
+          totalActiveHours,
+        },
+      });
+
+      await db.employee.update({
+        where: { id: empId },
+        data: {
+          isOnline: true,
+          lastActiveAt: now,
+          lastSeen: now,
+        },
+      });
+
+      revalidatePath("/hrms");
+      revalidatePath("/hrms/attendance");
+      revalidatePath("/admin");
+
+      return {
+        success: true,
+        data: { isOnline: true, trackerStatus: "ACTIVE", statusChanged: true },
+      };
+    }
 
     const isTimerRunning =
       attendance?.currentStatus === TrackerStatus.ACTIVE ||
       attendance?.currentStatus === TrackerStatus.MEETING_MODE;
 
     if (!isTimerRunning) {
-      // Working hours timer is paused (IDLE), punched out, or not started - mark Offline
+      // Working hours timer is paused (IDLE), on break, punched out, or not started - mark Offline for chat
       await db.employee.update({
-        where: { id: user.id },
+        where: { id: empId },
         data: {
           isOnline: false,
           lastSeen: now,
         },
       });
-      return { success: true, data: { isOnline: false } };
+      return {
+        success: true,
+        data: {
+          isOnline: false,
+          trackerStatus: attendance?.currentStatus ?? "CLOCKED_OUT",
+        },
+      };
     }
 
     // Both browser session heartbeat AND working hours timer are actively running
     await db.employee.update({
-      where: { id: user.id },
+      where: { id: empId },
       data: {
         isOnline: true,
         lastActiveAt: now,
@@ -1229,7 +1403,10 @@ export async function updatePresenceAction(
       },
     });
 
-    return { success: true, data: { isOnline: true } };
+    return {
+      success: true,
+      data: { isOnline: true, trackerStatus: attendance.currentStatus },
+    };
   } catch (error) {
     console.error("Error updating presence:", error);
     return { success: false, error: "Failed to update presence." };

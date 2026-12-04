@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useTransition } from "react";
+import { useState, useEffect, useTransition, useCallback } from "react";
+import { ATTENDANCE_STATUS_UPDATED_EVENT } from "@/lib/hrms/portal-activity";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ShieldCheck,
@@ -73,53 +74,87 @@ export function UnifiedSuperAdminDashboard({
   const currentFrom = searchParams.get("from") || undefined;
   const currentTo = searchParams.get("to") || undefined;
 
-  const handleFilterChange = async (params: {
-    range: string;
-    from?: string;
-    to?: string;
-  }) => {
-    setIsLoading(true);
-
-    const query = new URLSearchParams();
-    query.set("range", params.range);
-    query.set("tab", activeTab);
-    if (params.from) query.set("from", params.from);
-    if (params.to) query.set("to", params.to);
-
-    router.replace(`/admin?${query.toString()}`, { scroll: false });
-
-    const branchParam = bentoSelection.tier === "all" ? "all" : bentoSelection.branchId;
-    const hierarchyQuery = new URLSearchParams(query.toString());
-    hierarchyQuery.set("branch", branchParam);
-
-    try {
-      const [resDashboard, resHierarchy, resBento] = await Promise.all([
-        fetch(`/api/admin/dashboard?${query.toString()}`),
-        fetch(`/api/dashboard/super-admin/hierarchy?${hierarchyQuery.toString()}`),
-        fetch(`/api/dashboard/super-admin/bento?${query.toString()}`),
-      ]);
-
-      const [jsonDashboard, jsonHierarchy, jsonBento] = await Promise.all([
-        resDashboard.json(),
-        resHierarchy.json(),
-        resBento.json(),
-      ]);
-
-      if (jsonDashboard.success && jsonDashboard.data) {
-        setData(jsonDashboard.data);
+  const handleFilterChange = useCallback(
+    async (
+      params: {
+        range: string;
+        from?: string;
+        to?: string;
+      },
+      options?: { silent?: boolean }
+    ) => {
+      if (!options?.silent) {
+        setIsLoading(true);
       }
-      if (jsonHierarchy.success && jsonHierarchy.data) {
-        setHierarchy(jsonHierarchy.data);
+
+      const query = new URLSearchParams();
+      query.set("range", params.range);
+      query.set("tab", activeTab);
+      if (params.from) query.set("from", params.from);
+      if (params.to) query.set("to", params.to);
+
+      if (!options?.silent) {
+        router.replace(`/admin?${query.toString()}`, { scroll: false });
       }
-      if (jsonBento.success && jsonBento.data) {
-        setBentoData(jsonBento.data);
+
+      const branchParam = bentoSelection.tier === "all" ? "all" : bentoSelection.branchId;
+      const hierarchyQuery = new URLSearchParams(query.toString());
+      hierarchyQuery.set("branch", branchParam);
+
+      try {
+        const [resDashboard, resHierarchy, resBento] = await Promise.all([
+          fetch(`/api/admin/dashboard?${query.toString()}`, { cache: "no-store" }),
+          fetch(`/api/dashboard/super-admin/hierarchy?${hierarchyQuery.toString()}`, { cache: "no-store" }),
+          fetch(`/api/dashboard/super-admin/bento?${query.toString()}`, { cache: "no-store" }),
+        ]);
+
+        const [jsonDashboard, jsonHierarchy, jsonBento] = await Promise.all([
+          resDashboard.json(),
+          resHierarchy.json(),
+          resBento.json(),
+        ]);
+
+        if (jsonDashboard.success && jsonDashboard.data) {
+          setData(jsonDashboard.data);
+        }
+        if (jsonHierarchy.success && jsonHierarchy.data) {
+          setHierarchy(jsonHierarchy.data);
+        }
+        if (jsonBento.success && jsonBento.data) {
+          setBentoData(jsonBento.data);
+        }
+      } catch (err) {
+        console.error("Failed to fetch updated dashboard data:", err);
+      } finally {
+        if (!options?.silent) {
+          setIsLoading(false);
+        }
       }
-    } catch (err) {
-      console.error("Failed to fetch updated dashboard data:", err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    },
+    [activeTab, bentoSelection, router]
+  );
+
+  // Lightweight 30s background polling + instant sync on attendance transitions
+  useEffect(() => {
+    const syncSilently = () => {
+      handleFilterChange(
+        { range: currentRange, from: currentFrom, to: currentTo },
+        { silent: true }
+      );
+    };
+
+    window.addEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, syncSilently);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        syncSilently();
+      }
+    }, 30_000);
+
+    return () => {
+      window.removeEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, syncSilently);
+      clearInterval(interval);
+    };
+  }, [handleFilterChange, currentRange, currentFrom, currentTo]);
 
   const handleSelectSubordinate = (member: BentoRosterMember) => {
     if (!bentoData) return;
@@ -243,6 +278,7 @@ export function UnifiedSuperAdminDashboard({
                     onSelect={(newSel) => setBentoSelection(newSel)}
                     searchQuery={hierarchySearchQuery}
                     onSearchChange={setHierarchySearchQuery}
+                    workforceSnapshot={data.workforceAttendance.snapshot}
                   />
 
                   {/* 2. CREXTIO-INSPIRED BENTO GRID DASHBOARD */}

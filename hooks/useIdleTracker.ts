@@ -1,6 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
+import {
+  PORTAL_ACTIVITY_CHANNEL,
+  PORTAL_IDLE_TIMEOUT_MS,
+  PORTAL_LAST_ACTIVITY_STORAGE_KEY,
+  getSharedPortalLastActivityAt,
+  recordSharedPortalActivity,
+} from "@/lib/hrms/portal-activity";
 
 export interface UseIdleTrackerOptions {
   /**
@@ -8,63 +15,75 @@ export interface UseIdleTrackerOptions {
    */
   status: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK";
   /**
-   * Inactivity threshold in milliseconds (default: 5 minutes = 300,000ms)
+   * Portal-wide inactivity threshold in milliseconds (default: 20 minutes)
    */
   idleTimeoutMs?: number;
   /**
-   * Callback fired when exactly 5 minutes of inactivity elapse while ACTIVE
+   * Callback fired when inactivity exceeds threshold across all portal tabs while ACTIVE
    */
   onIdle: () => void | Promise<void>;
   /**
    * Callback fired when user activity resumes while in IDLE state (Auto-Resume)
    */
   onAutoResume: () => void | Promise<void>;
+  /**
+   * Optional explicit simulation callback (bypasses server recent-heartbeat guard)
+   */
+  onSimulateIdle?: () => void | Promise<void>;
 }
 
 export function useIdleTracker({
   status,
-  idleTimeoutMs = 5 * 60 * 1000, // 5 minutes
+  idleTimeoutMs = PORTAL_IDLE_TIMEOUT_MS, // 20 minutes
   onIdle,
   onAutoResume,
+  onSimulateIdle,
 }: UseIdleTrackerOptions) {
   const lastActivityRef = useRef<number>(Date.now());
+  const idleDispatchedRef = useRef<boolean>(false);
   const [secondsUntilIdle, setSecondsUntilIdle] = useState<number>(
     Math.round(idleTimeoutMs / 1000)
   );
   const [isIdleState, setIsIdleState] = useState<boolean>(status === "IDLE");
 
-  // Keep callback refs stable to avoid resetting intervals
   const onIdleRef = useRef(onIdle);
   onIdleRef.current = onIdle;
 
   const onAutoResumeRef = useRef(onAutoResume);
   onAutoResumeRef.current = onAutoResume;
 
+  const onSimulateIdleRef = useRef(onSimulateIdle);
+  onSimulateIdleRef.current = onSimulateIdle;
+
   const statusRef = useRef(status);
   statusRef.current = status;
 
-  // Throttled activity handler
   const handleActivity = useCallback(() => {
-    const now = Date.now();
+    const now = recordSharedPortalActivity(Date.now());
     lastActivityRef.current = now;
+    idleDispatchedRef.current = false;
 
-    // If currently IDLE, user activity immediately triggers Auto-Resume!
     if (statusRef.current === "IDLE") {
       setIsIdleState(false);
       onAutoResumeRef.current();
     }
   }, []);
 
-  // Set up event listeners for mousemove, keydown, scroll, and click
   useEffect(() => {
-    // Only listen if user is in ACTIVE or IDLE status (ignore CLOCKED_OUT, MEETING_MODE, and ON_BREAK)
     if (status === "CLOCKED_OUT" || status === "MEETING_MODE" || status === "ON_BREAK") {
       setSecondsUntilIdle(Math.round(idleTimeoutMs / 1000));
+      idleDispatchedRef.current = false;
       return;
     }
 
-    // Reset last activity to current time on status change
-    lastActivityRef.current = Date.now();
+    const now = Date.now();
+    if (status === "ACTIVE") {
+      const synced = recordSharedPortalActivity(now);
+      lastActivityRef.current = synced;
+      idleDispatchedRef.current = false;
+    } else {
+      lastActivityRef.current = getSharedPortalLastActivityAt();
+    }
     setIsIdleState(status === "IDLE");
 
     const events: (keyof WindowEventMap)[] = [
@@ -73,34 +92,80 @@ export function useIdleTracker({
       "scroll",
       "click",
       "touchstart",
+      "pointerdown",
+      "focus",
     ];
 
-    // Throttled event listener (runs at most once every 300ms for performance)
     let lastHandled = 0;
     const throttledListener = () => {
-      const now = Date.now();
-      if (now - lastHandled > 300) {
-        lastHandled = now;
+      const t = Date.now();
+      if (t - lastHandled > 300) {
+        lastHandled = t;
         handleActivity();
       }
     };
 
+    // Only treat visibilitychange === "visible" as active return; NEVER mark hidden as idle
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        handleActivity();
+      }
+    };
+
+    const onStorageSync = (e: StorageEvent) => {
+      if (e.key === PORTAL_LAST_ACTIVITY_STORAGE_KEY && e.newValue) {
+        const ts = Number(e.newValue);
+        if (Number.isFinite(ts) && ts > lastActivityRef.current) {
+          lastActivityRef.current = ts;
+          idleDispatchedRef.current = false;
+          if (statusRef.current === "IDLE") {
+            setIsIdleState(false);
+            onAutoResumeRef.current();
+          }
+        }
+      }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        channel = new BroadcastChannel(PORTAL_ACTIVITY_CHANNEL);
+        channel.onmessage = (event) => {
+          const ts = Number(event.data?.timestamp);
+          if (Number.isFinite(ts) && ts > lastActivityRef.current) {
+            lastActivityRef.current = ts;
+            idleDispatchedRef.current = false;
+            if (statusRef.current === "IDLE") {
+              setIsIdleState(false);
+              onAutoResumeRef.current();
+            }
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
     events.forEach((evt) => {
       window.addEventListener(evt, throttledListener, { passive: true });
     });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("storage", onStorageSync);
 
-    // Inactivity evaluation ticker (runs every 1 second)
     const interval = setInterval(() => {
       if (statusRef.current !== "ACTIVE") {
         return;
       }
 
-      const elapsedMs = Date.now() - lastActivityRef.current;
+      const sharedLatest = Math.max(lastActivityRef.current, getSharedPortalLastActivityAt());
+      lastActivityRef.current = sharedLatest;
+
+      const elapsedMs = Date.now() - sharedLatest;
       const remainingSec = Math.max(0, Math.ceil((idleTimeoutMs - elapsedMs) / 1000));
       setSecondsUntilIdle(remainingSec);
 
-      // Check if 5 minutes elapsed
-      if (elapsedMs >= idleTimeoutMs) {
+      if (elapsedMs >= idleTimeoutMs && !idleDispatchedRef.current) {
+        idleDispatchedRef.current = true;
         setIsIdleState(true);
         onIdleRef.current();
       }
@@ -110,15 +175,22 @@ export function useIdleTracker({
       events.forEach((evt) => {
         window.removeEventListener(evt, throttledListener);
       });
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("storage", onStorageSync);
+      channel?.close();
       clearInterval(interval);
     };
   }, [status, idleTimeoutMs, handleActivity]);
 
-  // Helper method to manually trigger idle simulation for testing/demo
   const simulateIdle = useCallback(() => {
     if (statusRef.current === "ACTIVE") {
+      idleDispatchedRef.current = true;
       setIsIdleState(true);
-      onIdleRef.current();
+      if (onSimulateIdleRef.current) {
+        onSimulateIdleRef.current();
+      } else {
+        onIdleRef.current();
+      }
     }
   }, []);
 

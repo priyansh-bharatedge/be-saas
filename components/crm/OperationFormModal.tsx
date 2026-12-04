@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -179,7 +180,28 @@ export default function OperationFormModal({
     }
   }, [operation, open, reset]);
 
-  if (!open || !operation) return null;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!open || !operation) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onOpenChange(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, operation, onOpenChange]);
+
+  if (!mounted || !open || !operation) return null;
 
   const handleSendToQualityClick = async () => {
     if (!operation?.id || !onSendToQuality) return;
@@ -271,18 +293,21 @@ export default function OperationFormModal({
     );
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/40 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-200">
-      <div className="relative w-full max-w-4xl bg-white/95 backdrop-blur-xl border border-slate-200/80 rounded-2xl shadow-2xl overflow-hidden my-6">
-        {/* Header Bar */}
-        <div className="px-6 py-4 border-b border-slate-200/80 bg-gradient-to-r from-slate-50 via-white to-slate-50 flex items-center justify-between sticky top-0 z-20">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-[#ACCAD5]/40 to-[#F0944D]/30 border border-slate-200/80 flex items-center justify-center text-slate-800 shadow-2xs">
+  return createPortal(
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-xs overflow-hidden animate-in fade-in duration-200">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-4xl my-6 max-h-[90vh] bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+      >
+        {/* 1. Fixed / Non-Scrolling Header */}
+        <div className="shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-6 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 shrink-0 rounded-xl bg-gradient-to-br from-[#ACCAD5]/40 to-[#F0944D]/30 border border-slate-200/80 flex items-center justify-center text-slate-800 shadow-2xs">
               <GitBranch className="h-5 w-5 text-[#F0944D]" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-slate-900">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   {operation.operationNumber}
                 </h2>
                 <Badge
@@ -302,28 +327,32 @@ export default function OperationFormModal({
                   Stage: {watch("internalStage") || operation.internalStage}
                 </Badge>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Service: <strong className="text-slate-800">{operation.serviceName}</strong> • Deal:{" "}
-                <span className="font-semibold text-slate-800">{operation.dealNumber}</span> ({operation.dealTitle})
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                Service: <strong className="text-slate-800 dark:text-slate-200">{operation.serviceName}</strong> • Deal:{" "}
+                <span className="font-semibold text-slate-800 dark:text-slate-200">{operation.dealNumber}</span> ({operation.dealTitle})
               </p>
             </div>
           </div>
 
           <Button
+            type="button"
             variant="ghost"
             size="icon"
             onClick={() => onOpenChange(false)}
-            className="h-8 w-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            className="h-8 w-8 shrink-0 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            aria-label="Close operation modal"
           >
             <X className="h-4 w-4" />
           </Button>
         </div>
 
-        {/* Content Form */}
+        {/* Form Flex Wrapper: Scrollable Middle Body + Solid Non-Overlapping Footer */}
         <form
           onSubmit={handleSubmit(handleFormSubmit)}
-          className="p-6 space-y-6 max-h-[82vh] overflow-y-auto"
+          className="flex flex-col flex-1 min-h-0 overflow-hidden"
         >
+          {/* 2. Scrollable Middle Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-6">
           {/* 1. Parent Deal & Client Summary Card */}
           <div className="p-4 rounded-2xl bg-gradient-to-r from-[#ACCAD5]/15 via-white to-[#F0944D]/15 border border-slate-200/80 shadow-xs grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
             <div>
@@ -2584,8 +2613,10 @@ export default function OperationFormModal({
             </div>
           )}
 
-          {/* Modal Action Footer */}
-          <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 sticky bottom-0 bg-white/95 backdrop-blur-md py-3 z-10">
+          </div>
+
+          {/* 3. Solid Non-Overlapping Footer */}
+          <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3">
             {/* Send to Quality Trigger */}
             <div>
               {onSendToQuality && operation.stage !== "QUALITY" && (
@@ -2605,7 +2636,7 @@ export default function OperationFormModal({
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <Button
                 type="button"
                 variant="outline"
@@ -2630,6 +2661,7 @@ export default function OperationFormModal({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

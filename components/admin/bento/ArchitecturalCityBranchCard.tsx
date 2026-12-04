@@ -177,10 +177,21 @@ export function ArchitecturalCityBranchCard({
           )}
         </div>
 
-        {/* Live Online Badge (with subtle frosted pill backdrop-blur-md) */}
-        <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/90 backdrop-blur-md border border-emerald-200/80 text-[10px] font-bold text-emerald-700 shadow-xs">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          <span>{branch.activeStaffCount} online</span>
+        {/* Live Online & In Meeting Badges */}
+        <div
+          className="flex flex-wrap items-center justify-end gap-1.5"
+          title={`Active: ${branch.onlineActiveCount ?? branch.activeStaffCount} • In Meeting: ${branch.inMeetingCount ?? 0} • Break: ${branch.onBreakCount ?? 0} • Idle: ${branch.idleCount ?? 0}`}
+        >
+          {(branch.inMeetingCount ?? 0) > 0 && (
+            <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50/95 backdrop-blur-md border border-emerald-300/90 text-[10px] font-bold text-emerald-800 shadow-xs">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+              <span>{branch.inMeetingCount} In Meeting</span>
+            </div>
+          )}
+          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/90 backdrop-blur-md border border-emerald-200/80 text-[10px] font-bold text-emerald-700 shadow-xs">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            <span>{branch.activeStaffCount} online</span>
+          </div>
         </div>
       </div>
 

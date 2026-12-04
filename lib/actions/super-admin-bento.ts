@@ -44,6 +44,7 @@ import {
   buildEmployeeDepartmentTelemetry,
   type EmployeeDepartmentTelemetry,
 } from "@/lib/dashboard/department-telemetry";
+import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
 
 export interface BentoCrmSalesTelemetry {
   targetAmount: number;
@@ -99,7 +100,7 @@ export interface BentoRosterMember {
   designation: string;
   branch: string;
   tier: "HOD" | "TL" | "TM";
-  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
+  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
   isOnline: boolean;
   bookedRevenue: number;
   targetAmount: number;
@@ -149,7 +150,7 @@ export interface BentoTMData {
   dealsClosedCount: number;
   totalDealsCount: number;
   // Attendance
-  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
+  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
   isOnline: boolean;
   activeHoursToday: number;
   formattedActiveHours: string;
@@ -198,7 +199,7 @@ export interface BentoTLData {
   teamDealsClosedCount: number;
   teamTotalDealsCount: number;
   // Attendance
-  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
+  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
   isOnline: boolean;
   activeHoursToday: number;
   formattedActiveHours: string;
@@ -244,7 +245,7 @@ export interface BentoHODData {
   teamDealsClosedCount: number;
   teamTotalDealsCount: number;
   // Attendance
-  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
+  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
   isOnline: boolean;
   activeHoursToday: number;
   formattedActiveHours: string;
@@ -299,7 +300,7 @@ export interface BentoZeroRevenueMember {
   tlName: string;
   designation: string;
   branch: string;
-  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
+  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
   isOnline: boolean;
   todayRevenue: number;
   yesterdayRevenue: number;
@@ -342,6 +343,11 @@ export interface BentoBranchData {
   name: string;
   code: string;
   activeStaffCount: number;
+  onlineActiveCount?: number;
+  inMeetingCount?: number;
+  onBreakCount?: number;
+  idleCount?: number;
+  clockedOutCount?: number;
   totalStaffCount: number;
   attendancePercent: number;
   bookedRevenue: number;
@@ -377,6 +383,11 @@ export interface BentoCompanyRollUp {
   dealsClosedCount: number;
   totalDealsCount: number;
   activeStaffCount: number;
+  onlineActiveCount?: number;
+  inMeetingCount?: number;
+  onBreakCount?: number;
+  idleCount?: number;
+  clockedOutCount?: number;
   totalStaffCount: number;
   attendancePercent: number;
   activityTimeline: BentoTimelineBar[];
@@ -589,6 +600,10 @@ export async function getSuperAdminBentoData(params?: {
       where: {
         date: todayBounds.dateColStart,
       },
+      include: {
+        sessions: { select: { startTime: true, endTime: true, status: true } },
+        breaks: { select: { breakInAt: true, breakOutAt: true, durationMinutes: true } },
+      },
     }),
 
     db.attendance.findMany({
@@ -686,19 +701,32 @@ export async function getSuperAdminBentoData(params?: {
   // Attendance Today Map
   const attendanceTodayMap = new Map<
     string,
-    { status: "ACTIVE" | "MEETING_MODE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT"; hours: number }
+    { status: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT"; hours: number }
   >();
+  const nowBento = new Date();
 
   for (const att of attendancesToday) {
-    let status: "ACTIVE" | "MEETING_MODE" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT" = "CLOCKED_OUT";
+    let status: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT" = "CLOCKED_OUT";
     if (att.currentStatus === TrackerStatus.ACTIVE) status = "ACTIVE";
     else if (att.currentStatus === TrackerStatus.MEETING_MODE) status = "MEETING_MODE";
+    else if (att.currentStatus === TrackerStatus.ON_BREAK) status = "ON_BREAK";
     else if (att.currentStatus === TrackerStatus.IDLE) status = "IDLE";
     else status = "CLOCKED_OUT";
 
+    const liveHours = calculateNetWorkingDuration({
+      clockInTime: att.clockInTime,
+      clockOutTime: att.clockOutTime,
+      currentStatus: att.currentStatus,
+      sessions: att.sessions,
+      breaks: att.breaks,
+      totalBreakMinutes: att.totalBreakMinutes,
+      storedTotalActiveHours: att.totalActiveHours,
+      now: nowBento,
+    }).netHours;
+
     attendanceTodayMap.set(att.employeeId, {
       status,
-      hours: Number(att.totalActiveHours || 0),
+      hours: liveHours,
     });
   }
 
@@ -1175,7 +1203,7 @@ export async function getSuperAdminBentoData(params?: {
   const isEmpOnline = (emp: { id: string; isOnline?: boolean }) => {
     const att = attendanceTodayMap.get(emp.id);
     if (att) {
-      return att.status === "ACTIVE" || att.status === "MEETING_MODE" || att.status === "IDLE";
+      return att.status === "ACTIVE" || att.status === "MEETING_MODE";
     }
     return Boolean(emp.isOnline);
   };
@@ -1806,7 +1834,21 @@ export async function getSuperAdminBentoData(params?: {
     branchClosed = Math.round(branchClosed * 10) / 10;
 
     const branchTotalDeals = Math.round(canonBranch.dealCount * 10) / 10;
-    const branchActiveStaff = branchEmps.filter(isEmpOnline).length;
+    let branchOnlineActive = 0;
+    let branchInMeeting = 0;
+    let branchOnBreak = 0;
+    let branchIdle = 0;
+    let branchClockedOut = 0;
+    for (const emp of branchEmps) {
+      const att = attendanceTodayMap.get(emp.id);
+      if (att?.status === "ACTIVE") branchOnlineActive++;
+      else if (att?.status === "MEETING_MODE") branchInMeeting++;
+      else if (att?.status === "ON_BREAK") branchOnBreak++;
+      else if (att?.status === "IDLE") branchIdle++;
+      else if (emp.isOnline) branchOnlineActive++;
+      else branchClockedOut++;
+    }
+    const branchActiveStaff = branchOnlineActive + branchInMeeting;
 
     const branchRecentDeals: BentoDealItem[] = [];
     for (const h of hodNodeList) {
@@ -1842,6 +1884,11 @@ export async function getSuperAdminBentoData(params?: {
       name: branchDef.name,
       code: branchDef.code,
       activeStaffCount: branchActiveStaff,
+      onlineActiveCount: branchOnlineActive,
+      inMeetingCount: branchInMeeting,
+      onBreakCount: branchOnBreak,
+      idleCount: branchIdle,
+      clockedOutCount: branchClockedOut,
       totalStaffCount: branchTotalStaff,
       attendancePercent: branchAttPercent,
       bookedRevenue: branchBooked,
@@ -1971,6 +2018,11 @@ export async function getSuperAdminBentoData(params?: {
   let totalClosed = 0;
   let totalDeals = 0;
   let totalActive = 0;
+  let totalOnlineActive = 0;
+  let totalInMeeting = 0;
+  let totalOnBreak = 0;
+  let totalIdle = 0;
+  let totalClockedOut = 0;
   let totalStaff = 0;
   const companyRecentDeals: BentoDealItem[] = [];
 
@@ -1985,6 +2037,11 @@ export async function getSuperAdminBentoData(params?: {
     totalClosed += b.dealsClosedCount;
     totalDeals += b.totalDealsCount;
     totalActive += b.activeStaffCount;
+    totalOnlineActive += b.onlineActiveCount ?? 0;
+    totalInMeeting += b.inMeetingCount ?? 0;
+    totalOnBreak += b.onBreakCount ?? 0;
+    totalIdle += b.idleCount ?? 0;
+    totalClockedOut += b.clockedOutCount ?? 0;
     totalStaff += b.totalStaffCount;
     for (const d of b.recentDeals) {
       if (!companyRecentDeals.some((cd) => cd.id === d.id)) {
@@ -2021,6 +2078,11 @@ export async function getSuperAdminBentoData(params?: {
     dealsClosedCount: totalClosed,
     totalDealsCount: totalDeals,
     activeStaffCount: totalActive,
+    onlineActiveCount: totalOnlineActive,
+    inMeetingCount: totalInMeeting,
+    onBreakCount: totalOnBreak,
+    idleCount: totalIdle,
+    clockedOutCount: totalClockedOut,
     totalStaffCount: totalStaff,
     attendancePercent: companyAttPercent,
     activityTimeline: generateActivityBars(totalBooked, totalDeals),

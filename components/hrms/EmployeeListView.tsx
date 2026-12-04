@@ -885,6 +885,7 @@ export function EmployeeListView({
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
         isSuperAdmin={isSuperAdmin}
+        canEditHrFields={canEditHrFields}
       />
 
       {/* Edit Employee Modal */}

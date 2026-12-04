@@ -38,6 +38,14 @@ interface TierHierarchyDrillDownProps {
   onSelect: (selection: BentoHierarchySelection) => void;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
+  workforceSnapshot?: {
+    totalWorkforce: number;
+    currentlyActive: number;
+    inMeeting: number;
+    onBreak: number;
+    idle: number;
+    clockedOut: number;
+  };
 }
 
 export function TierHierarchyDrillDown({
@@ -46,6 +54,7 @@ export function TierHierarchyDrillDown({
   onSelect,
   searchQuery: controlledSearchQuery,
   onSearchChange,
+  workforceSnapshot,
 }: TierHierarchyDrillDownProps) {
   const [internalSearchQuery, setInternalSearchQuery] = useState("");
   const searchQuery =
@@ -344,14 +353,34 @@ export function TierHierarchyDrillDown({
 
       {/* Level 1 — Branches (Always Visible: Jaipur, Ahmedabad, Chennai) */}
       <div className="relative z-10">
-        <div className="flex items-center justify-between mb-2 px-1">
-          <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2 px-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
               Level 1 — Operational Branches
             </span>
             <span className="text-[10px] bg-slate-100/90 text-slate-600 px-1.5 py-0.5 rounded-full font-bold">
               Always Active
             </span>
+            {workforceSnapshot && (
+              <div className="flex flex-wrap items-center gap-1.5 ml-1">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Active ({workforceSnapshot.currentlyActive})
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100/90 text-emerald-900 border border-emerald-300 text-[10px] font-bold tabular-nums">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                  In Meeting ({workforceSnapshot.inMeeting})
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FDEFE6] text-[#C66318] border border-[#F0944D]/40 text-[10px] font-bold tabular-nums">
+                  Idle ({workforceSnapshot.idle})
+                </span>
+                {workforceSnapshot.onBreak > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold tabular-nums">
+                    Break ({workforceSnapshot.onBreak})
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <span className="text-[10px] text-slate-400 font-medium">
             Click branch to filter hierarchy tree below
