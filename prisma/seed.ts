@@ -340,7 +340,7 @@ async function main() {
       totalExperience: "8 Years",
       branch: "Headquarters - Ahmedabad",
       systemRole: "TEAM_LEADER" as const,
-      role: Role.Admin,
+      role: Role.HRMS,
       bankAccountNumber: "50100223344556",
       bankName: "HDFC Bank",
       ifscCode: "HDFC0000006",
@@ -550,10 +550,6 @@ async function main() {
         ? Role.CRM
         : emp.department === "Quality" || emp.department === "Customer Support"
         ? Role.Support
-        : emp.department === "Executive Management" ||
-          emp.department === "IT" ||
-          emp.department === "Engineering & IT"
-        ? Role.Admin
         : Role.HRMS);
 
     await prisma.employee.upsert({

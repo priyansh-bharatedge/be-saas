@@ -123,6 +123,7 @@ export function Sidebar({ user }: SidebarProps) {
 
   // Determine user permissions and department
   const userDept = (user?.department || "").toLowerCase();
+  const isItDept = userDept.split(/[^a-z0-9]+/).filter(Boolean).includes("it");
   const isSalesDepartment = userDept.includes("sales");
   const isSuperAdmin =
     user?.role === "Admin" ||
@@ -133,12 +134,12 @@ export function Sidebar({ user }: SidebarProps) {
     user?.systemRole === "ADMIN" ||
     user?.systemRole === "HOD" ||
     user?.systemRole === "HR_ADMIN" ||
-    user?.systemRole === "TEAM_LEADER";
+    (user?.systemRole === "TEAM_LEADER" && !isItDept);
   const isHrAdmin =
     isSuperAdmin ||
     user?.systemRole === "HR_ADMIN" ||
     userDept.includes("hr") ||
-    user?.role === "HRMS";
+    (userDept.includes("human resource") && user?.role === "HRMS");
 
   const getSettingsItems = (): NavItem[] => {
     const items: NavItem[] = [

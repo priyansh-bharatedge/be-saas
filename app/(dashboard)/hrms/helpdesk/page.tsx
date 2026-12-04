@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, isItDepartment } from "@/lib/auth/rbac";
 import PageTransition from "@/components/animations/PageTransition";
 import HelpdeskView from "@/components/helpdesk/HelpdeskView";
 import {
@@ -23,7 +23,11 @@ export default async function HRMSHelpdeskPage() {
   }
 
   const scope = await getScopeFilter(user, "hrms");
-  const isSupportStaff = scope.isHrAdmin || scope.isSuperAdmin || scope.isHod;
+  const isSupportStaff =
+    scope.isHrAdmin ||
+    scope.isSuperAdmin ||
+    scope.isHod ||
+    isItDepartment(scope.department);
 
   const [myRes, allRes] = await Promise.all([
     getMyHelpdeskTicketsAction(),

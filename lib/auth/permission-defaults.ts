@@ -198,7 +198,9 @@ export function getDefaultModulePermission(
   const isSalesDept = dept.includes("sales") || dept.includes("marketing") || dept.includes("lead");
   const isAccountDept = dept.includes("account");
   const isOpsOrLegalDept = dept.includes("operation") || dept.includes("legal");
-  const isQualityOrItDept = dept.includes("quality") || dept.includes("it");
+  const isQualityDept = dept.includes("quality");
+  const isItDept = dept.split(/[^a-z0-9]+/).filter(Boolean).includes("it");
+  const isQualityOrItDept = isQualityDept || isItDept;
 
   // ADMIN (org-wide management, excluding employee delete which stays HR/Super Admin only)
   if (systemRole === SystemRole.ADMIN) {
@@ -349,6 +351,56 @@ export function getDefaultModulePermission(
 
   // TEAM_LEADER
   if (systemRole === SystemRole.TEAM_LEADER) {
+    if (isItDept) {
+      if (product === "CRM") {
+        return {
+          canView: false,
+          canCreate: false,
+          canEdit: false,
+          canDelete: false,
+          canApprove: false,
+          canImport: false,
+          canExport: false,
+          dataScope: PermissionDataScope.OWN,
+        };
+      }
+      if (product === "HRMS") {
+        if (["workflows", "inbox"].includes(moduleKey)) {
+          return {
+            canView: false,
+            canCreate: false,
+            canEdit: false,
+            canDelete: false,
+            canApprove: false,
+            canImport: false,
+            canExport: false,
+            dataScope: PermissionDataScope.OWN,
+          };
+        }
+        if (moduleKey === "employees" || ["payroll", "policies", "calendar", "performance", "social_wall", "surveys"].includes(moduleKey)) {
+          return {
+            ...VIEW_ONLY_OWN,
+            canCreate: moduleKey === "social_wall" || moduleKey === "surveys",
+            canEdit: moduleKey === "surveys",
+          };
+        }
+        return { ...SELF_SERVICE_WRITE };
+      }
+      if (product === "SUPPORT") {
+        return {
+          canView: true,
+          canCreate: true,
+          canEdit: true,
+          canDelete: false,
+          canApprove: false,
+          canImport: false,
+          canExport: false,
+          dataScope: PermissionDataScope.DEPARTMENT,
+        };
+      }
+      return { ...SELF_SERVICE_WRITE };
+    }
+
     if (product === "CRM") {
       const canLeadWork =
         ["leads", "prospects", "sales_funnel", "sales_reports", "quotations", "deals", "clients", "companies", "operations", "payment_records"].includes(moduleKey);
@@ -433,6 +485,56 @@ export function getDefaultModulePermission(
   }
 
   // TEAM_MEMBER (Default Individual Contributor)
+  if (isItDept) {
+    if (product === "CRM") {
+      return {
+        canView: false,
+        canCreate: false,
+        canEdit: false,
+        canDelete: false,
+        canApprove: false,
+        canImport: false,
+        canExport: false,
+        dataScope: PermissionDataScope.OWN,
+      };
+    }
+    if (product === "HRMS") {
+      if (["workflows", "inbox"].includes(moduleKey)) {
+        return {
+          canView: false,
+          canCreate: false,
+          canEdit: false,
+          canDelete: false,
+          canApprove: false,
+          canImport: false,
+          canExport: false,
+          dataScope: PermissionDataScope.OWN,
+        };
+      }
+      if (moduleKey === "employees" || ["payroll", "policies", "calendar", "performance", "social_wall", "surveys"].includes(moduleKey)) {
+        return {
+          ...VIEW_ONLY_OWN,
+          canCreate: moduleKey === "social_wall" || moduleKey === "surveys",
+          canEdit: moduleKey === "surveys",
+        };
+      }
+      return { ...SELF_SERVICE_WRITE };
+    }
+    if (product === "SUPPORT") {
+      return {
+        canView: true,
+        canCreate: true,
+        canEdit: true,
+        canDelete: false,
+        canApprove: false,
+        canImport: false,
+        canExport: false,
+        dataScope: PermissionDataScope.DEPARTMENT,
+      };
+    }
+    return { ...SELF_SERVICE_WRITE };
+  }
+
   if (product === "CRM") {
     const canWriteCrm =
       ["leads", "prospects", "sales_funnel", "quotations", "payment_records", "deals", "clients", "companies"].includes(moduleKey);

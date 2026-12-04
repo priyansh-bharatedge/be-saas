@@ -13,6 +13,7 @@ import {
   ResolvedIstDateRange,
 } from "@/lib/dashboard/revenue";
 import { normalizeTeamType, TEAM_TYPES } from "@/lib/validations/operation";
+import { isItDepartment } from "@/lib/auth/rbac";
 
 export interface ScopedEmployeeRow {
   id: string;
@@ -91,8 +92,9 @@ export function resolveScopedEmployees(params: {
     userRole === Role.Admin ||
     userSystemRole === "SUPER_ADMIN" ||
     userSystemRole === "ADMIN";
+  const isItDept = isItDepartment(userDepartment);
   const isHod = !isAdminOrSuperAdmin && userSystemRole === "HOD";
-  const isTl = !isAdminOrSuperAdmin && !isHod && userSystemRole === "TEAM_LEADER";
+  const isTl = !isAdminOrSuperAdmin && !isHod && !isItDept && userSystemRole === "TEAM_LEADER";
   const isTm = !isAdminOrSuperAdmin && !isHod && !isTl;
 
   const ownDepartment = normalizeCrmDepartment(userDepartment);

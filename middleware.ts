@@ -116,6 +116,7 @@ export async function middleware(request: NextRequest) {
   const isProtectedRoute =
     pathname.startsWith("/portal") ||
     pathname.startsWith("/admin") ||
+    pathname.startsWith("/settings") ||
     pathname.startsWith("/crm") ||
     pathname.startsWith("/hrms") ||
     pathname.startsWith("/support") ||
@@ -137,7 +138,7 @@ export async function middleware(request: NextRequest) {
     };
 
     if (
-      pathname.startsWith("/admin") &&
+      (pathname.startsWith("/admin") || pathname.startsWith("/settings/permissions")) &&
       !(token.role === Role.Admin || token.systemRole === "SUPER_ADMIN")
     ) {
       const portalUrl = new URL("/portal", request.url);

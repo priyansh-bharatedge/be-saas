@@ -107,6 +107,19 @@ export interface UserScopeFilter {
 }
 
 /**
+ * Strictly checks whether a department label belongs to the IT department
+ * using token matching (so "IT" and "IT - Infra" match, while "Quality" does not).
+ */
+export function isItDepartment(department?: string | null): boolean {
+  const tokens = (department || "")
+    .trim()
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return tokens.includes("it");
+}
+
+/**
  * Builds a department Prisma filter that safely matches exact department + sub-team prefixes
  * (e.g. "Sales" matches "Sales", "Sales - Team Sourav") without leaking other departments.
  */
@@ -222,6 +235,7 @@ export async function getScopeFilter(
   const systemRole = employee?.systemRole || user.systemRole || SystemRole.TEAM_MEMBER;
   const dept = (employee?.department || user.department || "").trim();
   const deptLower = dept.toLowerCase();
+  const isItDept = isItDepartment(dept);
 
   const isSuperAdmin = role === Role.Admin || systemRole === SystemRole.SUPER_ADMIN;
   const isAdmin = isSuperAdmin || systemRole === SystemRole.ADMIN;
@@ -233,6 +247,7 @@ export async function getScopeFilter(
   const isHod = isAdmin || systemRole === SystemRole.HOD;
   const isTl = systemRole === SystemRole.TEAM_LEADER;
   const isTm = !isAdmin && !isHod && !isTl && !isHrAdmin;
+  const isItTlOrTm = !isAdmin && !isHrAdmin && !isHod && isItDept;
 
   // Resolve hierarchy subordinates & department colleagues
   const { subordinateIds, departmentEmployeeIds } = await resolveSubordinateIds(
@@ -348,6 +363,27 @@ export async function getScopeFilter(
         };
       }
 
+      // IT Department TL & TM: Strictly scoped to OWN CRM records only (if granted CRM module access)
+      if (isItTlOrTm) {
+        return {
+          currentUserId: user.id,
+          role,
+          systemRole,
+          department: dept,
+          isSuperAdmin: false,
+          isAdmin: false,
+          isHrAdmin: false,
+          isHod: false,
+          isTl: false,
+          isTm: true,
+          canViewAll: false,
+          canManageAll: false,
+          allowedEmployeeIds: [user.id],
+          departmentEmployeeIds: [],
+          subordinateIds: [],
+        };
+      }
+
       // Team Leaders (Sales TL / Operations TL / Other TL):
       // Own data + all direct team members' records
       if (isTl) {
@@ -411,6 +447,27 @@ export async function getScopeFilter(
           allowedEmployeeIds: null, // Full company directory
           departmentEmployeeIds,
           subordinateIds,
+        };
+      }
+
+      // IT Department TL & TM: Strictly scoped to OWN personal HRMS records only
+      if (isItTlOrTm) {
+        return {
+          currentUserId: user.id,
+          role,
+          systemRole,
+          department: dept,
+          isSuperAdmin: false,
+          isAdmin: false,
+          isHrAdmin: false,
+          isHod: false,
+          isTl: false,
+          isTm: true,
+          canViewAll: false,
+          canManageAll: false,
+          allowedEmployeeIds: [user.id],
+          departmentEmployeeIds: [],
+          subordinateIds: [],
         };
       }
 
@@ -516,6 +573,28 @@ export async function getScopeFilter(
           canViewAll: true,
           canManageAll: isHod,
           allowedEmployeeIds: null,
+          departmentEmployeeIds,
+          subordinateIds,
+        };
+      }
+
+      // IT Department (HOD, TL & TM): Preserve full IT department ticket visibility & management
+      if (isItDept) {
+        const itScope = Array.from(new Set([user.id, ...departmentEmployeeIds]));
+        return {
+          currentUserId: user.id,
+          role,
+          systemRole,
+          department: dept,
+          isSuperAdmin: false,
+          isAdmin: false,
+          isHrAdmin: false,
+          isHod,
+          isTl,
+          isTm,
+          canViewAll: false,
+          canManageAll: false,
+          allowedEmployeeIds: itScope,
           departmentEmployeeIds,
           subordinateIds,
         };

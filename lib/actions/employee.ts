@@ -94,9 +94,13 @@ export async function createEmployeeAction(
       ? new Date(data.dateOfJoining)
       : new Date();
 
-    // Derive gateway access role based on department or hierarchy
+    // Derive gateway access role strictly from elevated systemRole or business domain
+    // NEVER grant Role.Admin automatically for IT or non-admin hierarchy roles
     let systemAuthRole: Role = Role.HRMS;
-    if (data.systemRole === SystemRole.SUPER_ADMIN) {
+    if (
+      data.systemRole === SystemRole.SUPER_ADMIN ||
+      data.systemRole === SystemRole.ADMIN
+    ) {
       systemAuthRole = Role.Admin;
     } else if (data.department === "Sales") {
       systemAuthRole = Role.CRM;
@@ -108,10 +112,6 @@ export async function createEmployeeAction(
       systemAuthRole = Role.CRM;
     } else if (data.department === "Quality") {
       systemAuthRole = Role.Support;
-    } else if (data.department === "Executive Management" || data.department === "IT") {
-      systemAuthRole = Role.Admin;
-    } else if (data.department === "HR") {
-      systemAuthRole = Role.HRMS;
     } else {
       systemAuthRole = Role.HRMS;
     }
@@ -616,8 +616,11 @@ export async function updateEmployeeAction(
       ? new Date(data.dateOfJoining)
       : existing.dateOfJoining;
 
-    let updatedRole: Role = existing.role;
-    if (data.systemRole === SystemRole.SUPER_ADMIN) {
+    let updatedRole: Role = Role.HRMS;
+    if (
+      data.systemRole === SystemRole.SUPER_ADMIN ||
+      data.systemRole === SystemRole.ADMIN
+    ) {
       updatedRole = Role.Admin;
     } else if (data.department === "Sales") {
       updatedRole = Role.CRM;
@@ -629,9 +632,7 @@ export async function updateEmployeeAction(
       updatedRole = Role.CRM;
     } else if (data.department === "Quality") {
       updatedRole = Role.Support;
-    } else if (data.department === "Executive Management" || data.department === "IT") {
-      updatedRole = Role.Admin;
-    } else if (data.department === "HR") {
+    } else {
       updatedRole = Role.HRMS;
     }
 

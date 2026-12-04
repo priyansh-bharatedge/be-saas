@@ -3,7 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter, requirePermission } from "@/lib/auth/rbac";
+import {
+  getScopeFilter,
+  requirePermission,
+  buildDepartmentWhereFilter,
+  isItDepartment,
+} from "@/lib/auth/rbac";
 import {
   HelpdeskCategory,
   HelpdeskStatus,
@@ -165,6 +170,7 @@ export async function getAllHelpdeskTicketsAction(params: {
     if (!user) return { success: false, error: "Unauthorized." };
 
     const scope = await getScopeFilter(user, "hrms");
+    const isItStaff = isItDepartment(scope.department);
 
     const where: any = {};
     if (params.status && params.status !== "ALL") {
@@ -172,6 +178,36 @@ export async function getAllHelpdeskTicketsAction(params: {
     }
     if (params.department && params.department !== "ALL") {
       where.targetDepartment = params.department;
+    }
+
+    // Preserve IT Department TL & TM visibility of ALL IT department tickets while keeping non-IT staff scoped
+    if (!scope.isHrAdmin && !scope.isSuperAdmin) {
+      if (isItStaff) {
+        where.AND = [
+          ...(Array.isArray(where.AND) ? where.AND : []),
+          {
+            OR: [
+              { targetDepartment: { equals: "IT", mode: "insensitive" } },
+              { targetDepartment: { startsWith: "IT ", mode: "insensitive" } },
+              { targetDepartment: { startsWith: "IT -", mode: "insensitive" } },
+              { employee: buildDepartmentWhereFilter("IT") },
+              { assignedTo: buildDepartmentWhereFilter("IT") },
+            ],
+          },
+        ];
+      } else if (scope.isHod && scope.department) {
+        where.AND = [
+          ...(Array.isArray(where.AND) ? where.AND : []),
+          {
+            OR: [
+              { targetDepartment: { equals: scope.department, mode: "insensitive" } },
+              { employeeId: { in: [user.id, ...scope.departmentEmployeeIds] } },
+            ],
+          },
+        ];
+      } else {
+        where.employeeId = user.id;
+      }
     }
 
     const tickets = await db.hrmsHelpdesk.findMany({

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { NotificationType, Role } from "@prisma/client";
+import { NotificationType, Role, SystemRole } from "@prisma/client";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -89,7 +89,23 @@ export async function notifyHRAdmins({
   try {
     const adminEmployees = await db.employee.findMany({
       where: {
-        OR: [{ role: Role.Admin }, { role: Role.HRMS }],
+        OR: [
+          { role: Role.Admin },
+          { systemRole: SystemRole.SUPER_ADMIN },
+          { systemRole: SystemRole.ADMIN },
+          { systemRole: SystemRole.HR_ADMIN },
+          {
+            AND: [
+              { role: Role.HRMS },
+              {
+                OR: [
+                  { department: { equals: "HR", mode: "insensitive" } },
+                  { department: { contains: "human resource", mode: "insensitive" } },
+                ],
+              },
+            ],
+          },
+        ],
       },
       select: { id: true },
     });

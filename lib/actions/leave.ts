@@ -3,7 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter, buildDepartmentWhereFilter, requirePermission } from "@/lib/auth/rbac";
+import {
+  getScopeFilter,
+  buildDepartmentWhereFilter,
+  requirePermission,
+  isHrAdminRole,
+} from "@/lib/auth/rbac";
 import {
   LeaveType,
   ApprovalStatus,
@@ -534,10 +539,7 @@ export async function reviewLeaveAsTLAction(
 
     const isAuthorized =
       request.teamLeaderId === employee.id ||
-      employee.systemRole === SystemRole.SUPER_ADMIN ||
-      employee.systemRole === SystemRole.HR_ADMIN ||
-      user.role === Role.Admin ||
-      user.role === Role.HRMS;
+      isHrAdminRole(user);
 
     if (!isAuthorized) {
       return { success: false, error: "You are not authorized to review this request as Team Leader." };
@@ -1203,7 +1205,7 @@ export async function cancelMyLeaveRequestAction(
     if (!perm.allowed) return { success: false, error: perm.error };
 
     const employee = await resolveCurrentEmployee();
-    const isHR = user.role === Role.Admin || user.role === Role.HRMS;
+    const isHR = isHrAdminRole(user);
 
     const request = await db.leaveRequest.findUnique({
       where: { id: requestId },

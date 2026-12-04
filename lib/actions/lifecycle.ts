@@ -27,10 +27,10 @@ export async function getChecklistsAction(employeeId?: string): Promise<ActionRe
     const scope = await getScopeFilter(user, "hrms");
 
     const where: any = {};
-    if (employeeId) {
-      where.employeeId = employeeId;
-    } else if (!scope.isHrAdmin && !scope.isSuperAdmin) {
+    if (!scope.isHrAdmin && !scope.isSuperAdmin) {
       where.employeeId = user.id;
+    } else if (employeeId) {
+      where.employeeId = employeeId;
     }
 
     const checklists = await db.employeeChecklist.findMany({

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
-import { Role } from "@prisma/client";
+import { isHrAdminRole, isItDepartment } from "@/lib/auth/rbac";
 import ClockWidget from "@/components/attendance/ClockWidget";
 import EmployeesOnBreakPanel from "@/components/attendance/EmployeesOnBreakPanel";
 import AttendanceReportView from "@/components/attendance/AttendanceReportView";
@@ -28,16 +28,12 @@ export default async function HRMSAttendancePage() {
   }
 
   // Check whether user has organizational HR admin access or self-service access
-  const isHrAdmin =
-    user.role === Role.Admin ||
-    user.role === Role.HRMS ||
-    user.systemRole === "SUPER_ADMIN" ||
-    user.systemRole === "ADMIN" ||
-    user.systemRole === "HR_ADMIN" ||
-    (user.systemRole === "HOD" && (user.department || "").toLowerCase().includes("hr"));
+  const isHrAdmin = isHrAdminRole(user);
 
-  const isTL = user.systemRole === "TEAM_LEADER" || user.systemRole === "HOD";
-  const isSelfService = !isHrAdmin && user.systemRole !== "HOD" && user.systemRole !== "TEAM_LEADER";
+  const isTL =
+    (user.systemRole === "TEAM_LEADER" && !isItDepartment(user.department)) ||
+    user.systemRole === "HOD";
+  const isSelfService = !isHrAdmin && !isTL;
 
   // Fetch today's personal attendance state for the user's widget
   const todayAttendanceRes = await getTodayAttendanceAction();

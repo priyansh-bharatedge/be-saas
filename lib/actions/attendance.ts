@@ -1701,11 +1701,17 @@ export async function getAttendanceReportAction(
           },
         },
       }),
-      // Query today's status distribution across ACTIVE staff (Active + In Meeting + On Break + Idle + Clocked Out === Total Staff)
+      // Query today's status distribution across ACTIVE staff within the viewer's RBAC scope
+      // (Active + In Meeting + On Break + Idle + Clocked Out === totalStaffCount)
       db.attendance.findMany({
         where: {
           date: getNormalizedDate(),
-          employee: { status: "ACTIVE" },
+          employee: {
+            status: "ACTIVE",
+            ...(!scope.canViewAll && scope.allowedEmployeeIds
+              ? { id: { in: scope.allowedEmployeeIds } }
+              : {}),
+          },
         },
         select: {
           currentStatus: true,
@@ -1721,7 +1727,14 @@ export async function getAttendanceReportAction(
           },
         },
       }),
-      db.employee.count({ where: { status: "ACTIVE" } }),
+      db.employee.count({
+        where: {
+          status: "ACTIVE",
+          ...(!scope.canViewAll && scope.allowedEmployeeIds
+            ? { id: { in: scope.allowedEmployeeIds } }
+            : {}),
+        },
+      }),
     ]);
 
     const reportNow = new Date();
