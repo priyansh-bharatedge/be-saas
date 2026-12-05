@@ -483,6 +483,11 @@ export function validateFunnelRowAgainstColumns(
   for (const col of columns) {
     if (enforcedKeys && !enforcedKeys.has(col.key)) continue;
 
+    // When bdmEmail is excluded (e.g., single-row edits where owner doesn't change), skip validating it
+    if (col.key === "bdmEmail" && !requireBdmEmail) {
+      continue;
+    }
+
     // Hidden columns are skipped unless bdmEmail (routing) or status (core workflow)
     if (
       !col.isVisible &&
