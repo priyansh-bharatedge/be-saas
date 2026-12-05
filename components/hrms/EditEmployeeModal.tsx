@@ -63,6 +63,7 @@ export default function EditEmployeeModal({
   const [designation, setDesignation] = useState("");
   const [workEmail, setWorkEmail] = useState("");
   const [systemRole, setSystemRole] = useState<SystemRole>(SystemRole.TEAM_MEMBER);
+  const [branchManagerId, setBranchManagerId] = useState("");
   const [teamLeaderId, setTeamLeaderId] = useState("");
   const [reportingManagerId, setReportingManagerId] = useState("");
   const [monthlyTarget, setMonthlyTarget] = useState<number | "">("");
@@ -98,6 +99,7 @@ export default function EditEmployeeModal({
       setDesignation(employee.designation || "");
       setWorkEmail(employee.workEmail || "");
       setSystemRole(employee.systemRole || SystemRole.TEAM_MEMBER);
+      setBranchManagerId(employee.branchManagerId || "");
       setTeamLeaderId(employee.teamLeaderId || "");
       setReportingManagerId(employee.reportingManagerId || "");
       setMonthlyTarget(employee.monthlyTarget ?? "");
@@ -193,6 +195,7 @@ export default function EditEmployeeModal({
         branch: branch || standardizeBranchLabel(employee?.branch),
         systemRole,
         monthlyTarget: monthlyTarget !== "" ? Number(monthlyTarget) : undefined,
+        branchManagerId: branchManagerId || undefined,
         teamLeaderId: teamLeaderId || undefined,
         reportingManagerId: reportingManagerId || undefined,
 
@@ -464,6 +467,7 @@ export default function EditEmployeeModal({
                 >
                   <option value={SystemRole.TEAM_MEMBER}>TEAM_MEMBER</option>
                   <option value={SystemRole.TEAM_LEADER}>TEAM_LEADER</option>
+                  <option value={SystemRole.BRANCH_MANAGER}>BRANCH_MANAGER (Branch Manager)</option>
                   <option value={SystemRole.HOD}>HOD</option>
                   <option value={SystemRole.HR_ADMIN}>HR_ADMIN</option>
                   <option value={SystemRole.ADMIN}>ADMIN</option>
@@ -482,12 +486,46 @@ export default function EditEmployeeModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <Label className="text-xs font-semibold text-slate-700">Branch Manager</Label>
+                <select
+                  value={branchManagerId}
+                  onChange={(e) => setBranchManagerId(e.target.value)}
+                  disabled={isLockedSelfMode}
+                  className="mt-1 w-full h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                >
+                  <option value="">None / Self</option>
+                  {leaders
+                    .filter(
+                      (l) =>
+                        l.id !== employee?.id &&
+                        (l.systemRole === SystemRole.BRANCH_MANAGER ||
+                          l.systemRole === SystemRole.HOD ||
+                          l.systemRole === SystemRole.ADMIN ||
+                          l.systemRole === SystemRole.SUPER_ADMIN)
+                    )
+                    .map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.firstName} {l.lastName} ({l.designation || l.systemRole})
+                      </option>
+                    ))}
+                </select>
+              </div>
               <div>
                 <Label className="text-xs font-semibold text-slate-700">Team Leader</Label>
                 <select
                   value={teamLeaderId}
-                  onChange={(e) => setTeamLeaderId(e.target.value)}
+                  onChange={(e) => {
+                    const nextTlId = e.target.value;
+                    setTeamLeaderId(nextTlId);
+                    if (nextTlId) {
+                      const matchedTl = leaders.find((l) => l.id === nextTlId);
+                      if (matchedTl?.branchManagerId) {
+                        setBranchManagerId(matchedTl.branchManagerId);
+                      }
+                    }
+                  }}
                   disabled={isLockedSelfMode}
                   className="mt-1 w-full h-9 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 >

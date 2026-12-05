@@ -2,7 +2,7 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { isSuperAdminUser } from "@/lib/auth/role-utils";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
 import {
   Role,
   SystemRole,
@@ -219,6 +219,35 @@ export interface BentoTLData {
   departmentTelemetry?: EmployeeDepartmentTelemetry;
 }
 
+export interface BentoBMData {
+  id: string;
+  employeeId: string;
+  name: string;
+  email: string;
+  avatarUrl?: string | null;
+  designation: string;
+  department: string;
+  branch: string;
+  systemRole: string;
+  hodId: string;
+  teamBookedRevenue: number;
+  teamBookedRevenueExclGst?: number;
+  teamReceivedRevenue: number;
+  teamReceivedRevenueExclGst?: number;
+  teamPendingReceivables: number;
+  teamPendingReceivablesExclGst?: number;
+  teamTargetAmount: number;
+  teamAttainmentRate: number;
+  teamActiveStaffCount: number;
+  teamTotalStaffCount: number;
+  teamDealsClosedCount: number;
+  teamTotalDealsCount: number;
+  attendanceStatus: "ACTIVE" | "MEETING_MODE" | "ON_BREAK" | "IDLE" | "CLOCKED_OUT" | "ON_LEAVE" | "ABSENT";
+  isOnline: boolean;
+  teamLeaders: BentoTLData[];
+  directMembers: BentoTMData[];
+}
+
 export interface BentoHODData {
   id: string;
   employeeId: string;
@@ -258,6 +287,7 @@ export interface BentoHODData {
   details: BentoAccordionDetails;
   isSyntheticDeptNode?: boolean;
   subordinateCount?: number;
+  branchManagers?: BentoBMData[];
   teamLeaders: BentoTLData[];
   directMembers?: BentoTMData[];
   unassignedMembers?: BentoTMData[];
@@ -424,7 +454,7 @@ export interface SuperAdminBentoData {
     branchId: string;
     hodId?: string;
     tlId?: string;
-    tier: "HOD" | "TL" | "TM";
+    tier: "HOD" | "BM" | "TL" | "TM";
     avatarUrl?: string | null;
   }>;
   funnel3D: BentoFunnelStage[];
@@ -449,9 +479,9 @@ export async function getSuperAdminBentoData(params?: {
     throw new Error("Unauthorized: Super Admin access required.");
   }
 
-  const isSuperAdmin = isSuperAdminUser(user);
-  if (!isSuperAdmin) {
-    throw new Error("Forbidden: Super Admin access required.");
+  const access = await hasDashboardAccess(user, "super_admin_command");
+  if (!access.allowed) {
+    throw new Error("Forbidden: Executive Command dashboard access required.");
   }
 
   const bounds = await resolveDateFilter(
@@ -525,6 +555,7 @@ export async function getSuperAdminBentoData(params?: {
         systemRole: true,
         status: true,
         monthlyTarget: true,
+        branchManagerId: true,
         teamLeaderId: true,
         reportingManagerId: true,
         employmentType: true,
@@ -1357,8 +1388,9 @@ export async function getSuperAdminBentoData(params?: {
       const hodBranchLabel = hodEmp?.branch || hodOrg.branch || branchFallbackLabel;
       const hodDept = hodOrg.department;
 
-      // Build nested TL nodes for this HOD
-      const tlNodeList: BentoTLData[] = hodOrg.teamLeaders.map((tlOrg) => {
+      const buildTlNode = (
+        tlOrg: (typeof orgHods)[number]["teamLeaders"][number]
+      ): BentoTLData => {
         const tl = tlOrg.employee;
         const tlBranchLabel = tl.branch || hodBranchLabel;
         const s = empSalesMap.get(tl.id) || {
@@ -1547,7 +1579,101 @@ export async function getSuperAdminBentoData(params?: {
             totalPresentToday: totalPresentAcrossOrg,
           }),
         };
+      };
+
+      // Build nested Branch Manager nodes (tier between HOD and TL)
+      const branchManagerNodes: BentoBMData[] = (hodOrg.branchManagers || []).map((bmOrg) => {
+        const bm = bmOrg.employee;
+        const bmBranchLabel = bm.branch || hodBranchLabel;
+        const bmSales = empSalesMap.get(bm.id) || {
+          bookedRevenue: 0,
+          bookedRevenueExclGst: 0,
+          receivedRevenue: 0,
+          receivedRevenueExclGst: 0,
+          pendingReceivables: 0,
+          pendingReceivablesExclGst: 0,
+          dealsClosedCount: 0,
+          totalDealsCount: 0,
+          deals: [],
+        };
+        const bmAtt = attendanceTodayMap.get(bm.id) || {
+          status: bm.isOnline ? "ACTIVE" : "CLOCKED_OUT",
+          hours: bm.isOnline ? 7.5 : 0,
+        };
+        const bmPersonalTarget = computeEmployeePeriodTarget(
+          bm.id,
+          bm.monthlyTarget,
+          monthsInRange,
+          salesTargetMap
+        );
+        const bmTls = bmOrg.teamLeaders.map(buildTlNode);
+        const bmDirects = bmOrg.directMembers.map((m) => buildTmNode(m, bm.id));
+
+        let bmBooked = bmSales.bookedRevenue;
+        let bmBookedExcl = bmSales.bookedRevenueExclGst;
+        let bmReceived = bmSales.receivedRevenue;
+        let bmReceivedExcl = bmSales.receivedRevenueExclGst;
+        let bmPending = bmSales.pendingReceivables;
+        let bmPendingExcl = bmSales.pendingReceivablesExclGst;
+        let bmTarget = bmPersonalTarget;
+        let bmClosed = bmSales.dealsClosedCount;
+        let bmTotal = bmSales.totalDealsCount;
+
+        for (const tl of bmTls) {
+          bmBooked += tl.teamBookedRevenue;
+          bmBookedExcl += tl.teamBookedRevenueExclGst || Math.round(tl.teamBookedRevenue / 1.18);
+          bmReceived += tl.teamReceivedRevenue;
+          bmReceivedExcl += tl.teamReceivedRevenueExclGst || Math.round(tl.teamReceivedRevenue / 1.18);
+          bmPending += tl.teamPendingReceivables;
+          bmPendingExcl += tl.teamPendingReceivablesExclGst || Math.round(tl.teamPendingReceivables / 1.18);
+          bmTarget += tl.teamTargetAmount;
+          bmClosed += tl.teamDealsClosedCount;
+          bmTotal += tl.teamTotalDealsCount;
+        }
+        for (const tm of bmDirects) {
+          bmBooked += tm.bookedRevenue;
+          bmBookedExcl += tm.bookedRevenueExclGst || Math.round(tm.bookedRevenue / 1.18);
+          bmReceived += tm.receivedRevenue;
+          bmReceivedExcl += tm.receivedRevenueExclGst || Math.round(tm.receivedRevenue / 1.18);
+          bmPending += tm.pendingReceivables;
+          bmPendingExcl += tm.pendingReceivablesExclGst || Math.round(tm.pendingReceivables / 1.18);
+          bmTarget += tm.targetAmount;
+          bmClosed += tm.dealsClosedCount;
+          bmTotal += tm.totalDealsCount;
+        }
+
+        return {
+          id: bm.id,
+          employeeId: bm.employeeId,
+          name: `${bm.firstName} ${bm.lastName}`.trim(),
+          email: bm.workEmail,
+          avatarUrl: bm.avatarUrl,
+          designation: bm.designation || "Branch Manager",
+          department: bmOrg.department,
+          branch: bmBranchLabel,
+          systemRole: bm.systemRole,
+          hodId: hodOrg.id,
+          teamBookedRevenue: Math.round(bmBooked),
+          teamBookedRevenueExclGst: Math.round(bmBookedExcl),
+          teamReceivedRevenue: Math.round(bmReceived),
+          teamReceivedRevenueExclGst: Math.round(bmReceivedExcl),
+          teamPendingReceivables: Math.round(bmPending),
+          teamPendingReceivablesExclGst: Math.round(bmPendingExcl),
+          teamTargetAmount: Math.round(bmTarget),
+          teamAttainmentRate: bmTarget > 0 ? Math.round((bmBooked / bmTarget) * 100) : 0,
+          teamActiveStaffCount: bmOrg.onlineCount,
+          teamTotalStaffCount: bmOrg.totalStaffCount,
+          teamDealsClosedCount: Math.round(bmClosed * 10) / 10,
+          teamTotalDealsCount: Math.round(bmTotal * 10) / 10,
+          attendanceStatus: bmAtt.status,
+          isOnline: isEmpOnline(bm),
+          teamLeaders: bmTls,
+          directMembers: bmDirects,
+        };
       });
+
+      // Build nested TL nodes reporting directly to this HOD
+      const tlNodeList: BentoTLData[] = hodOrg.teamLeaders.map(buildTlNode);
 
       const directMembers = hodOrg.directMembers.map((m) => buildTmNode(m, hodOrg.id));
       const unassignedMembers = hodOrg.unassignedMembers.map((m) =>
@@ -1665,6 +1791,50 @@ export async function getSuperAdminBentoData(params?: {
         });
       }
 
+      for (const bm of branchManagerNodes) {
+        if (!fullRoster.some((r) => r.id === bm.id)) {
+          fullRoster.push({
+            id: bm.id,
+            employeeId: bm.employeeId,
+            name: bm.name,
+            designation: bm.designation,
+            branch: bm.branch,
+            tier: "TL",
+            attendanceStatus: bm.attendanceStatus,
+            isOnline: bm.isOnline,
+            bookedRevenue: bm.teamBookedRevenue,
+            targetAmount: bm.teamTargetAmount,
+            attainmentRate: bm.teamAttainmentRate,
+            avatarUrl: bm.avatarUrl,
+          });
+        }
+        for (const tl of bm.teamLeaders) {
+          for (const member of tl.subordinateRoster) {
+            if (!fullRoster.some((r) => r.id === member.id)) {
+              fullRoster.push(member);
+            }
+          }
+        }
+        for (const dm of bm.directMembers) {
+          if (!fullRoster.some((r) => r.id === dm.id)) {
+            fullRoster.push({
+              id: dm.id,
+              employeeId: dm.employeeId,
+              name: dm.name,
+              designation: dm.designation,
+              branch: dm.branch,
+              tier: "TM",
+              attendanceStatus: dm.attendanceStatus,
+              isOnline: dm.isOnline,
+              bookedRevenue: dm.bookedRevenue,
+              targetAmount: dm.targetAmount,
+              attainmentRate: dm.attainmentRate,
+              avatarUrl: dm.avatarUrl,
+            });
+          }
+        }
+      }
+
       for (const tl of tlNodeList) {
         for (const member of tl.subordinateRoster) {
           if (!fullRoster.some((r) => r.id === member.id)) {
@@ -1698,9 +1868,10 @@ export async function getSuperAdminBentoData(params?: {
       const hodRecentDeals =
         hodSales.deals.length > 0
           ? hodSales.deals
-          : tlNodeList
-              .flatMap((tl) => tl.recentDeals)
-              .slice(0, 8);
+          : [
+              ...branchManagerNodes.flatMap((bm) => bm.teamLeaders.flatMap((tl) => tl.recentDeals)),
+              ...tlNodeList.flatMap((tl) => tl.recentDeals),
+            ].slice(0, 8);
 
       const hodNode: BentoHODData = {
         id: hodOrg.id,
@@ -1755,6 +1926,7 @@ export async function getSuperAdminBentoData(params?: {
           monthlyTarget: Math.round(hodPersonalTarget),
           commissionSplit: "Standard 50/50 Partner Commission Split Active",
         },
+        branchManagers: branchManagerNodes,
         teamLeaders: tlNodeList,
         directMembers,
         unassignedMembers,
@@ -1939,6 +2111,78 @@ export async function getSuperAdminBentoData(params?: {
           tier: "HOD",
           avatarUrl: h.avatarUrl,
         });
+      }
+
+      for (const bm of h.branchManagers || []) {
+        if (!allEmployeesLookup.some((x) => x.id === bm.id)) {
+          allEmployeesLookup.push({
+            id: bm.id,
+            employeeId: bm.employeeId,
+            name: bm.name,
+            designation: bm.designation,
+            department: normalizeDepartmentLabel(bm.department),
+            branch: branchDef.name,
+            systemRole: bm.systemRole,
+            branchId: branchDef.id,
+            hodId: h.id,
+            tlId: bm.id,
+            tier: "BM",
+            avatarUrl: bm.avatarUrl,
+          });
+        }
+        for (const tl of bm.teamLeaders) {
+          if (!allEmployeesLookup.some((x) => x.id === tl.id)) {
+            allEmployeesLookup.push({
+              id: tl.id,
+              employeeId: tl.employeeId,
+              name: tl.name,
+              designation: tl.designation,
+              department: normalizeDepartmentLabel(tl.department),
+              branch: branchDef.name,
+              systemRole: tl.systemRole,
+              branchId: branchDef.id,
+              hodId: h.id,
+              tlId: tl.id,
+              tier: "TL",
+              avatarUrl: tl.avatarUrl,
+            });
+          }
+          for (const tm of tl.teamMembers) {
+            if (!allEmployeesLookup.some((x) => x.id === tm.id)) {
+              allEmployeesLookup.push({
+                id: tm.id,
+                employeeId: tm.employeeId,
+                name: tm.name,
+                designation: tm.designation,
+                department: normalizeDepartmentLabel(tm.department),
+                branch: branchDef.name,
+                systemRole: tm.systemRole,
+                branchId: branchDef.id,
+                hodId: h.id,
+                tlId: tl.id,
+                tier: "TM",
+                avatarUrl: tm.avatarUrl,
+              });
+            }
+          }
+        }
+        for (const tm of bm.directMembers) {
+          if (!allEmployeesLookup.some((x) => x.id === tm.id)) {
+            allEmployeesLookup.push({
+              id: tm.id,
+              employeeId: tm.employeeId,
+              name: tm.name,
+              designation: tm.designation,
+              department: normalizeDepartmentLabel(tm.department),
+              branch: branchDef.name,
+              systemRole: tm.systemRole,
+              branchId: branchDef.id,
+              hodId: h.id,
+              tier: "TM",
+              avatarUrl: tm.avatarUrl,
+            });
+          }
+        }
       }
 
       for (const tl of h.teamLeaders) {

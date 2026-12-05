@@ -12,6 +12,7 @@ export const LanguageEnum = z.enum(["Hindi", "English", "Gujarati"]);
 export const SystemRoleEnum = z.enum([
   "TEAM_MEMBER",
   "TEAM_LEADER",
+  "BRANCH_MANAGER",
   "HOD",
   "HR_ADMIN",
   "ADMIN",
@@ -86,6 +87,7 @@ export const step4DepartmentSchema = z.object({
   totalExperience: z.string().trim().optional(),
   branch: z.string().trim().optional().default("Ahmedabad (Head Office)"),
   systemRole: SystemRoleEnum.optional().default("TEAM_MEMBER"),
+  branchManagerId: z.string().optional().nullable(),
   teamLeaderId: z.string().optional().nullable(),
   reportingManagerId: z.string().optional().nullable(),
   monthlyTarget: z.coerce.number().optional().nullable(),

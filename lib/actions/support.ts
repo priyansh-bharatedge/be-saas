@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter, requirePermission } from "@/lib/auth/rbac";
+import { getScopeFilter, requireDashboardAccess, requirePermission } from "@/lib/auth/rbac";
 import { resolveAuthorizedViewAsUser } from "@/lib/auth/view-as";
 import {
   ticketCreateSchema,
@@ -430,6 +430,9 @@ export async function getQualityAuditDashboardAction() {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized. Please log in." };
+
+    const perm = await requireDashboardAccess(user, "support_quality");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const [totalTickets, auditedTicketsCount, auditLogs, escalatedLogs] = await Promise.all([
       db.ticket.count(),

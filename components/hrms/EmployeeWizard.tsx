@@ -48,6 +48,9 @@ interface LeaderOption {
   lastName: string;
   department: string;
   designation: string;
+  branch?: string | null;
+  systemRole?: string;
+  branchManagerId?: string | null;
 }
 
 interface EmployeeWizardProps {
@@ -105,6 +108,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
       totalExperience: "2 Years",
       branch: "Ahmedabad (Head Office)",
       systemRole: "TEAM_MEMBER",
+      branchManagerId: "",
       teamLeaderId: "",
       reportingManagerId: "",
       monthlyTarget: undefined,
@@ -913,6 +917,7 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                     >
                       <option value="TEAM_MEMBER">Team Member</option>
                       <option value="TEAM_LEADER">Team Leader</option>
+                      <option value="BRANCH_MANAGER">Branch Manager</option>
                       <option value="HOD">Head of Dept (HOD)</option>
                       <option value="HR_ADMIN">HR Admin</option>
                       <option value="ADMIN">Admin</option>
@@ -952,13 +957,50 @@ export function EmployeeWizard({ leaders = [] }: EmployeeWizardProps) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Branch Manager (Optional)
+                    </label>
+                    <select
+                      {...register("branchManagerId")}
+                      className="w-full px-4 py-2.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 text-xs text-slate-900 focus:bg-white focus:border-[#F0944D] focus:ring-2 focus:ring-[#F0944D]/20 transition-all outline-none"
+                    >
+                      <option value="">None / Self</option>
+                      {leaders
+                        .filter(
+                          (lead) =>
+                            lead.systemRole === "BRANCH_MANAGER" ||
+                            lead.systemRole === "HOD" ||
+                            lead.systemRole === "ADMIN" ||
+                            lead.systemRole === "SUPER_ADMIN"
+                        )
+                        .map((lead) => (
+                          <option key={lead.id} value={lead.id}>
+                            {lead.firstName} {lead.lastName} ({lead.designation || lead.systemRole})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Team Leader (Optional)
                     </label>
                     <select
-                      {...register("teamLeaderId")}
+                      {...register("teamLeaderId", {
+                        onChange: (e) => {
+                          const nextTlId = e.target.value;
+                          if (nextTlId) {
+                            const matchedTl = leaders.find((l) => l.id === nextTlId);
+                            if (matchedTl?.branchManagerId) {
+                              setValue("branchManagerId", matchedTl.branchManagerId, {
+                                shouldDirty: true,
+                              });
+                            }
+                          }
+                        },
+                      })}
                       className="w-full px-4 py-2.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 text-xs text-slate-900 focus:bg-white focus:border-[#F0944D] focus:ring-2 focus:ring-[#F0944D]/20 transition-all outline-none"
                     >
                       <option value="">None / Self-Managed</option>

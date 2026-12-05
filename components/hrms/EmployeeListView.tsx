@@ -77,6 +77,8 @@ interface EmployeeRecord {
   status: EmployeeStatus;
   isPasswordSet?: boolean;
   visiblePassword?: string | null;
+  branchManagerId?: string | null;
+  branchManager?: { id: string; firstName: string; lastName: string; employeeId: string } | null;
   teamLeader?: { id: string; firstName: string; lastName: string; employeeId: string } | null;
   reportingManager?: { id: string; firstName: string; lastName: string; employeeId: string } | null;
 }
@@ -98,6 +100,7 @@ const ROLES = [
   { label: "Super Admin", value: "SUPER_ADMIN" },
   { label: "Admin", value: "ADMIN" },
   { label: "HOD", value: "HOD" },
+  { label: "Branch Manager", value: "BRANCH_MANAGER" },
   { label: "HR Admin", value: "HR_ADMIN" },
   { label: "Team Leader", value: "TEAM_LEADER" },
   { label: "Team Member", value: "TEAM_MEMBER" },

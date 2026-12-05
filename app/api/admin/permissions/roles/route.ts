@@ -14,7 +14,7 @@ import { isSuperAdminUser } from "@/lib/auth/role-utils";
 export const dynamic = "force-dynamic";
 
 const roleOverrideItemSchema = z.object({
-  product: z.enum(["CRM", "HRMS", "SUPPORT", "CHAT"]),
+  product: z.enum(["CRM", "HRMS", "SUPPORT", "CHAT", "DASHBOARDS"]),
   moduleKey: z.string().min(1),
   canView: z.boolean(),
   canCreate: z.boolean(),
@@ -72,6 +72,8 @@ export async function GET(req: NextRequest) {
         moduleKey: mod.moduleKey,
         label: mod.label,
         description: mod.description,
+        href: mod.href,
+        routeBadge: mod.routeBadge,
         isOverridden: Boolean(ov),
         defaultState,
         effective: ov

@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
-import { requirePermission } from "@/lib/auth/permissions";
+import { requireDashboardAccess, requirePermission } from "@/lib/auth/permissions";
 import { resolveAuthorizedViewAsUser } from "@/lib/auth/view-as";
 import {
   salesTargetSchema,
@@ -147,7 +147,7 @@ export async function getDashboardDataAction(params?: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const perm = await requirePermission(user, "CRM", "dashboard", "canView");
+    const perm = await requireDashboardAccess(user, "crm_department");
     if (!perm.allowed) return { success: false, error: perm.error };
 
     const viewAsContext = await resolveAuthorizedViewAsUser(user, params?.viewAsUserId);

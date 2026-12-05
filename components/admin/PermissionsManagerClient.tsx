@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { PermissionDataScope, SystemRole } from "@prisma/client";
 import {
   ShieldCheck,
@@ -14,6 +14,10 @@ import {
   CheckCircle2,
   AlertTriangle,
   Sparkles,
+  LayoutDashboard,
+  ChevronDown,
+  X,
+  UserCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +31,8 @@ interface MatrixRow {
   moduleKey: string;
   label: string;
   description: string;
+  href?: string;
+  routeBadge?: string;
   isOverridden: boolean;
   defaultState: ModulePermissionState;
   effective: ModulePermissionState;
@@ -50,6 +56,8 @@ interface UserResolvedRow {
   moduleKey: string;
   label: string;
   description: string;
+  href?: string;
+  routeBadge?: string;
   source: "SUPER_ADMIN" | "USER_OVERRIDE" | "ROLE_OVERRIDE" | "DEFAULT";
   defaultState: ModulePermissionState;
   canView: boolean;
@@ -78,6 +86,7 @@ interface AuditLogEntry {
 const ROLE_OPTIONS: Array<{ value: SystemRole; label: string }> = [
   { value: SystemRole.TEAM_MEMBER, label: "Team Member (Individual Contributor)" },
   { value: SystemRole.TEAM_LEADER, label: "Team Leader (TL)" },
+  { value: SystemRole.BRANCH_MANAGER, label: "Branch Manager (BM)" },
   { value: SystemRole.HOD, label: "Head of Department (HOD)" },
   { value: SystemRole.HR_ADMIN, label: "HR Admin" },
   { value: SystemRole.ADMIN, label: "Admin (Executive Operations)" },
@@ -105,15 +114,39 @@ export function PermissionsManagerClient() {
   const [loadingRoles, setLoadingRoles] = useState(false);
   const [savingRoles, setSavingRoles] = useState(false);
 
-  // User tab state
+  // User tab & Particular Person dropdown state
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
+  const [allEmployeesDirectory, setAllEmployeesDirectory] = useState<EmployeeOption[]>([]);
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeOption | null>(null);
   const [userRows, setUserRows] = useState<UserResolvedRow[]>([]);
   const [dirtyUserKeys, setDirtyUserKeys] = useState<Set<string>>(new Set());
   const [notifyEmployee, setNotifyEmployee] = useState(true);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [savingUsers, setSavingUsers] = useState(false);
+
+  // Top Particular Person searchable picker state
+  const [personDropdownOpen, setPersonDropdownOpen] = useState(false);
+  const [personSearchQuery, setPersonSearchQuery] = useState("");
+  const personDropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!personDropdownOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (personDropdownRef.current && !personDropdownRef.current.contains(e.target as Node)) {
+        setPersonDropdownOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPersonDropdownOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [personDropdownOpen]);
 
   // Audit tab state
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -155,12 +188,20 @@ export function PermissionsManagerClient() {
       const res = await fetch(`/api/admin/permissions/users${qs}`, { cache: "no-store" });
       const json = await res.json();
       if (res.ok) {
-        setEmployees(json.employees || []);
+        const list = json.employees || [];
+        setEmployees(list);
+        if (!query) {
+          setAllEmployeesDirectory(list);
+        }
       }
     } catch {
       // Ignore transient load failures
     }
   }, []);
+
+  useEffect(() => {
+    loadEmployeeDirectory("");
+  }, [loadEmployeeDirectory]);
 
   useEffect(() => {
     if (activeTab === "users") {
@@ -443,6 +484,175 @@ export function PermissionsManagerClient() {
     (r) => productFilter === "ALL" || r.product === productFilter
   );
 
+  const isDashboardsFilter = productFilter === "DASHBOARDS";
+  const visibleActionColumns = isDashboardsFilter
+    ? ACTION_COLUMNS.filter((c) => c.key === "canView")
+    : ACTION_COLUMNS;
+
+  const personDropdownEmployees = allEmployeesDirectory.filter((emp) => {
+    const q = personSearchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const fullName = `${emp.firstName} ${emp.lastName}`.toLowerCase();
+    return (
+      fullName.includes(q) ||
+      emp.employeeId.toLowerCase().includes(q) ||
+      emp.workEmail.toLowerCase().includes(q) ||
+      emp.department.toLowerCase().includes(q) ||
+      emp.branch.toLowerCase().includes(q) ||
+      emp.systemRole.toLowerCase().includes(q)
+    );
+  });
+
+  const handleSelectParticularPerson = (emp: EmployeeOption | null) => {
+    setPersonDropdownOpen(false);
+    setPersonSearchQuery("");
+    if (!emp) {
+      setSelectedEmployee(null);
+      setUserRows([]);
+      setDirtyUserKeys(new Set());
+      return;
+    }
+    setSelectedEmployee(emp);
+    loadSelectedEmployeePermissions(emp.id);
+  };
+
+  const renderUserOverrideTable = () => {
+    if (loadingUsers) {
+      return (
+        <div className="py-12 text-center text-xs text-slate-400 font-mono">
+          Resolving effective permissions...
+        </div>
+      );
+    }
+
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-separate border-spacing-0 text-xs">
+          <thead>
+            <tr className="bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
+              <th className="py-2.5 px-3 rounded-l-xl font-semibold">
+                {isDashboardsFilter ? "Dashboard" : "Module"}
+              </th>
+              <th className="py-2.5 px-2.5 font-semibold">Source</th>
+              {visibleActionColumns.map((col) => (
+                <th key={col.key} className="py-2.5 px-2 font-semibold text-center">
+                  {isDashboardsFilter && col.key === "canView"
+                    ? "View / Access"
+                    : col.label}
+                </th>
+              ))}
+              <th className="py-2.5 px-2.5 font-semibold">
+                {isDashboardsFilter ? "Data Scope" : "Scope"}
+              </th>
+              <th className="py-2.5 px-2.5 rounded-r-xl font-semibold text-right">Reset</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredUserRows.map((row) => {
+              const key = `${row.product}:${row.moduleKey}`;
+              const isDirty = dirtyUserKeys.has(key);
+              const isDashRow = row.product === "DASHBOARDS";
+              return (
+                <tr
+                  key={key}
+                  className={
+                    isDirty
+                      ? "bg-amber-50/50 dark:bg-amber-950/20"
+                      : "hover:bg-white/60 dark:hover:bg-slate-800/40"
+                  }
+                >
+                  <td className="py-2.5 px-3 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#ACCAD5]/40 text-slate-800">
+                        {row.product}
+                      </span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {row.label}
+                      </span>
+                      {row.routeBadge && (
+                        <span className="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">
+                          {row.routeBadge}
+                        </span>
+                      )}
+                    </div>
+                    {row.description && (
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {row.description}
+                      </p>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-2.5 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
+                    {row.source === "USER_OVERRIDE" ? (
+                      <Badge className="bg-[#F0944D]/15 text-[#C66318] border-[#F0944D]/40 text-[10px]">
+                        Custom Override
+                      </Badge>
+                    ) : row.source === "ROLE_OVERRIDE" ? (
+                      <Badge className="bg-sky-50 text-sky-700 border-sky-200 text-[10px]">
+                        Inherited (Role)
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-slate-500 text-[10px]">
+                        Inherited (Default)
+                      </Badge>
+                    )}
+                  </td>
+                  {visibleActionColumns.map((col) => (
+                    <td
+                      key={col.key}
+                      className="py-2.5 px-2 border-b border-slate-100 dark:border-slate-800 text-center"
+                    >
+                      {isDashRow && col.key !== "canView" ? (
+                        <span className="text-slate-300 dark:text-slate-600">—</span>
+                      ) : (
+                        <input
+                          type="checkbox"
+                          checked={row[col.key]}
+                          onChange={() => toggleUserFlag(row.product, row.moduleKey, col.key)}
+                          className="h-4 w-4 rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      )}
+                    </td>
+                  ))}
+                  <td className="py-2.5 px-2.5 border-b border-slate-100 dark:border-slate-800">
+                    <select
+                      value={row.dataScope}
+                      onChange={(e) =>
+                        changeUserScope(
+                          row.product,
+                          row.moduleKey,
+                          e.target.value as PermissionDataScope
+                        )
+                      }
+                      className="h-7 px-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
+                    >
+                      <option value={PermissionDataScope.OWN}>OWN</option>
+                      <option value={PermissionDataScope.TEAM}>TEAM</option>
+                      <option value={PermissionDataScope.BRANCH}>BRANCH</option>
+                      <option value={PermissionDataScope.DEPARTMENT}>DEPARTMENT</option>
+                      <option value={PermissionDataScope.ALL}>ALL</option>
+                    </select>
+                  </td>
+                  <td className="py-2.5 px-2.5 border-b border-slate-100 dark:border-slate-800 text-right">
+                    {row.source === "USER_OVERRIDE" && (
+                      <button
+                        type="button"
+                        onClick={() => handleResetUserOverride(row.product, row.moduleKey)}
+                        title="Revert to inherited role default"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -462,7 +672,7 @@ export function PermissionsManagerClient() {
                 </Badge>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-2xl">
-                Dynamically configure role-level defaults and individual user overrides across CRM, HRMS, Support Desk, and Team Chat.
+                Dynamically configure role-level defaults and individual user overrides across CRM, HRMS, Support Desk, Team Chat, and System Dashboards.
                 Precedence: Super Admin → User Override → Role Override → Default Matrix.
               </p>
             </div>
@@ -521,36 +731,43 @@ export function PermissionsManagerClient() {
       {/* Product Filter Pills (Shared for Roles & Users Tabs) */}
       {activeTab !== "audit" && (
         <div className="flex flex-wrap items-center gap-2">
-          {(["ALL", "CRM", "HRMS", "SUPPORT", "CHAT"] as const).map((prod) => (
+          {(["ALL", "CRM", "HRMS", "SUPPORT", "CHAT", "DASHBOARDS"] as const).map((prod) => (
             <button
               key={prod}
               type="button"
               onClick={() => setProductFilter(prod)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
                 productFilter === prod
                   ? "bg-[#F0944D] text-white shadow-xs"
                   : "bg-white/75 dark:bg-slate-900/75 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 hover:bg-white"
               }`}
             >
+              {prod === "DASHBOARDS" && <LayoutDashboard className="h-3.5 w-3.5" />}
               {prod === "ALL" ? "All Modules" : prod}
             </button>
           ))}
         </div>
       )}
 
-      {/* TAB 1: ROLE-WISE MATRIX */}
+      {/* TAB 1: ROLE-WISE MATRIX & DIRECT PARTICULAR PERSON OVERRIDE */}
       {activeTab === "roles" && (
         <div className="rounded-[28px] bg-white/75 dark:bg-slate-900/75 backdrop-blur-2xl border border-white/90 dark:border-slate-800 shadow-[0_8px_30px_rgba(0,0,0,0.03)] p-6 space-y-5">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-2xl">
+          <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 flex-1">
               <div>
                 <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                   Target System Role
                 </label>
                 <select
                   value={selectedRole}
+                  disabled={Boolean(selectedEmployee)}
+                  title={
+                    selectedEmployee
+                      ? "Clear Particular Person to edit Role-Wide Defaults"
+                      : undefined
+                  }
                   onChange={(e) => setSelectedRole(e.target.value as SystemRole)}
-                  className="mt-1 w-full h-10 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  className="mt-1 w-full h-10 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {ROLE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -565,8 +782,14 @@ export function PermissionsManagerClient() {
                 </label>
                 <select
                   value={selectedDept}
+                  disabled={Boolean(selectedEmployee)}
+                  title={
+                    selectedEmployee
+                      ? "Clear Particular Person to edit Role-Wide Defaults"
+                      : undefined
+                  }
                   onChange={(e) => setSelectedDept(e.target.value)}
-                  className="mt-1 w-full h-10 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                  className="mt-1 w-full h-10 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <option value="*">All Departments (* Role-Wide Override)</option>
                   {DEPARTMENTS.map((dept) => (
@@ -576,35 +799,226 @@ export function PermissionsManagerClient() {
                   ))}
                 </select>
               </div>
+
+              {/* Searchable Particular Person / Employee Selector */}
+              <div ref={personDropdownRef} className="relative">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Particular Person (Employee)
+                </label>
+                <div className="mt-1 relative flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => setPersonDropdownOpen((o) => !o)}
+                    className={`w-full h-10 px-3 pr-9 rounded-xl border text-left text-xs font-semibold flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                      selectedEmployee
+                        ? "bg-[#FDEFE6]/80 dark:bg-slate-800 border-[#F0944D] text-slate-900 dark:text-white"
+                        : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <span className="truncate">
+                      {selectedEmployee
+                        ? `${selectedEmployee.firstName} ${selectedEmployee.lastName} (${selectedEmployee.employeeId})`
+                        : "Select Employee / Person (Role-Wide Mode)"}
+                    </span>
+                    <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  </button>
+                  {selectedEmployee && (
+                    <button
+                      type="button"
+                      title="Clear employee selection (return to Role-Wide Defaults)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleSelectParticularPerson(null);
+                      }}
+                      className="absolute right-8 p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-white/80 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {personDropdownOpen && (
+                  <div className="absolute left-0 right-0 top-full mt-1.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700 shadow-2xl p-2 z-50 space-y-2">
+                    <div className="relative">
+                      <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <Input
+                        autoFocus
+                        value={personSearchQuery}
+                        onChange={(e) => setPersonSearchQuery(e.target.value)}
+                        placeholder="Search name, ID (e.g. 291), dept, branch..."
+                        className="pl-8 h-8 rounded-xl text-xs bg-slate-50 dark:bg-slate-800"
+                      />
+                    </div>
+
+                    <div className="max-h-64 overflow-y-auto space-y-1 pr-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectParticularPerson(null)}
+                        className={`w-full text-left px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer ${
+                          !selectedEmployee
+                            ? "bg-slate-900 text-white"
+                            : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        <span>All in Role (Role-Wide Defaults)</span>
+                        {!selectedEmployee && <CheckCircle2 className="h-3.5 w-3.5" />}
+                      </button>
+
+                      {personDropdownEmployees.length === 0 ? (
+                        <p className="py-4 text-center text-[11px] text-slate-400">
+                          No matching employees found.
+                        </p>
+                      ) : (
+                        personDropdownEmployees.map((emp) => {
+                          const isCurrent = selectedEmployee?.id === emp.id;
+                          const isTargetSuperAdmin = emp.systemRole === SystemRole.SUPER_ADMIN;
+                          const overrideCount = emp._count?.permissionOverrides || 0;
+                          return (
+                            <button
+                              key={emp.id}
+                              type="button"
+                              disabled={isTargetSuperAdmin}
+                              onClick={() => handleSelectParticularPerson(emp)}
+                              className={`w-full text-left px-2.5 py-2 rounded-xl transition-colors flex items-center justify-between gap-2 ${
+                                isCurrent
+                                  ? "bg-[#FDEFE6] dark:bg-slate-800 text-slate-900 dark:text-white border border-[#F0944D]/50 cursor-pointer"
+                                  : isTargetSuperAdmin
+                                    ? "opacity-50 cursor-not-allowed text-slate-400"
+                                    : "hover:bg-slate-100/80 dark:hover:bg-slate-800 cursor-pointer"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold truncate">
+                                  {emp.firstName} {emp.lastName}{" "}
+                                  <span className="font-mono text-[10px] text-slate-500">
+                                    ({emp.employeeId})
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-500 truncate">
+                                  {emp.systemRole} • {emp.department} • {emp.branch}
+                                </div>
+                              </div>
+                              {overrideCount > 0 && (
+                                <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[#F0944D] text-white shrink-0">
+                                  {overrideCount} custom
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => handleResetRoleOverride()}
-                className="rounded-full text-xs gap-1.5 border-slate-200"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset Role to Defaults
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={savingRoles || dirtyRoleKeys.size === 0}
-                onClick={handleSaveRoleOverrides}
-                className="rounded-full text-xs gap-1.5 bg-[#F0944D] hover:bg-[#d97d38] text-white font-semibold px-5"
-              >
-                <Save className="h-3.5 w-3.5" />
-                {savingRoles
-                  ? "Saving..."
-                  : `Save Role Overrides${dirtyRoleKeys.size > 0 ? ` (${dirtyRoleKeys.size})` : ""}`}
-              </Button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {selectedEmployee ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleResetUserOverride()}
+                    className="rounded-full text-xs gap-1.5 border-slate-200"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset All User Overrides
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingUsers || dirtyUserKeys.size === 0}
+                    onClick={handleSaveUserOverrides}
+                    className="rounded-full text-xs gap-1.5 bg-[#F0944D] hover:bg-[#d97d38] text-white font-semibold px-5"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {savingUsers
+                      ? "Saving..."
+                      : `Save Overrides${dirtyUserKeys.size > 0 ? ` (${dirtyUserKeys.size})` : ""}`}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleResetRoleOverride()}
+                    className="rounded-full text-xs gap-1.5 border-slate-200"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset Role to Defaults
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingRoles || dirtyRoleKeys.size === 0}
+                    onClick={handleSaveRoleOverrides}
+                    className="rounded-full text-xs gap-1.5 bg-[#F0944D] hover:bg-[#d97d38] text-white font-semibold px-5"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    {savingRoles
+                      ? "Saving..."
+                      : `Save Role Overrides${dirtyRoleKeys.size > 0 ? ` (${dirtyRoleKeys.size})` : ""}`}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
 
-          {loadingRoles ? (
+          {/* Clear Active Editing Mode Strip */}
+          {selectedEmployee ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl bg-[#FDEFE6]/70 dark:bg-slate-800/80 border border-[#F0944D]/40 px-4 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F0944D] text-white text-[10px] font-bold">
+                  <UserCheck className="h-3 w-3" />
+                  Specific Employee Override
+                </span>
+                <span className="font-bold text-slate-900 dark:text-white">
+                  {selectedEmployee.firstName} {selectedEmployee.lastName} ({selectedEmployee.employeeId})
+                </span>
+                <span className="text-slate-600 dark:text-slate-300">
+                  {selectedEmployee.systemRole} • {selectedEmployee.department} • {selectedEmployee.branch}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifyEmployee}
+                    onChange={(e) => setNotifyEmployee(e.target.checked)}
+                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D]"
+                  />
+                  Notify in-app
+                </label>
+                <button
+                  type="button"
+                  onClick={() => handleSelectParticularPerson(null)}
+                  className="text-[11px] font-semibold text-[#C66318] dark:text-[#F0944D] hover:underline cursor-pointer"
+                >
+                  Switch Back to Role Defaults
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-100/75 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700 px-4 py-2 text-[11px] text-slate-600 dark:text-slate-300">
+              <span>
+                <strong>Mode: Role-Wide Defaults</strong> — Editing{" "}
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {ROLE_OPTIONS.find((r) => r.value === selectedRole)?.label || selectedRole}
+                </span>{" "}
+                ({selectedDept === "*" ? "All Departments" : selectedDept}). Select a{" "}
+                <strong>Particular Person</strong> above to customize individual dashboard or module overrides.
+              </span>
+            </div>
+          )}
+
+          {selectedEmployee ? (
+            renderUserOverrideTable()
+          ) : loadingRoles ? (
             <div className="py-12 text-center text-xs text-slate-400 font-mono">
               Loading role permission matrix...
             </div>
@@ -613,11 +1027,13 @@ export function PermissionsManagerClient() {
               <table className="w-full text-left border-separate border-spacing-0 text-xs">
                 <thead>
                   <tr className="bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
-                    <th className="py-3 px-4 rounded-l-xl font-semibold">Module</th>
+                    <th className="py-3 px-4 rounded-l-xl font-semibold">
+                      {isDashboardsFilter ? "Dashboard" : "Module"}
+                    </th>
                     <th className="py-3 px-3 font-semibold">Status</th>
-                    {ACTION_COLUMNS.map((col) => (
+                    {visibleActionColumns.map((col) => (
                       <th key={col.key} className="py-3 px-2.5 font-semibold text-center">
-                        {col.label}
+                        {isDashboardsFilter && col.key === "canView" ? "View / Access" : col.label}
                       </th>
                     ))}
                     <th className="py-3 px-3 font-semibold">Data Scope</th>
@@ -628,6 +1044,7 @@ export function PermissionsManagerClient() {
                   {filteredRoleRows.map((row) => {
                     const key = `${row.product}:${row.moduleKey}`;
                     const isDirty = dirtyRoleKeys.has(key);
+                    const isDashRow = row.product === "DASHBOARDS";
                     return (
                       <tr
                         key={key}
@@ -636,13 +1053,18 @@ export function PermissionsManagerClient() {
                         }`}
                       >
                         <td className="py-3 px-4 border-b border-slate-100 dark:border-slate-800">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#ACCAD5]/40 text-slate-800 dark:bg-slate-700 dark:text-slate-200">
                               {row.product}
                             </span>
                             <span className="font-semibold text-slate-900 dark:text-slate-100">
                               {row.label}
                             </span>
+                            {row.routeBadge && (
+                              <span className="px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">
+                                {row.routeBadge}
+                              </span>
+                            )}
                           </div>
                           <p className="text-[11px] text-slate-400 mt-0.5">{row.description}</p>
                         </td>
@@ -661,17 +1083,21 @@ export function PermissionsManagerClient() {
                             </Badge>
                           )}
                         </td>
-                        {ACTION_COLUMNS.map((col) => (
+                        {visibleActionColumns.map((col) => (
                           <td
                             key={col.key}
                             className="py-3 px-2.5 border-b border-slate-100 dark:border-slate-800 text-center"
                           >
-                            <input
-                              type="checkbox"
-                              checked={row.effective[col.key]}
-                              onChange={() => toggleRoleFlag(row.product, row.moduleKey, col.key)}
-                              className="h-4 w-4 rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                            />
+                            {isDashRow && col.key !== "canView" ? (
+                              <span className="text-slate-300 dark:text-slate-600">—</span>
+                            ) : (
+                              <input
+                                type="checkbox"
+                                checked={row.effective[col.key]}
+                                onChange={() => toggleRoleFlag(row.product, row.moduleKey, col.key)}
+                                className="h-4 w-4 rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                              />
+                            )}
                           </td>
                         ))}
                         <td className="py-3 px-3 border-b border-slate-100 dark:border-slate-800">
@@ -688,6 +1114,7 @@ export function PermissionsManagerClient() {
                           >
                             <option value={PermissionDataScope.OWN}>OWN</option>
                             <option value={PermissionDataScope.TEAM}>TEAM</option>
+                            <option value={PermissionDataScope.BRANCH}>BRANCH</option>
                             <option value={PermissionDataScope.DEPARTMENT}>DEPARTMENT</option>
                             <option value={PermissionDataScope.ALL}>ALL</option>
                           </select>
@@ -833,119 +1260,7 @@ export function PermissionsManagerClient() {
                   Notify employee in-app when custom permissions are saved
                 </label>
 
-                {loadingUsers ? (
-                  <div className="py-12 text-center text-xs text-slate-400 font-mono">
-                    Resolving effective permissions...
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-separate border-spacing-0 text-xs">
-                      <thead>
-                        <tr className="bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
-                          <th className="py-2.5 px-3 rounded-l-xl font-semibold">Module</th>
-                          <th className="py-2.5 px-2.5 font-semibold">Source</th>
-                          {ACTION_COLUMNS.map((col) => (
-                            <th key={col.key} className="py-2.5 px-2 font-semibold text-center">
-                              {col.label}
-                            </th>
-                          ))}
-                          <th className="py-2.5 px-2.5 font-semibold">Scope</th>
-                          <th className="py-2.5 px-2.5 rounded-r-xl font-semibold text-right">Reset</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredUserRows.map((row) => {
-                          const key = `${row.product}:${row.moduleKey}`;
-                          const isDirty = dirtyUserKeys.has(key);
-                          return (
-                            <tr
-                              key={key}
-                              className={
-                                isDirty
-                                  ? "bg-amber-50/50 dark:bg-amber-950/20"
-                                  : "hover:bg-white/60 dark:hover:bg-slate-800/40"
-                              }
-                            >
-                              <td className="py-2.5 px-3 border-b border-slate-100 dark:border-slate-800">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#ACCAD5]/40 text-slate-800">
-                                    {row.product}
-                                  </span>
-                                  <span className="font-semibold text-slate-900 dark:text-slate-100">
-                                    {row.label}
-                                  </span>
-                                </div>
-                                {row.description && (
-                                  <p className="text-[11px] text-slate-400 mt-0.5">
-                                    {row.description}
-                                  </p>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-2.5 border-b border-slate-100 dark:border-slate-800 whitespace-nowrap">
-                                {row.source === "USER_OVERRIDE" ? (
-                                  <Badge className="bg-[#F0944D]/15 text-[#C66318] border-[#F0944D]/40 text-[10px]">
-                                    Custom Override
-                                  </Badge>
-                                ) : row.source === "ROLE_OVERRIDE" ? (
-                                  <Badge className="bg-sky-50 text-sky-700 border-sky-200 text-[10px]">
-                                    Inherited (Role)
-                                  </Badge>
-                                ) : (
-                                  <Badge variant="outline" className="text-slate-500 text-[10px]">
-                                    Inherited (Default)
-                                  </Badge>
-                                )}
-                              </td>
-                              {ACTION_COLUMNS.map((col) => (
-                                <td
-                                  key={col.key}
-                                  className="py-2.5 px-2 border-b border-slate-100 dark:border-slate-800 text-center"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={row[col.key]}
-                                    onChange={() => toggleUserFlag(row.product, row.moduleKey, col.key)}
-                                    className="h-4 w-4 rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                                  />
-                                </td>
-                              ))}
-                              <td className="py-2.5 px-2.5 border-b border-slate-100 dark:border-slate-800">
-                                <select
-                                  value={row.dataScope}
-                                  onChange={(e) =>
-                                    changeUserScope(
-                                      row.product,
-                                      row.moduleKey,
-                                      e.target.value as PermissionDataScope
-                                    )
-                                  }
-                                  className="h-7 px-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
-                                >
-                                  <option value={PermissionDataScope.OWN}>OWN</option>
-                                  <option value={PermissionDataScope.TEAM}>TEAM</option>
-                                  <option value={PermissionDataScope.DEPARTMENT}>DEPARTMENT</option>
-                                  <option value={PermissionDataScope.ALL}>ALL</option>
-                                </select>
-                              </td>
-                              <td className="py-2.5 px-2.5 border-b border-slate-100 dark:border-slate-800 text-right">
-                                {row.source === "USER_OVERRIDE" && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleResetUserOverride(row.product, row.moduleKey)}
-                                    title="Revert to inherited role default"
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                                  >
-                                    <RotateCcw className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                {renderUserOverrideTable()}
               </>
             )}
           </div>

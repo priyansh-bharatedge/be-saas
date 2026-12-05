@@ -10,6 +10,8 @@ import CrmDashboardClient from "@/components/crm/dashboard/CrmDashboardClient";
 import ClockWidget from "@/components/attendance/ClockWidget";
 import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
 import { ExecutiveDateRange } from "@/lib/dashboard/revenue";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -33,6 +35,20 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
+  }
+
+  const [crmDashAccess, execDashAccess] = await Promise.all([
+    hasDashboardAccess(user, "crm_department"),
+    hasDashboardAccess(user, "super_admin_command"),
+  ]);
+
+  if (!crmDashAccess.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="CRM Department Dashboard Restricted"
+        routeBadge="/crm/dashboard"
+      />
+    );
   }
 
   const sp = await searchParams;
@@ -85,7 +101,7 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
       : null;
 
   return (
-    <PermissionGuard product="CRM" moduleKey="dashboard">
+    <PermissionGuard product="CRM" moduleKey="dashboard" dashboardKey="crm_department">
       <div className="space-y-6">
         {isInspecting && inspectedEmployee && (
           <ViewAsOversightBanner
@@ -105,7 +121,7 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
               Role- &amp; hierarchy-scoped analytics across Sales, Operations, Legal, Accounts, and Quality (IST).
             </p>
           </div>
-          {!isInspecting && (user.systemRole === "SUPER_ADMIN" || user.systemRole === "ADMIN") ? (
+          {!isInspecting && execDashAccess.allowed ? (
             <Link href="/admin">
               <Button variant="outline" size="sm" className="h-8 text-xs rounded-full">
                 Open Executive Command Center

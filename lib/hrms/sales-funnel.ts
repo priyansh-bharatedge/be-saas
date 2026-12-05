@@ -14,6 +14,8 @@ import { getIstComponents } from "@/lib/hrms/attendance-rules";
 
 export const FUNNEL_ENTRY_STATUSES = [
   "Pending",
+  "Prospect",
+  "Introduction",
   "Follow-Up",
   "Interested",
   "Proposal Sent",
@@ -200,6 +202,8 @@ export function normalizeFunnelStatusInput(raw: unknown): FunnelEntryStatus {
   if (!clean) return "Pending";
   const matched = FUNNEL_ENTRY_STATUSES.find((s) => s.toLowerCase() === clean);
   if (matched) return matched;
+  if (clean.includes("prospect")) return "Prospect";
+  if (clean.includes("intro")) return "Introduction";
   if (clean.includes("follow")) return "Follow-Up";
   if (clean.includes("not") && clean.includes("interest")) return "Not Interested";
   if (clean.includes("interest")) return "Interested";
@@ -1135,6 +1139,7 @@ export async function ensureSalesFunnelDefaultColumns(createdById?: string | nul
   });
   const existingKeys = new Set(existing.map((c) => c.key));
   const missing = DEFAULT_FUNNEL_COLUMNS.filter((c) => !existingKeys.has(c.key));
+  let changed = false;
 
   if (missing.length > 0) {
     await db.salesFunnelColumn.createMany({
@@ -1151,6 +1156,30 @@ export async function ensureSalesFunnelDefaultColumns(createdById?: string | nul
       })),
       skipDuplicates: true,
     });
+    changed = true;
+  }
+
+  // Ensure the system `status` column stays synced with Prospect & Introduction options
+  const statusCol = existing.find((c) => c.key === "status");
+  if (statusCol) {
+    const currentOpts = Array.isArray(statusCol.options)
+      ? statusCol.options.map((o) => String(o))
+      : [];
+    const hasProspect = currentOpts.includes("Prospect");
+    const hasIntroduction = currentOpts.includes("Introduction");
+    if (!hasProspect || !hasIntroduction) {
+      const baseSet = new Set<string>(FUNNEL_ENTRY_STATUSES);
+      const extraCustom = currentOpts.filter((o) => !baseSet.has(o));
+      const mergedOptions = [...FUNNEL_ENTRY_STATUSES, ...extraCustom];
+      await db.salesFunnelColumn.update({
+        where: { id: statusCol.id },
+        data: { options: mergedOptions },
+      });
+      changed = true;
+    }
+  }
+
+  if (changed) {
     return db.salesFunnelColumn.findMany({
       orderBy: { sortOrder: "asc" },
     });

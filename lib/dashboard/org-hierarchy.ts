@@ -43,6 +43,20 @@ export interface OrgTlNode<E extends OrgEmployeeInput = OrgEmployeeInput> {
   onlineCount: number;
 }
 
+export interface OrgBmNode<E extends OrgEmployeeInput = OrgEmployeeInput> {
+  employee: E;
+  department: string;
+  branchKey: CanonicalBranchKey;
+  hodId: string;
+  teamLeaders: OrgTlNode<E>[];
+  directMembers: OrgTmNode<E>[];
+  subordinateIds: string[];
+  subtreeIds: string[];
+  subordinateCount: number;
+  totalStaffCount: number;
+  onlineCount: number;
+}
+
 export interface OrgHodNode<E extends OrgEmployeeInput = OrgEmployeeInput> {
   id: string;
   isSyntheticDeptNode: boolean;
@@ -53,6 +67,7 @@ export interface OrgHodNode<E extends OrgEmployeeInput = OrgEmployeeInput> {
   branch: string;
   branchKey: CanonicalBranchKey;
   systemRole: string;
+  branchManagers: OrgBmNode<E>[];
   teamLeaders: OrgTlNode<E>[];
   directMembers: OrgTmNode<E>[];
   unassignedMembers: OrgTmNode<E>[];
@@ -230,12 +245,21 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
         return getFullName(a).localeCompare(getFullName(b));
       });
 
+    const deptBms = deptEmps
+      .filter((e) => e.systemRole === "BRANCH_MANAGER")
+      .sort((a, b) => getFullName(a).localeCompare(getFullName(b)));
+
     const deptTls = deptEmps
       .filter((e) => e.systemRole === "TEAM_LEADER")
       .sort((a, b) => getFullName(a).localeCompare(getFullName(b)));
 
     const deptTms = deptEmps
-      .filter((e) => !HEAD_ROLES.has(e.systemRole) && e.systemRole !== "TEAM_LEADER")
+      .filter(
+        (e) =>
+          !HEAD_ROLES.has(e.systemRole) &&
+          e.systemRole !== "BRANCH_MANAGER" &&
+          e.systemRole !== "TEAM_LEADER"
+      )
       .sort((a, b) => getFullName(a).localeCompare(getFullName(b)));
 
     // Build effective Level-1 HOD buckets (real HODs, or 1 synthetic dept lead node if none)
@@ -248,6 +272,7 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
       branch: string;
       branchKey: CanonicalBranchKey;
       systemRole: string;
+      bms: OrgBmNode<E>[];
       tls: OrgTlNode<E>[];
       directMembers: OrgTmNode<E>[];
       unassignedMembers: OrgTmNode<E>[];
@@ -272,6 +297,7 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
           branch: hodEmp.branch || formatBranchDisplay(branchKey),
           branchKey,
           systemRole: hodEmp.systemRole,
+          bms: [],
           tls: [],
           directMembers: [],
           unassignedMembers: [],
@@ -307,6 +333,7 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
         branch: primaryBranchLabel,
         branchKey: effectiveBranchKey,
         systemRole: "HOD",
+        bms: [],
         tls: [],
         directMembers: [],
         unassignedMembers: [],
@@ -315,20 +342,56 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
 
     const hodBucketMap = new Map<string, HodBucket>(hodBuckets.map((h) => [h.id, h]));
 
-    // Level 2: Attach each TEAM_LEADER to their same-dept HOD (explicit first, then same-dept branch match)
+    // Level 1.5: Attach each BRANCH_MANAGER under their same-dept HOD
+    const bmNodeMap = new Map<string, OrgBmNode<E>>();
+    for (const bmEmp of deptBms) {
+      const bmBranchKey = normalizeBranchKey(bmEmp.branch);
+      const explicitHod =
+        (bmEmp.reportingManagerId && hodBucketMap.get(bmEmp.reportingManagerId)) ||
+        (bmEmp.teamLeaderId && hodBucketMap.get(bmEmp.teamLeaderId)) ||
+        (bmEmp.branchManagerId && hodBucketMap.get(bmEmp.branchManagerId)) ||
+        null;
+      const targetHodId = explicitHod ? explicitHod.id : pickBestHod(hodBuckets, bmBranchKey);
+
+      const bmNode: OrgBmNode<E> = {
+        employee: bmEmp,
+        department: dept,
+        branchKey: bmBranchKey,
+        hodId: targetHodId,
+        teamLeaders: [],
+        directMembers: [],
+        subordinateIds: [],
+        subtreeIds: [bmEmp.id],
+        subordinateCount: 0,
+        totalStaffCount: 1,
+        onlineCount: checkOnline(bmEmp) ? 1 : 0,
+      };
+      bmNodeMap.set(bmEmp.id, bmNode);
+      hodBucketMap.get(targetHodId)?.bms.push(bmNode);
+    }
+
+    // Level 2: Attach each TEAM_LEADER to a Branch Manager if assigned, otherwise to same-dept HOD
     const tlNodeMap = new Map<string, OrgTlNode<E>>();
     for (const tlEmp of deptTls) {
       const tlBranchKey = normalizeBranchKey(tlEmp.branch);
 
-      // Explicit match ONLY if the linked manager is a Level-1 HOD in the SAME department
+      const explicitBm =
+        (tlEmp.branchManagerId && bmNodeMap.get(tlEmp.branchManagerId)) ||
+        (tlEmp.reportingManagerId && bmNodeMap.get(tlEmp.reportingManagerId)) ||
+        (tlEmp.teamLeaderId && bmNodeMap.get(tlEmp.teamLeaderId)) ||
+        null;
+
       const explicitHod =
         (tlEmp.teamLeaderId && hodBucketMap.get(tlEmp.teamLeaderId)) ||
         (tlEmp.reportingManagerId && hodBucketMap.get(tlEmp.reportingManagerId)) ||
+        (tlEmp.branchManagerId && hodBucketMap.get(tlEmp.branchManagerId)) ||
         null;
 
-      const targetHodId = explicitHod
-        ? explicitHod.id
-        : pickBestHod(hodBuckets, tlBranchKey);
+      const targetHodId = explicitBm
+        ? explicitBm.hodId
+        : explicitHod
+          ? explicitHod.id
+          : pickBestHod(hodBuckets, tlBranchKey);
 
       const tlNode: OrgTlNode<E> = {
         employee: tlEmp,
@@ -344,10 +407,14 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
       };
 
       tlNodeMap.set(tlEmp.id, tlNode);
-      hodBucketMap.get(targetHodId)?.tls.push(tlNode);
+      if (explicitBm) {
+        explicitBm.teamLeaders.push(tlNode);
+      } else {
+        hodBucketMap.get(targetHodId)?.tls.push(tlNode);
+      }
     }
 
-    // Level 3: Attach each TEAM_MEMBER under their TL, directly under HOD, or in Unassigned sub-group
+    // Level 3: Attach each TEAM_MEMBER under their TL, directly under BM, directly under HOD, or Unassigned
     for (const tmEmp of deptTms) {
       const tmBranchKey = normalizeBranchKey(tmEmp.branch);
       const tmOnline = checkOnline(tmEmp);
@@ -369,7 +436,25 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
         continue;
       }
 
-      // Priority 2: Direct report to an active Level-1 HOD in the same department
+      // Priority 2: Direct report to a Branch Manager in the same department
+      const linkedBm =
+        (tmEmp.branchManagerId && bmNodeMap.get(tmEmp.branchManagerId)) ||
+        (tmEmp.teamLeaderId && bmNodeMap.get(tmEmp.teamLeaderId)) ||
+        (tmEmp.reportingManagerId && bmNodeMap.get(tmEmp.reportingManagerId)) ||
+        null;
+
+      if (linkedBm) {
+        linkedBm.directMembers.push({
+          employee: tmEmp,
+          department: dept,
+          branchKey: tmBranchKey,
+          linkType: "HOD_DIRECT",
+          isOnline: tmOnline,
+        });
+        continue;
+      }
+
+      // Priority 3: Direct report to an active Level-1 HOD in the same department
       const linkedHod =
         (tmEmp.teamLeaderId && hodBucketMap.get(tmEmp.teamLeaderId)) ||
         (tmEmp.reportingManagerId && hodBucketMap.get(tmEmp.reportingManagerId)) ||
@@ -386,12 +471,9 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
         continue;
       }
 
-      // Priority 3: What if tmEmp points to a senior/peer TM inside the same dept? Walk up or check branch HOD.
       const fallbackHodId = pickBestHod(hodBuckets, tmBranchKey);
       const fallbackHod = hodBucketMap.get(fallbackHodId)!;
 
-      // Also check if tmEmp's reportingManagerId points to a global non-same-dept manager / SUPER_ADMIN / null
-      // Either way, place cleanly into unassignedMembers (unless pointed to another member inside same dept?)
       const sameDeptMgr =
         (tmEmp.reportingManagerId && deptById.get(tmEmp.reportingManagerId)) ||
         (tmEmp.teamLeaderId && deptById.get(tmEmp.teamLeaderId));
@@ -404,7 +486,6 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
           isOnline: tmOnline,
         });
       } else {
-        // Check if points to global SUPER_ADMIN / missing TL -> Direct / Unassigned Team Members
         void globalById;
         fallbackHod.unassignedMembers.push({
           employee: tmEmp,
@@ -416,7 +497,7 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
       }
     }
 
-    // Recompute recursive TL and HOD counts
+    // Recompute recursive TL, BM, and HOD counts
     const deptSubtreeSet = new Set<string>();
     const finalizedHods: OrgHodNode<E>[] = [];
 
@@ -427,7 +508,7 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
         hodSubtreeSet.add(bucket.employee.id);
       }
 
-      for (const tlNode of bucket.tls) {
+      const finalizeTl = (tlNode: OrgTlNode<E>) => {
         const tlSubIds = Array.from(new Set(tlNode.teamMembers.map((m) => m.employee.id)));
         const tlTreeIds = Array.from(new Set([tlNode.employee.id, ...tlSubIds]));
         tlNode.subordinateIds = tlSubIds;
@@ -437,7 +518,40 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
         tlNode.onlineCount =
           (checkOnline(tlNode.employee) ? 1 : 0) +
           tlNode.teamMembers.filter((m) => m.isOnline).length;
+        return tlTreeIds;
+      };
 
+      for (const bmNode of bucket.bms) {
+        const bmSubordinateSet = new Set<string>();
+        const bmSubtreeSet = new Set<string>([bmNode.employee.id]);
+        for (const tlNode of bmNode.teamLeaders) {
+          const tlTreeIds = finalizeTl(tlNode);
+          for (const id of tlTreeIds) {
+            bmSubordinateSet.add(id);
+            bmSubtreeSet.add(id);
+          }
+        }
+        for (const m of bmNode.directMembers) {
+          bmSubordinateSet.add(m.employee.id);
+          bmSubtreeSet.add(m.employee.id);
+        }
+        const empLookupLocal = new Map<string, E>(deptEmps.map((e) => [e.id, e]));
+        let bmOnline = 0;
+        for (const id of bmSubtreeSet) {
+          const e = empLookupLocal.get(id);
+          if (e && checkOnline(e)) bmOnline += 1;
+          hodSubordinateSet.add(id);
+          hodSubtreeSet.add(id);
+        }
+        bmNode.subordinateIds = Array.from(bmSubordinateSet);
+        bmNode.subtreeIds = Array.from(bmSubtreeSet);
+        bmNode.subordinateCount = bmSubordinateSet.size;
+        bmNode.totalStaffCount = bmSubtreeSet.size;
+        bmNode.onlineCount = bmOnline;
+      }
+
+      for (const tlNode of bucket.tls) {
+        const tlTreeIds = finalizeTl(tlNode);
         for (const id of tlTreeIds) {
           hodSubordinateSet.add(id);
           hodSubtreeSet.add(id);
@@ -471,6 +585,7 @@ export function buildOrgHierarchyTree<E extends OrgEmployeeInput>(params: {
         branch: bucket.branch,
         branchKey: bucket.branchKey,
         systemRole: bucket.systemRole,
+        branchManagers: bucket.bms,
         teamLeaders: bucket.tls,
         directMembers: bucket.directMembers,
         unassignedMembers: bucket.unassignedMembers,

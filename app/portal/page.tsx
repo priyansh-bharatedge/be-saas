@@ -1,8 +1,14 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
+import {
+  getEffectivePermissions,
+  hasDashboardAccess,
+  resolveUserPermissions,
+} from "@/lib/auth/permissions";
 import { PortalClient } from "@/components/portal/PortalClient";
 import GlobalChatWidget from "@/components/chat/GlobalChatWidget";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +24,24 @@ export default async function PortalPage() {
     redirect("/login");
   }
 
+  const resolvedPermissions =
+    (await getEffectivePermissions(user.id)) ?? (await resolveUserPermissions(user));
+  const hubAccess = await hasDashboardAccess(user, "central_hub");
+
+  if (!hubAccess.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="Central Hub Access Restricted"
+        routeBadge="/portal"
+        description="Your access to the Central Hub / Main Portal Dashboard has been revoked by Super Admin."
+      />
+    );
+  }
+
   return (
     <Suspense fallback={<div className="min-h-screen bg-[#FCFAF7] flex items-center justify-center font-mono text-xs text-slate-500">Loading Central Gateway...</div>}>
       <>
-        <PortalClient initialUser={user} />
+        <PortalClient initialUser={user} initialPermissions={resolvedPermissions} />
         <GlobalChatWidget user={user} />
       </>
     </Suspense>

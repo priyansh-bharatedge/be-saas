@@ -119,6 +119,10 @@ async function handleBulkDelete(req: NextRequest) {
         where: { reportingManagerId: { in: idsToDelete } },
         data: { reportingManagerId: null },
       });
+      await tx.employee.updateMany({
+        where: { branchManagerId: { in: idsToDelete } },
+        data: { branchManagerId: null },
+      });
 
       // 2. Unlink CRM & Operations references
       await tx.lead.updateMany({

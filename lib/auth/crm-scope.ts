@@ -6,6 +6,7 @@ export interface CrmScopeResult {
   canViewAll: boolean;
   canManageAll: boolean;
   isHod: boolean;
+  isBranchManager: boolean;
   isTeamLeader: boolean;
   currentUserId: string;
   allowedUserIds: string[] | null; // null means unrestricted / all records
@@ -31,6 +32,7 @@ export async function getCrmUserScope(
         canViewAll: false,
         canManageAll: false,
         isHod: scope.isHod,
+        isBranchManager: scope.isBranchManager,
         isTeamLeader: scope.isTl,
         currentUserId: scope.currentUserId,
         allowedUserIds: [],
@@ -60,6 +62,7 @@ export async function getCrmUserScope(
     canViewAll,
     canManageAll: scope.canManageAll,
     isHod: scope.isHod,
+    isBranchManager: scope.isBranchManager,
     isTeamLeader: scope.isTl,
     currentUserId: scope.currentUserId,
     allowedUserIds,

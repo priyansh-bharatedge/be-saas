@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requireDashboardAccess, requirePermission } from "@/lib/auth/rbac";
 import {
   createPaymentRecordAction,
   getPaymentRecordsAction,
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
     }
 
-    const perm = await requirePermission(user, "CRM", "payment_records", "canView");
+    const perm = await requireDashboardAccess(user, "accounts_payments");
     if (!perm.allowed) {
       return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
     }

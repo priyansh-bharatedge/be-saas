@@ -1124,9 +1124,13 @@ export default function SalesFunnelView({
                 ? "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
                 : draft.status === "Not Interested"
                   ? "bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
-                  : draft.status === "Interested" || draft.status === "Proposal Sent"
-                    ? "bg-sky-50 border-sky-300 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
-                    : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700"
+                  : draft.status === "Prospect"
+                    ? "bg-indigo-50 border-indigo-300 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
+                    : draft.status === "Introduction"
+                      ? "bg-violet-50 border-violet-300 text-violet-800 dark:bg-violet-950/50 dark:text-violet-300"
+                      : draft.status === "Interested" || draft.status === "Proposal Sent"
+                        ? "bg-sky-50 border-sky-300 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700"
                 }`}
             >
               {FUNNEL_ENTRY_STATUSES.map((s) => (
@@ -1471,20 +1475,18 @@ export default function SalesFunnelView({
                 size="sm"
                 variant="outline"
                 onClick={() => setIsHodApprovalsOpen(true)}
-                className={`h-8 text-xs font-semibold gap-1.5 ${
-                  pendingHodApprovals.length > 0
-                    ? "border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 hover:bg-amber-100"
-                    : "border-slate-200 dark:border-slate-700"
-                }`}
+                className={`h-8 text-xs font-semibold gap-1.5 ${pendingHodApprovals.length > 0
+                  ? "border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 hover:bg-amber-100"
+                  : "border-slate-200 dark:border-slate-700"
+                  }`}
               >
                 <CalendarClock className="w-3.5 h-3.5 text-[#F0944D]" />
                 <span>HOD Approvals</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                    pendingHodApprovals.length > 0
-                      ? "bg-[#F0944D] text-white"
-                      : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
-                  }`}
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${pendingHodApprovals.length > 0
+                    ? "bg-[#F0944D] text-white"
+                    : "bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
+                    }`}
                 >
                   {pendingHodApprovals.length}
                 </span>
@@ -1734,6 +1736,7 @@ export default function SalesFunnelView({
 
         {/* Main Sheet Container */}
         <div className="rounded-2xl bg-white/85 dark:bg-[#0E131F]/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs overflow-hidden">
+          {/* Toolbar Filters & Export */}
           <div className="relative z-30 p-3.5 border-b border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/60 dark:bg-slate-900/40">
             <div className="flex flex-wrap items-center gap-2 flex-1">
               <div className="relative w-full sm:w-56">
@@ -1781,21 +1784,6 @@ export default function SalesFunnelView({
                 <option value="MISSED">Missed</option>
                 <option value="UPCOMING">Upcoming</option>
               </select>
-
-              {bdmFilterOptions.length > 1 && (
-                <select
-                  value={bdmFilter}
-                  onChange={(e) => setBdmFilter(e.target.value)}
-                  className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                >
-                  <option value="ALL">All BDMs</option>
-                  {bdmFilterOptions.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              )}
 
               <div className="flex items-center gap-1 text-xs">
                 <input
@@ -1861,657 +1849,646 @@ export default function SalesFunnelView({
                   Export Filtered ({filteredEntries.length})
                 </Button>
               )}
+            </div>
+          </div>
 
-              {canDeleteFunnel &&
-                canManageWorkspace &&
-                activeSheet &&
-                activeSheet.sheetType === "BDM_SHEET" &&
-                activeSheet.entriesCount === 0 && (
+              {/* Dynamic Spreadsheet Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      {canBulkDeleteFunnel && (
+                        <th className="py-2.5 px-3 w-9">
+                          <input
+                            ref={(el) => {
+                              if (el) {
+                                const selectedCountOnView = filteredEntries.filter((e) =>
+                                  selectedIds.has(e.id)
+                                ).length;
+                                el.indeterminate =
+                                  selectedCountOnView > 0 &&
+                                  selectedCountOnView < filteredEntries.length;
+                              }
+                            }}
+                            type="checkbox"
+                            checked={
+                              filteredEntries.length > 0 &&
+                              filteredEntries.every((e) => selectedIds.has(e.id))
+                            }
+                            onChange={toggleSelectAll}
+                            className="rounded border-slate-300 text-[#F0944D] cursor-pointer"
+                          />
+                        </th>
+                      )}
+                      {visibleColumns.map((col) => (
+                        <th key={col.id} className="py-2.5 px-3 whitespace-nowrap">
+                          {col.label}
+                          {col.isRequired && <span className="text-rose-500 ml-0.5">*</span>}
+                        </th>
+                      ))}
+                      {isOpenPoolView && (
+                        <th className="py-2.5 px-3 whitespace-nowrap">Pool Details</th>
+                      )}
+                      <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {filteredEntries.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={
+                            visibleColumns.length +
+                            (canBulkDeleteFunnel ? 1 : 0) +
+                            (isOpenPoolView ? 1 : 0) +
+                            1
+                          }
+                          className="py-12 px-4 text-center text-slate-400 dark:text-slate-500"
+                        >
+                          <div className="flex flex-col items-center gap-2">
+                            <Filter className="w-7 h-7 opacity-40" />
+                            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                              {isOpenPoolView
+                                ? "No 3-day inactive leads currently in the Open Sheet."
+                                : isHighValueView
+                                  ? "No high-value follow-ups (>₹10,000) matching your tier and filters."
+                                  : "No Sales Funnel entries in this sheet yet."}
+                            </p>
+                            <p className="text-xs">
+                              {canManageWorkspace && !isHighValueView && !isOpenPoolView
+                                ? "Use 'Import Funnel Sheet' to auto-route daily BDM leads or add rows manually."
+                                : "Adjust filters or switch sheets from the dropdown above."}
+                            </p>
+                          </div>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredEntries.map((entry) => {
+                        const draft = getDraft(entry);
+                        const isHighlighted = highlightedEntryId === entry.id;
+
+                        return (
+                          <tr
+                            key={entry.id}
+                            className={`align-top transition-colors ${isHighlighted
+                              ? "bg-orange-50/90 dark:bg-orange-950/30 ring-1 ring-[#F0944D]"
+                              : entry.isMissedFollowUp
+                                ? "bg-rose-50/35 dark:bg-rose-950/15 hover:bg-rose-50/60"
+                                : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                              }`}
+                          >
+                            {canBulkDeleteFunnel && (
+                              <td className="py-2.5 px-3 w-9">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedIds.has(entry.id)}
+                                  onChange={() => {
+                                    setSelectedIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(entry.id)) next.delete(entry.id);
+                                      else next.add(entry.id);
+                                      return next;
+                                    });
+                                  }}
+                                  className="rounded border-slate-300 text-[#F0944D] cursor-pointer"
+                                />
+                              </td>
+                            )}
+
+                            {visibleColumns.map((col) => renderDynamicCell(col, entry))}
+
+              {isOpenPoolView && (
+                <td className="py-2.5 px-3 min-w-[165px]">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Prev: {entry.previousBdmName || entry.bdmName}
+                  </div>
+                  <div className="text-[10px] text-rose-600 dark:text-rose-400 font-medium">
+                    Moved {formatIstShortDate(entry.movedToOpenAt)} (3d+ inactive)
+                  </div>
+                </td>
+              )}
+
+              {/* Row Actions */}
+              <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                {isOpenPoolView && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={claimingRowId === entry.id}
+                    onClick={() => handleClaimOpenPoolLead(entry)}
+                    className="h-7 px-2.5 text-[11px] font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1"
+                  >
+                    {claimingRowId === entry.id ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <HandHelping className="w-3.5 h-3.5" />
+                    )}
+                    Claim Lead
+                  </Button>
+                )}
+
+                {effectiveCanEditSheet && !isOpenPoolView && draft.dirty && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingRowId === entry.id}
+                    onClick={() => handleSaveRowDraft(entry)}
+                    className="h-7 px-2.5 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    {savingRowId === entry.id ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      "Save"
+                    )}
+                  </Button>
+                )}
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  title="Inspect & Collaborative Notes"
+                  onClick={() => openEntryModal(entry)}
+                  className="h-7 w-7 p-0 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  {entry.remarkLog.length > 0 ? (
+                    <MessageSquareText className="w-3.5 h-3.5 text-[#588594]" />
+                  ) : (
+                    <Pencil className="w-3.5 h-3.5" />
+                  )}
+                </Button>
+
+                {canManageWorkspace && canDeleteFunnel && (
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
+                    title="Delete Row"
                     onClick={async () => {
-                      const res = await deleteFunnelSheetAction(activeSheet.id);
+                      const res = await deleteFunnelEntryAction(entry.id);
                       if (res.success) {
-                        toast.success("Empty tab removed.");
-                        reloadWorkspace();
+                        toast.success("Entry deleted.");
+                        reloadWorkspace(activeSheet?.id);
                       } else {
-                        toast.error(res.error || "Cannot remove tab.");
+                        toast.error(res.error || "Delete failed.");
                       }
                     }}
-                    className="h-8 text-xs text-rose-600 hover:bg-rose-50"
+                    className="h-7 w-7 p-0 text-slate-400 hover:text-rose-600"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </Button>
                 )}
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  {canBulkDeleteFunnel && (
-                    <th className="py-2.5 px-3 w-9">
-                      <input
-                        ref={(el) => {
-                          if (el) {
-                            const selectedCountOnView = filteredEntries.filter((e) =>
-                              selectedIds.has(e.id)
-                            ).length;
-                            el.indeterminate =
-                              selectedCountOnView > 0 &&
-                              selectedCountOnView < filteredEntries.length;
-                          }
-                        }}
-                        type="checkbox"
-                        checked={
-                          filteredEntries.length > 0 &&
-                          filteredEntries.every((e) => selectedIds.has(e.id))
-                        }
-                        onChange={toggleSelectAll}
-                        className="rounded border-slate-300 text-[#F0944D] cursor-pointer"
-                      />
-                    </th>
-                  )}
-                  {visibleColumns.map((col) => (
-                    <th key={col.id} className="py-2.5 px-3 whitespace-nowrap">
-                      {col.label}
-                      {col.isRequired && <span className="text-rose-500 ml-0.5">*</span>}
-                    </th>
-                  ))}
-                  {isOpenPoolView && (
-                    <th className="py-2.5 px-3 whitespace-nowrap">Pool Details</th>
-                  )}
-                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {filteredEntries.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={
-                        visibleColumns.length +
-                        (canBulkDeleteFunnel ? 1 : 0) +
-                        (isOpenPoolView ? 1 : 0) +
-                        1
-                      }
-                      className="py-12 px-4 text-center text-slate-400 dark:text-slate-500"
-                    >
-                      <div className="flex flex-col items-center gap-2">
-                        <Filter className="w-7 h-7 opacity-40" />
-                        <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
-                          {isOpenPoolView
-                            ? "No 3-day inactive leads currently in the Open Sheet."
-                            : isHighValueView
-                              ? "No high-value follow-ups (>₹10,000) matching your tier and filters."
-                              : "No Sales Funnel entries in this sheet yet."}
-                        </p>
-                        <p className="text-xs">
-                          {canManageWorkspace && !isHighValueView && !isOpenPoolView
-                            ? "Use 'Import Funnel Sheet' to auto-route daily BDM leads or add rows manually."
-                            : "Adjust filters or switch sheets from the dropdown above."}
-                        </p>
-                      </div>
-                    </td>
-                  </tr>
-                ) : (
-                  filteredEntries.map((entry) => {
-                    const draft = getDraft(entry);
-                    const isHighlighted = highlightedEntryId === entry.id;
-
-                    return (
-                      <tr
-                        key={entry.id}
-                        className={`align-top transition-colors ${
-                          isHighlighted
-                            ? "bg-orange-50/90 dark:bg-orange-950/30 ring-1 ring-[#F0944D]"
-                            : entry.isMissedFollowUp
-                              ? "bg-rose-50/35 dark:bg-rose-950/15 hover:bg-rose-50/60"
-                              : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                        }`}
-                      >
-                        {canBulkDeleteFunnel && (
-                          <td className="py-2.5 px-3" onClick={(e) => e.stopPropagation()}>
-                            <input
-                              type="checkbox"
-                              checked={selectedIds.has(entry.id)}
-                              onChange={() => {
-                                setSelectedIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(entry.id)) next.delete(entry.id);
-                                  else next.add(entry.id);
-                                  return next;
-                                });
-                              }}
-                              className="rounded border-slate-300 text-[#F0944D] cursor-pointer"
-                            />
-                          </td>
-                        )}
-
-                        {visibleColumns.map((col) => renderDynamicCell(col, entry))}
-
-                        {isOpenPoolView && (
-                          <td className="py-2.5 px-3 min-w-[165px]">
-                            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                              Prev: {entry.previousBdmName || entry.bdmName}
-                            </div>
-                            <div className="text-[10px] text-rose-600 dark:text-rose-400 font-medium">
-                              Moved {formatIstShortDate(entry.movedToOpenAt)} (3d+ inactive)
-                            </div>
-                          </td>
-                        )}
-
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
-                          {isOpenPoolView && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={claimingRowId === entry.id}
-                              onClick={() => handleClaimOpenPoolLead(entry)}
-                              className="h-7 px-2.5 text-[11px] font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1"
-                            >
-                              {claimingRowId === entry.id ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <HandHelping className="w-3.5 h-3.5" />
-                              )}
-                              Claim Lead
-                            </Button>
-                          )}
-
-                          {effectiveCanEditSheet && !isOpenPoolView && draft.dirty && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={savingRowId === entry.id}
-                              onClick={() => handleSaveRowDraft(entry)}
-                              className="h-7 px-2.5 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white"
-                            >
-                              {savingRowId === entry.id ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : (
-                                "Save"
-                              )}
-                            </Button>
-                          )}
-
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            title="Inspect & Collaborative Notes"
-                            onClick={() => openEntryModal(entry)}
-                            className="h-7 w-7 p-0 text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                          >
-                            {entry.remarkLog.length > 0 ? (
-                              <MessageSquareText className="w-3.5 h-3.5 text-[#588594]" />
-                            ) : (
-                              <Pencil className="w-3.5 h-3.5" />
-                            )}
-                          </Button>
-
-                          {canManageWorkspace && canDeleteFunnel && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              title="Delete Row"
-                              onClick={async () => {
-                                const res = await deleteFunnelEntryAction(entry.id);
-                                if (res.success) {
-                                  toast.success("Entry deleted.");
-                                  reloadWorkspace(activeSheet?.id);
-                                } else {
-                                  toast.error(res.error || "Delete failed.");
-                                }
-                              }}
-                              className="h-7 w-7 p-0 text-slate-400 hover:text-rose-600"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </Button>
-                          )}
-                        </td>
-                      </tr>
-                    );
+              </td>
+            </tr>
+            );
                   })
                 )}
-              </tbody>
-            </table>
-          </div>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+        {/* Manage Dynamic Columns Modal */ }
+  <FunnelColumnsModal
+    open={isColumnsModalOpen}
+    onOpenChange={setIsColumnsModalOpen}
+    columns={columns}
+    onColumnsChanged={() => reloadWorkspace(activeSheet?.id)}
+  />
+
+  {/* Create New BDM Tab Modal */ }
+  <Dialog open={isAddSheetOpen} onOpenChange={setIsAddSheetOpen}>
+    <DialogContent className="max-w-md bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
+      <DialogHeader>
+        <DialogTitle className="text-base font-bold">
+          Create BDM Sales Funnel Sheet
+        </DialogTitle>
+        <DialogDescription className="text-xs text-slate-500">
+          Creates or updates a personal BDM sheet and auto-grants edit permissions.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="space-y-3 py-2">
+        <div className="space-y-1">
+          <label className="text-xs font-semibold">Select BDM *</label>
+          <select
+            value={newSheetBdmId}
+            onChange={(e) => {
+              setNewSheetBdmId(e.target.value);
+              const found = employees.find((emp) => emp.id === e.target.value);
+              if (found && !newSheetName) setNewSheetName(found.name);
+            }}
+            className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+          >
+            <option value="">-- Choose BDM --</option>
+            {employees.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name} ({e.branch}) — {e.email}
+              </option>
+            ))}
+          </select>
         </div>
+        <div className="space-y-1">
+          <label className="text-xs font-semibold">Sheet Display Name</label>
+          <Input
+            value={newSheetName}
+            onChange={(e) => setNewSheetName(e.target.value)}
+            placeholder="e.g., Rahul Sharma"
+            className="h-9 text-xs"
+          />
+        </div>
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setIsAddSheetOpen(false)}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={isCreatingSheet}
+          onClick={handleCreateBdmSheet}
+          className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
+        >
+          {isCreatingSheet && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
+          Create Sheet
+        </Button>
+      </div>
+    </DialogContent>
+  </Dialog>
 
-        {/* Manage Dynamic Columns Modal */}
-        <FunnelColumnsModal
-          open={isColumnsModalOpen}
-          onOpenChange={setIsColumnsModalOpen}
-          columns={columns}
-          onColumnsChanged={() => reloadWorkspace(activeSheet?.id)}
+  {/* Share Sheet Multi-Select Modal (with Share with Entire Sales Team toggle for Open Sheet) */ }
+  <Dialog open={isShareModalOpen} onOpenChange={setIsShareModalOpen}>
+    <DialogContent className="max-w-lg bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
+      <DialogHeader>
+        <DialogTitle className="text-base font-bold">
+          Share Sheet: {activeSheet?.name}
+        </DialogTitle>
+        <DialogDescription className="text-xs text-slate-500">
+          {isOpenPoolView
+            ? "Grant access to specific Sales team members or share the Open Sheet with the entire Sales department to claim inactive leads."
+            : "Select teammates or managers who should have visibility into this sheet."}
+        </DialogDescription>
+      </DialogHeader>
+      <div className="space-y-3 py-1">
+        {isOpenPoolView && (
+          <label className="flex items-start gap-3 p-3 rounded-xl border border-[#F0944D]/40 bg-[#F0944D]/10 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={shareWithAllSalesFlag}
+              onChange={(e) => setShareWithAllSalesFlag(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-[#F0944D]"
+            />
+            <div>
+              <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Share with Entire Sales Team
+              </div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                Automatically lets all active Sales staff view &amp; claim unclaimed leads in Open Sheet.
+              </div>
+            </div>
+          </label>
+        )}
+
+        <Input
+          value={shareSearch}
+          onChange={(e) => setShareSearch(e.target.value)}
+          placeholder="Search employee name, email, or branch..."
+          className="h-8 text-xs"
         />
-
-        {/* Create New BDM Tab Modal */}
-        <Dialog open={isAddSheetOpen} onOpenChange={setIsAddSheetOpen}>
-          <DialogContent className="max-w-md bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold">
-                Create BDM Sales Funnel Sheet
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
-                Creates or updates a personal BDM sheet and auto-grants edit permissions.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-3 py-2">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Select BDM *</label>
-                <select
-                  value={newSheetBdmId}
-                  onChange={(e) => {
-                    setNewSheetBdmId(e.target.value);
-                    const found = employees.find((emp) => emp.id === e.target.value);
-                    if (found && !newSheetName) setNewSheetName(found.name);
-                  }}
-                  className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+        <div className="max-h-60 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+          {employees
+            .filter((e) => {
+              const q = shareSearch.trim().toLowerCase();
+              if (!q) return true;
+              return `${e.name} ${e.email} ${e.branch} ${e.designation}`
+                .toLowerCase()
+                .includes(q);
+            })
+            .map((emp) => {
+              const checked = shareEmployeeIds.has(emp.id);
+              return (
+                <label
+                  key={emp.id}
+                  className="flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
                 >
-                  <option value="">-- Choose BDM --</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name} ({e.branch}) — {e.email}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Sheet Display Name</label>
-                <Input
-                  value={newSheetName}
-                  onChange={(e) => setNewSheetName(e.target.value)}
-                  placeholder="e.g., Rahul Sharma"
-                  className="h-9 text-xs"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setIsAddSheetOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={isCreatingSheet}
-                onClick={handleCreateBdmSheet}
-                className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
-              >
-                {isCreatingSheet && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
-                Create Sheet
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-
-        {/* Share Sheet Multi-Select Modal */}
-        <Dialog open={isShareModalOpen} onOpenChange={setIsShareModalOpen}>
-          <DialogContent className="max-w-lg bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold">
-                Share Sheet: {activeSheet?.name}
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
-                {isOpenPoolView
-                  ? "Grant access to specific Sales team members or share the Open Sheet with the entire Sales department to claim inactive leads."
-                  : "Select teammates or managers who should have visibility into this sheet."}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-3 py-1">
-              {isOpenPoolView && (
-                <label className="flex items-start gap-3 p-3 rounded-xl border border-[#F0944D]/40 bg-[#F0944D]/10 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={shareWithAllSalesFlag}
-                    onChange={(e) => setShareWithAllSalesFlag(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300 text-[#F0944D]"
-                  />
-                  <div>
-                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                      Share with Entire Sales Team
-                    </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                      Automatically lets all active Sales staff view &amp; claim unclaimed leads in Open Sheet.
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        setShareEmployeeIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(emp.id)) next.delete(emp.id);
+                          else next.add(emp.id);
+                          return next;
+                        });
+                      }}
+                      className="rounded border-slate-300 text-[#F0944D]"
+                    />
+                    <div>
+                      <div className="font-semibold text-slate-800 dark:text-slate-100">
+                        {emp.name}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {emp.designation} • {emp.branch}
+                      </div>
                     </div>
                   </div>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {emp.systemRole}
+                  </span>
                 </label>
-              )}
+              );
+            })}
+        </div>
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setIsShareModalOpen(false)}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={isSavingShares}
+          onClick={handleSaveShares}
+          className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
+        >
+          {isSavingShares && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
+          Save Sharing ({shareWithAllSalesFlag ? "All Sales" : shareEmployeeIds.size})
+        </Button>
+      </div>
+    </DialogContent>
+  </Dialog>
 
-              <Input
-                value={shareSearch}
-                onChange={(e) => setShareSearch(e.target.value)}
-                placeholder="Search employee name, email, or branch..."
-                className="h-8 text-xs"
-              />
-              <div className="max-h-60 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
-                {employees
-                  .filter((e) => {
-                    const q = shareSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return `${e.name} ${e.email} ${e.branch} ${e.designation}`
-                      .toLowerCase()
-                      .includes(q);
-                  })
-                  .map((emp) => {
-                    const checked = shareEmployeeIds.has(emp.id);
-                    return (
-                      <label
-                        key={emp.id}
-                        className="flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              setShareEmployeeIds((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(emp.id)) next.delete(emp.id);
-                                else next.add(emp.id);
-                                return next;
-                              });
-                            }}
-                            className="rounded border-slate-300 text-[#F0944D]"
-                          />
-                          <div>
-                            <div className="font-semibold text-slate-800 dark:text-slate-100">
-                              {emp.name}
-                            </div>
-                            <div className="text-[11px] text-slate-400">
-                              {emp.designation} • {emp.branch}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="text-[10px] font-mono text-slate-400">
-                          {emp.systemRole}
-                        </span>
-                      </label>
-                    );
-                  })}
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setIsShareModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={isSavingShares}
-                onClick={handleSaveShares}
-                className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
-              >
-                {isSavingShares && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
-                Save Sharing ({shareWithAllSalesFlag ? "All Sales" : shareEmployeeIds.size})
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+  {/* Branch Manager Assignment Modal */ }
+  <Dialog open={isBmModalOpen} onOpenChange={setIsBmModalOpen}>
+    <DialogContent className="max-w-md bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
+      <DialogHeader>
+        <DialogTitle className="text-base font-bold">
+          Assign Branch Manager for Escalations
+        </DialogTitle>
+        <DialogDescription className="text-xs text-slate-500">
+          Tier 3 &amp; Tier 4 (&gt;₹50K) leads auto-resolve the Branch Manager by branch &amp; designation, or you can link one explicitly here.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="space-y-3 py-2">
+        <div className="space-y-1">
+          <label className="text-xs font-semibold">BDM Employee</label>
+          <select
+            value={bmTargetBdmId}
+            onChange={(e) => {
+              const id = e.target.value;
+              setBmTargetBdmId(id);
+              const found = employees.find((emp) => emp.id === id);
+              setBmManagerId(found?.branchManagerId || "");
+            }}
+            className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+          >
+            <option value="">-- Select BDM --</option>
+            {employees.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name} ({e.branch})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <label className="text-xs font-semibold">Assigned Branch Manager</label>
+          <select
+            value={bmManagerId}
+            onChange={(e) => setBmManagerId(e.target.value)}
+            className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+          >
+            <option value="">Auto-detect by Branch &amp; Designation</option>
+            {employees.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name} — {e.designation} ({e.branch})
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setIsBmModalOpen(false)}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={isSavingBm}
+          onClick={handleAssignBranchManager}
+          className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
+        >
+          {isSavingBm && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
+          Save Mapping
+        </Button>
+      </div>
+    </DialogContent>
+  </Dialog>
 
-        {/* Branch Manager Link Modal */}
-        <Dialog open={isBmModalOpen} onOpenChange={setIsBmModalOpen}>
-          <DialogContent className="max-w-md bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold">
-                Assign Branch Manager for Escalations
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
-                Tier 3 &amp; Tier 4 (&gt;₹50K) leads auto-resolve the Branch Manager by branch &amp; designation, or you can link one explicitly here.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-3 py-2">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">BDM Employee</label>
+  {/* Manual Add Row Modal (with Dynamic Schema Columns & Status Options) */}
+  <Dialog open={isAddRowOpen} onOpenChange={setIsAddRowOpen}>
+    <DialogContent className="max-w-2xl bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl max-h-[88vh] overflow-y-auto">
+      <DialogHeader>
+        <DialogTitle className="text-base font-bold">
+          Add Funnel Prospect ({activeSheet?.name})
+        </DialogTitle>
+        <DialogDescription className="text-xs text-slate-500">
+          Add a new prospect row directly into this sheet using the active column schema.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2">
+        {addRowColumns.map((col) => {
+          const val = manualValues[col.key] ?? "";
+          const updateField = (nextVal: string) =>
+            setManualValues((prev) => ({ ...prev, [col.key]: nextVal }));
+          const isStatusCol = col.key === "status";
+          const isLongCol = col.fieldType === "TEXTAREA" || col.key === "remark";
+
+          return (
+            <div key={col.id} className={isLongCol ? "sm:col-span-2" : undefined}>
+              <label className="text-[11px] font-semibold">
+                {col.label}
+                {col.isRequired && <span className="text-rose-500 ml-0.5">*</span>}
+              </label>
+              {isStatusCol ? (
                 <select
-                  value={bmTargetBdmId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setBmTargetBdmId(id);
-                    const found = employees.find((emp) => emp.id === id);
-                    setBmManagerId(found?.branchManagerId || "");
-                  }}
-                  className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  value={val || "Pending"}
+                  onChange={(e) => updateField(e.target.value)}
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
                 >
-                  <option value="">-- Select BDM --</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name} ({e.branch})
+                  {FUNNEL_ENTRY_STATUSES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
                     </option>
                   ))}
                 </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Assigned Branch Manager</label>
+              ) : col.fieldType === "SELECT" ? (
                 <select
-                  value={bmManagerId}
-                  onChange={(e) => setBmManagerId(e.target.value)}
-                  className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  value={val}
+                  onChange={(e) => updateField(e.target.value)}
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
                 >
-                  <option value="">Auto-detect by Branch &amp; Designation</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.name} — {e.designation} ({e.branch})
+                  <option value="">-- Select --</option>
+                  {(col.options || []).map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setIsBmModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={isSavingBm}
-                onClick={handleAssignBranchManager}
-                className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
-              >
-                {isSavingBm && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
-                Save Mapping
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
-
-        {/* Dynamic + Add Row Modal */}
-        <Dialog open={isAddRowOpen} onOpenChange={setIsAddRowOpen}>
-          <DialogContent className="max-w-2xl bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl max-h-[88vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold">
-                Add Funnel Prospect ({activeSheet?.name})
-              </DialogTitle>
-            </DialogHeader>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 py-2">
-              {addRowColumns.map((col) => {
-                const val = manualValues[col.key] ?? "";
-                const updateField = (nextVal: string) =>
-                  setManualValues((prev) => ({ ...prev, [col.key]: nextVal }));
-                const isStatusCol = col.key === "status";
-                const isLongCol =
-                  col.fieldType === "TEXTAREA" || col.key === "remark";
-
-                return (
-                  <div
-                    key={col.id}
-                    className={isLongCol ? "sm:col-span-2" : undefined}
-                  >
-                    <label className="text-[11px] font-semibold">
-                      {col.label}
-                      {col.isRequired && (
-                        <span className="text-rose-500 ml-0.5">*</span>
-                      )}
-                    </label>
-                    {isStatusCol ? (
-                      <select
-                        value={val || "Pending"}
-                        onChange={(e) => updateField(e.target.value)}
-                        className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
-                      >
-                        {FUNNEL_ENTRY_STATUSES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    ) : col.fieldType === "SELECT" ? (
-                      <select
-                        value={val}
-                        onChange={(e) => updateField(e.target.value)}
-                        className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
-                      >
-                        <option value="">-- Select --</option>
-                        {(col.options || []).map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <Input
-                        type={
-                          col.fieldType === "NUMBER"
-                            ? "number"
-                            : col.fieldType === "DATE"
-                              ? "date"
-                              : col.fieldType === "EMAIL"
-                                ? "email"
-                                : col.fieldType === "PHONE"
-                                  ? "tel"
-                                  : "text"
-                        }
-                        value={val}
-                        placeholder={col.label}
-                        onChange={(e) => updateField(e.target.value)}
-                        className="h-8 text-xs mt-1"
-                      />
-                    )}
-                  </div>
-                );
-              })}
-
-              {(manualValues.status || "Pending") === "Not Interested" && (
-                <div className="sm:col-span-2 p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1">
-                  <label className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
-                    Not Interested Reason *
-                  </label>
-                  <Input
-                    value={manualNotInterestedReason}
-                    onChange={(e) => setManualNotInterestedReason(e.target.value)}
-                    placeholder="Specific reason why prospect declined..."
-                    className="h-8 text-xs bg-white dark:bg-slate-900 border-rose-300"
-                  />
-                </div>
+              ) : (
+                <Input
+                  type={
+                    col.fieldType === "NUMBER"
+                      ? "number"
+                      : col.fieldType === "DATE"
+                        ? "date"
+                        : col.fieldType === "EMAIL"
+                          ? "email"
+                          : col.fieldType === "PHONE"
+                            ? "tel"
+                            : "text"
+                  }
+                  value={val}
+                  placeholder={col.label}
+                  onChange={(e) => updateField(e.target.value)}
+                  className="h-8 text-xs mt-1"
+                />
               )}
             </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setIsAddRowOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={isCreatingRow}
-                onClick={handleCreateManualEntry}
-                className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
-              >
-                {isCreatingRow && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
-                Add Prospect
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+          );
+        })}
 
-        {/* Focused Entry Inspect & Collaborative Notes Modal */}
-        <Dialog open={Boolean(editingEntry)} onOpenChange={(o) => !o && setEditingEntry(null)}>
-          <DialogContent className="max-w-2xl bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl max-h-[90vh] overflow-y-auto">
-            {editingEntry && (
-              <>
-                <DialogHeader>
-                  <DialogTitle className="text-base font-bold flex items-center justify-between gap-2">
-                    <span>
-                      {editingEntry.companyName ||
-                        editingEntry.contactPersonName ||
-                        editingEntry.phone ||
-                        "Prospect"}
-                    </span>
-                    <Badge variant="outline" className="text-[11px]">
-                      {getMissedEscalationTier(Number(modalForm.ticketSize || 0)).badge}
-                    </Badge>
-                  </DialogTitle>
-                  <DialogDescription className="text-xs text-slate-500">
-                    {[
-                      editingEntry.contactPersonName,
-                      editingEntry.phone,
-                      editingEntry.serviceInquired,
-                    ]
-                      .filter(Boolean)
-                      .join(" • ") || "No contact metadata"}
-                  </DialogDescription>
-                </DialogHeader>
+        {(manualValues.status || "Pending") === "Not Interested" && (
+          <div className="sm:col-span-2 p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1">
+            <label className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+              Not Interested Reason *
+            </label>
+            <Input
+              value={manualNotInterestedReason}
+              onChange={(e) => setManualNotInterestedReason(e.target.value)}
+              placeholder="Specific reason why prospect declined..."
+              className="h-8 text-xs bg-white dark:bg-slate-900 border-rose-300"
+            />
+          </div>
+        )}
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => setIsAddRowOpen(false)}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={isCreatingRow}
+          onClick={handleCreateManualEntry}
+          className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
+        >
+          {isCreatingRow && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />}
+          Add Prospect
+        </Button>
+      </div>
+    </DialogContent>
+  </Dialog>
 
-                <div className="space-y-3 py-2 text-xs">
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase block">BDM Owner</span>
-                      <span className="font-semibold">{editingEntry.bdmName}</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase block">
-                        Dialer &amp; Talk Time
-                      </span>
-                      <span className="font-semibold">
-                        {editingEntry.firstStatus || "—"} ({formatTt(editingEntry.talkTimeMinutes)})
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-400 uppercase block">
-                        Sharing Tier
-                      </span>
-                      <span className="font-semibold">
-                        {getMissedEscalationTier(Number(modalForm.ticketSize || 0)).audienceSummary}
-                      </span>
-                    </div>
+      {/* Focused Entry Inspect & Collaborative Remarks Modal */}
+      <Dialog open={Boolean(editingEntry)} onOpenChange={(o) => !o && setEditingEntry(null)}>
+        <DialogContent className="max-w-2xl bg-white/95 dark:bg-[#0E131F]/95 backdrop-blur-xl rounded-2xl max-h-[90vh] overflow-y-auto">
+          {editingEntry && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="text-base font-bold flex items-center justify-between gap-2">
+                  <span>
+                    {editingEntry.companyName ||
+                      editingEntry.contactPersonName ||
+                      editingEntry.phone ||
+                      "Prospect"}
+                  </span>
+                  <Badge variant="outline" className="text-[11px]">
+                    {getMissedEscalationTier(Number(modalForm.ticketSize || 0)).badge}
+                  </Badge>
+                </DialogTitle>
+                <DialogDescription className="text-xs text-slate-500">
+                  {[
+                    editingEntry.contactPersonName,
+                    editingEntry.phone,
+                    editingEntry.serviceInquired,
+                  ]
+                    .filter(Boolean)
+                    .join(" • ") || "No contact metadata"}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3 py-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="font-semibold">Status</label>
+                    <select
+                      disabled={!effectiveCanEditSheet || isOpenPoolView}
+                      value={modalForm.status}
+                      onChange={(e) => {
+                        setModalError(null);
+                        setModalForm((p) => ({
+                          ...p,
+                          status: e.target.value as FunnelEntryStatus,
+                        }));
+                      }}
+                      className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                    >
+                      {FUNNEL_ENTRY_STATUSES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div className="space-y-1">
-                      <label className="font-semibold">Ticket Size (₹)</label>
-                      <Input
-                        type="number"
-                        disabled={!effectiveCanEditSheet || isOpenPoolView}
-                        value={modalForm.ticketSize}
-                        onChange={(e) =>
-                          setModalForm((p) => ({ ...p, ticketSize: e.target.value }))
-                        }
-                        className="h-8 text-xs"
-                      />
-                    </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold">Follow-Up Date</label>
+                    <Input
+                      type="date"
+                      disabled={!effectiveCanEditSheet || isOpenPoolView}
+                      value={modalForm.followUpDate}
+                      onChange={(e) =>
+                        setModalForm((p) => ({ ...p, followUpDate: e.target.value }))
+                      }
+                      className="h-9 text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="font-semibold">Ticket Size (₹)</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      disabled={!effectiveCanEditSheet || isOpenPoolView}
+                      value={modalForm.ticketSize}
+                      onChange={(e) =>
+                        setModalForm((p) => ({ ...p, ticketSize: e.target.value }))
+                      }
+                      className="h-9 text-xs"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
                       <label className="font-semibold">City</label>
                       <Input
@@ -2520,7 +2497,7 @@ export default function SalesFunnelView({
                         onChange={(e) =>
                           setModalForm((p) => ({ ...p, city: e.target.value }))
                         }
-                        className="h-8 text-xs"
+                        className="h-9 text-xs"
                       />
                     </div>
                     <div className="space-y-1">
@@ -2531,258 +2508,266 @@ export default function SalesFunnelView({
                         onChange={(e) =>
                           setModalForm((p) => ({ ...p, state: e.target.value }))
                         }
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label className="font-semibold">Status</label>
-                      <select
-                        disabled={!effectiveCanEditSheet || isOpenPoolView}
-                        value={modalForm.status}
-                        onChange={(e) => {
-                          setModalError(null);
-                          setModalForm((p) => ({
-                            ...p,
-                            status: e.target.value as FunnelEntryStatus,
-                          }));
-                        }}
-                        className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                      >
-                        {FUNNEL_ENTRY_STATUSES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="font-semibold">Follow-Up Date</label>
-                      <Input
-                        type="date"
-                        disabled={!effectiveCanEditSheet || isOpenPoolView}
-                        value={modalForm.followUpDate}
-                        onChange={(e) =>
-                          setModalForm((p) => ({ ...p, followUpDate: e.target.value }))
-                        }
                         className="h-9 text-xs"
                       />
                     </div>
                   </div>
+                </div>
 
-                  {modalForm.status === "Not Interested" && (
-                    <div className="space-y-1 p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800">
-                      <label className="font-bold text-rose-700 dark:text-rose-300">
-                        Not Interested Reason *
-                      </label>
-                      <Input
-                        disabled={!effectiveCanEditSheet || isOpenPoolView}
-                        value={modalForm.notInterestedReason}
-                        onChange={(e) => {
-                          setModalError(null);
-                          setModalForm((p) => ({
-                            ...p,
-                            notInterestedReason: e.target.value,
-                          }));
-                        }}
-                        placeholder="Enter specific reason why prospect declined..."
-                        className="h-8 text-xs bg-white dark:bg-slate-900 border-rose-300"
-                      />
-                    </div>
-                  )}
+                {modalForm.status === "Not Interested" && (
+                  <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1">
+                    <label className="font-bold text-rose-700 dark:text-rose-300">
+                      Not Interested Reason *
+                    </label>
+                    <Input
+                      disabled={!effectiveCanEditSheet || isOpenPoolView}
+                      value={modalForm.notInterestedReason}
+                      onChange={(e) => {
+                        setModalError(null);
+                        setModalForm((p) => ({
+                          ...p,
+                          notInterestedReason: e.target.value,
+                        }));
+                      }}
+                      placeholder="Specific reason why prospect declined..."
+                      className="h-8 text-xs bg-white dark:bg-slate-900 border-rose-300"
+                    />
+                  </div>
+                )}
 
-                  <div className="space-y-2 pt-1">
-                    <div className="font-bold text-[11px] uppercase tracking-wider text-slate-500">
-                      Collaborative Stakeholder Remarks
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <label className="font-semibold">
-                          BDM Remark {modalForm.status === "Not Interested" ? "*" : ""}
-                        </label>
-                        <textarea
-                          rows={2}
-                          disabled={!effectiveCanEditSheet || isOpenPoolView}
-                          value={modalForm.remark}
-                          onChange={(e) => {
-                            setModalError(null);
-                            setModalForm((p) => ({ ...p, remark: e.target.value }));
-                          }}
-                          placeholder="BDM call feedback..."
-                          className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                        />
-                      </div>
+                {customColumns.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                    {customColumns.map((col) => {
+                      const val = String(modalForm.customFields?.[col.key] ?? "");
+                      const updateCf = (next: string) =>
+                        setModalForm((p) => ({
+                          ...p,
+                          customFields: { ...(p.customFields || {}), [col.key]: next },
+                        }));
+                      return (
+                        <div key={col.id} className="space-y-1">
+                          <label className="font-semibold text-[11px]">{col.label}</label>
+                          {col.fieldType === "SELECT" ? (
+                            <select
+                              disabled={!effectiveCanEditSheet || isOpenPoolView}
+                              value={val}
+                              onChange={(e) => updateCf(e.target.value)}
+                              className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                            >
+                              <option value="">-- Select --</option>
+                              {(col.options || []).map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <Input
+                              disabled={!effectiveCanEditSheet || isOpenPoolView}
+                              type={
+                                col.fieldType === "NUMBER"
+                                  ? "number"
+                                  : col.fieldType === "DATE"
+                                    ? "date"
+                                    : "text"
+                              }
+                              value={val}
+                              onChange={(e) => updateCf(e.target.value)}
+                              className="h-8 text-xs"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
-                      <div className="space-y-1">
-                        <label className="font-semibold text-amber-700 dark:text-amber-300">
-                          TL Remark
-                        </label>
-                        <textarea
-                          rows={2}
-                          disabled={!effectiveCanEditSheet || isOpenPoolView}
-                          value={modalForm.tlRemark}
-                          onChange={(e) =>
-                            setModalForm((p) => ({ ...p, tlRemark: e.target.value }))
-                          }
-                          placeholder="Team Leader guidance..."
-                          className="w-full p-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/30 dark:bg-amber-950/20 text-xs"
-                        />
-                      </div>
+                <div className="space-y-1">
+                  <label className="font-semibold">
+                    BDM Remark {modalForm.status === "Not Interested" ? "*" : ""}
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={!effectiveCanEditSheet || isOpenPoolView}
+                    value={modalForm.remark}
+                    onChange={(e) => {
+                      setModalError(null);
+                      setModalForm((p) => ({ ...p, remark: e.target.value }));
+                    }}
+                    placeholder="Call summary, client feedback, or next step..."
+                    className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
 
-                      <div className="space-y-1">
-                        <label className="font-semibold text-sky-700 dark:text-sky-300">
-                          BM Remark
-                        </label>
-                        <textarea
-                          rows={2}
-                          disabled={!effectiveCanEditSheet || isOpenPoolView}
-                          value={modalForm.bmRemark}
-                          onChange={(e) =>
-                            setModalForm((p) => ({ ...p, bmRemark: e.target.value }))
-                          }
-                          placeholder="Branch Manager note..."
-                          className="w-full p-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/30 dark:bg-sky-950/20 text-xs"
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="font-semibold text-purple-700 dark:text-purple-300">
-                          Sales HOD Remark
-                        </label>
-                        <textarea
-                          rows={2}
-                          disabled={!effectiveCanEditSheet || isOpenPoolView}
-                          value={modalForm.hodRemark}
-                          onChange={(e) =>
-                            setModalForm((p) => ({ ...p, hodRemark: e.target.value }))
-                          }
-                          placeholder="HOD strategic input..."
-                          className="w-full p-2 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50/30 dark:bg-purple-950/20 text-xs"
-                        />
-                      </div>
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="space-y-1">
+                    <label className="font-semibold text-amber-700 dark:text-amber-300">
+                      TL Remark
+                    </label>
+                    <textarea
+                      rows={2}
+                      disabled={!effectiveCanEditSheet || isOpenPoolView}
+                      value={modalForm.tlRemark}
+                      onChange={(e) =>
+                        setModalForm((p) => ({ ...p, tlRemark: e.target.value }))
+                      }
+                      placeholder="Team Leader guidance..."
+                      className="w-full p-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/30 dark:bg-amber-950/20 text-xs"
+                    />
                   </div>
 
-                  {editingEntry.remarkLog.length > 0 && (
-                    <div className="space-y-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-800">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        Remark History
-                      </div>
-                      <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1">
-                        {[...editingEntry.remarkLog].reverse().map((item, idx) => (
-                          <div
-                            key={`${item.updatedAt}-${idx}`}
-                            className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 flex items-start justify-between gap-2"
-                          >
-                            <div>
-                              <span className="font-bold text-[#C66318] dark:text-[#F0944D] mr-1.5">
-                                [{item.authorRole}] {item.authorName}:
-                              </span>
-                              <span className="text-slate-700 dark:text-slate-200">
-                                {item.text}
-                              </span>
-                            </div>
-                            <span className="text-[10px] text-slate-400 shrink-0">
-                              {formatIstShortDate(item.updatedAt)}
+                  <div className="space-y-1">
+                    <label className="font-semibold text-sky-700 dark:text-sky-300">
+                      BM Remark
+                    </label>
+                    <textarea
+                      rows={2}
+                      disabled={!effectiveCanEditSheet || isOpenPoolView}
+                      value={modalForm.bmRemark}
+                      onChange={(e) =>
+                        setModalForm((p) => ({ ...p, bmRemark: e.target.value }))
+                      }
+                      placeholder="Branch Manager note..."
+                      className="w-full p-2 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/30 dark:bg-sky-950/20 text-xs"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="font-semibold text-purple-700 dark:text-purple-300">
+                      Sales HOD Remark
+                    </label>
+                    <textarea
+                      rows={2}
+                      disabled={!effectiveCanEditSheet || isOpenPoolView}
+                      value={modalForm.hodRemark}
+                      onChange={(e) =>
+                        setModalForm((p) => ({ ...p, hodRemark: e.target.value }))
+                      }
+                      placeholder="HOD strategic input..."
+                      className="w-full p-2 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50/30 dark:bg-purple-950/20 text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* Audit Trail History */}
+                {editingEntry.remarkLog.length > 0 && (
+                  <div className="space-y-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Remark History
+                    </div>
+                    <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1">
+                      {[...editingEntry.remarkLog].reverse().map((item, idx) => (
+                        <div
+                          key={`${item.updatedAt}-${idx}`}
+                          className="p-2 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 flex items-start justify-between gap-2"
+                        >
+                          <div>
+                            <span className="font-bold text-[#C66318] dark:text-[#F0944D] mr-1.5">
+                              [{item.authorRole}] {item.authorName}:
+                            </span>
+                            <span className="text-slate-700 dark:text-slate-200">
+                              {item.text}
                             </span>
                           </div>
-                        ))}
-                      </div>
+                          <span className="text-[10px] text-slate-400 shrink-0">
+                            {formatIstShortDate(item.updatedAt)}
+                          </span>
+                        </div>
+                      ))}
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  {modalError && (
-                    <p className="text-xs font-semibold text-rose-600 flex items-center gap-1">
-                      <AlertTriangle className="w-3.5 h-3.5" />
-                      {modalError}
-                    </p>
-                  )}
-                </div>
+                {modalError && (
+                  <p className="text-xs font-semibold text-rose-600 flex items-center gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    {modalError}
+                  </p>
+                )}
+              </div>
 
-                <div className="flex justify-end gap-2">
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setEditingEntry(null)}
+                >
+                  Close
+                </Button>
+                {effectiveCanEditSheet && !isOpenPoolView && (
                   <Button
                     type="button"
-                    variant="ghost"
                     size="sm"
-                    onClick={() => setEditingEntry(null)}
+                    disabled={savingRowId === editingEntry.id}
+                    onClick={handleSaveModal}
+                    className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
                   >
-                    Close
+                    {savingRowId === editingEntry.id && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
+                    )}
+                    Save Follow-Up
                   </Button>
-                  {effectiveCanEditSheet && !isOpenPoolView && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={savingRowId === editingEntry.id}
-                      onClick={handleSaveModal}
-                      className="bg-[#F0944D] hover:bg-[#d87c35] text-white"
-                    >
-                      {savingRowId === editingEntry.id && (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" />
-                      )}
-                      Save Follow-Up
-                    </Button>
-                  )}
-                </div>
-              </>
-            )}
-          </DialogContent>
-        </Dialog>
+                )}
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
-        {canImportFunnel && (
-          <FunnelImportWizardModal
-            open={isImportOpen}
-            onOpenChange={setIsImportOpen}
-            onImportSuccess={() => reloadWorkspace(activeSheet?.id)}
-            columns={columns}
-          />
-        )}
-        {canMassDeleteFunnel && (
-          <FunnelUndoMassDeleteModal
-            open={isUndoMassDeleteOpen}
-            onOpenChange={setIsUndoMassDeleteOpen}
-            sheets={sheets}
-            onDeleteSuccess={() => {
-              reloadWorkspace(activeSheet?.id);
-              router.refresh();
-            }}
-          />
-        )}
-
-        {canApproveExtendedFollowUp && (
-          <FunnelHodApprovalsModal
-            open={isHodApprovalsOpen}
-            onOpenChange={setIsHodApprovalsOpen}
-            approvals={pendingHodApprovals}
-            onDecisionSuccess={() => {
-              reloadWorkspace(activeSheet?.id);
-              router.refresh();
-            }}
-          />
-        )}
-
-
-        <SuperAdminBulkActionBar
-          isSuperAdmin={canBulkDeleteFunnel}
-          selectedCount={selectedIds.size}
-          moduleName="Sales Funnel"
-          onClear={() => setSelectedIds(new Set())}
-          isDeleting={isBulkDeleting}
-          onConfirmDelete={() =>
-            runFunnelBulkDelete({
-              moduleKey: "sales-funnel",
-              idsToDelete: Array.from(selectedIds),
-              onDeleted: (deletedIds) => {
-                setEntries((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
-                setSelectedIds(new Set());
-                router.refresh();
-              },
-            })
-          }
+      {/* Auto-Routed Daily CSV/XLSX Import Wizard */}
+      {canImportFunnel && (
+        <FunnelImportWizardModal
+          open={isImportOpen}
+          onOpenChange={setIsImportOpen}
+          onImportSuccess={() => reloadWorkspace(activeSheet?.id)}
+          columns={columns}
         />
-      </div>
-    </PermissionGuard>
+      )}
+
+      {canMassDeleteFunnel && (
+        <FunnelUndoMassDeleteModal
+          open={isUndoMassDeleteOpen}
+          onOpenChange={setIsUndoMassDeleteOpen}
+          sheets={sheets}
+          onDeleteSuccess={() => {
+            reloadWorkspace(activeSheet?.id);
+            router.refresh();
+          }}
+        />
+      )}
+
+      {canApproveExtendedFollowUp && (
+        <FunnelHodApprovalsModal
+          open={isHodApprovalsOpen}
+          onOpenChange={setIsHodApprovalsOpen}
+          approvals={pendingHodApprovals}
+          onDecisionSuccess={() => {
+            reloadWorkspace(activeSheet?.id);
+            router.refresh();
+          }}
+        />
+      )}
+
+      <SuperAdminBulkActionBar
+        isSuperAdmin={canBulkDeleteFunnel}
+        selectedCount={selectedIds.size}
+        moduleName="Sales Funnel"
+        onClear={() => setSelectedIds(new Set())}
+        isDeleting={isBulkDeleting}
+        onConfirmDelete={() =>
+          runFunnelBulkDelete({
+            moduleKey: "sales-funnel",
+            idsToDelete: Array.from(selectedIds),
+            onDeleted: (deletedIds) => {
+              setEntries((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+              setSelectedIds(new Set());
+              router.refresh();
+            },
+          })
+        }
+      />
+    </div>
+  </PermissionGuard>
   );
 }

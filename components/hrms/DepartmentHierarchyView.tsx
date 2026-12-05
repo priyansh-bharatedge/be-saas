@@ -110,6 +110,31 @@ export default function DepartmentHierarchyView({ initialData }: Props) {
         const filterMember = (m: HierarchyMember) => matchesQuery(m) && matchesStatus(m);
 
         const filteredHods = dept.hods.filter(filterMember);
+        const filteredBranchManagers = (dept.branchManagers || [])
+          .map((bmGroup) => {
+            const bmMatches = filterMember(bmGroup.branchManager);
+            const bmTls = bmGroup.teamLeaders
+              .map((tlGroup) => {
+                const leaderMatches = filterMember(tlGroup.leader);
+                const filteredMembers = tlGroup.members.filter(filterMember);
+                if (leaderMatches || filteredMembers.length > 0) {
+                  return { leader: tlGroup.leader, members: filteredMembers };
+                }
+                return null;
+              })
+              .filter(Boolean) as { leader: HierarchyMember; members: HierarchyMember[] }[];
+            const bmDirect = bmGroup.directMembers.filter(filterMember);
+            if (bmMatches || bmTls.length > 0 || bmDirect.length > 0) {
+              return {
+                branchManager: bmGroup.branchManager,
+                teamLeaders: bmTls,
+                directMembers: bmDirect,
+              };
+            }
+            return null;
+          })
+          .filter(Boolean) as typeof dept.branchManagers;
+
         const filteredTeamLeaders = dept.teamLeaders
           .map((tlGroup) => {
             const leaderMatches = filterMember(tlGroup.leader);
@@ -129,6 +154,7 @@ export default function DepartmentHierarchyView({ initialData }: Props) {
         return {
           ...dept,
           hods: filteredHods,
+          branchManagers: filteredBranchManagers,
           teamLeaders: filteredTeamLeaders,
           directMembers: filteredDirect,
         };
@@ -136,6 +162,7 @@ export default function DepartmentHierarchyView({ initialData }: Props) {
       .filter(
         (dept) =>
           dept.hods.length > 0 ||
+          (dept.branchManagers?.length || 0) > 0 ||
           dept.teamLeaders.length > 0 ||
           dept.directMembers.length > 0
       );
@@ -182,6 +209,8 @@ export default function DepartmentHierarchyView({ initialData }: Props) {
         return <Badge className="bg-indigo-600/90 text-white border-0 text-[10px]">Admin</Badge>;
       case SystemRole.HOD:
         return <Badge className="bg-blue-600/90 text-white border-0 text-[10px]">Head of Dept</Badge>;
+      case SystemRole.BRANCH_MANAGER:
+        return <Badge className="bg-teal-600/90 text-white border-0 text-[10px]">Branch Manager</Badge>;
       case SystemRole.TEAM_LEADER:
         return <Badge className="bg-amber-600/90 text-white border-0 text-[10px]">Team Leader</Badge>;
       default:
@@ -460,6 +489,141 @@ function DepartmentTreeCard({
                   getSystemRoleBadge={getSystemRoleBadge}
                 />
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* Tier 1.5: Branch Managers (Reporting to HOD, overseeing TLs & TMs) */}
+        {dept.branchManagers && dept.branchManagers.length > 0 && (
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <Building2 className="w-4 h-4 text-teal-600" />
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Branch Managers ({dept.branchManagers.length})
+              </h4>
+            </div>
+
+            <div className="space-y-4">
+              {dept.branchManagers.map(({ branchManager, teamLeaders: bmTls, directMembers: bmDirect }) => {
+                const expanded = isTlExpanded(branchManager.id);
+                const totalBmStaff =
+                  bmTls.reduce((acc, t) => acc + 1 + t.members.length, 0) + bmDirect.length;
+                return (
+                  <div
+                    key={branchManager.id}
+                    className="rounded-xl border border-teal-200/80 dark:border-teal-900/50 bg-teal-50/30 dark:bg-teal-950/15 overflow-hidden"
+                  >
+                    <div className="p-3.5 bg-white/85 dark:bg-slate-800/80 flex items-center justify-between gap-3 border-b border-teal-100 dark:border-teal-900/40">
+                      <div className="flex items-center gap-3">
+                        <button
+                          onClick={() => toggleTlExpand(branchManager.id)}
+                          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500"
+                        >
+                          {expanded ? (
+                            <ChevronDown className="w-4 h-4" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4" />
+                          )}
+                        </button>
+
+                        <div className="w-8 h-8 rounded-full bg-teal-600/15 text-teal-700 dark:text-teal-300 font-semibold text-xs flex items-center justify-center border border-teal-500/20">
+                          {branchManager.firstName.charAt(0)}{branchManager.lastName.charAt(0)}
+                        </div>
+
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {branchManager.name}
+                            </span>
+                            <Badge className="bg-teal-600 text-white text-[10px]">Branch Manager</Badge>
+                            <span className="text-[11px] text-slate-500">({branchManager.employeeId})</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500">{branchManager.designation}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <div className="hidden sm:block">{renderAttendanceBadge(branchManager)}</div>
+                        <span className="px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-[11px] font-medium border border-teal-200/80 dark:border-teal-800/60">
+                          {bmTls.length} TLs · {totalBmStaff} Staff
+                        </span>
+                      </div>
+                    </div>
+
+                    <AnimatePresence>
+                      {expanded && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: "auto", opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="p-3.5 space-y-3"
+                        >
+                          {bmTls.map(({ leader, members }) => {
+                            const tlExp = isTlExpanded(leader.id);
+                            return (
+                              <div
+                                key={leader.id}
+                                className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-900/50 overflow-hidden"
+                              >
+                                <div className="p-3 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800">
+                                  <div className="flex items-center gap-2.5">
+                                    <button
+                                      onClick={() => toggleTlExpand(leader.id)}
+                                      className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500"
+                                    >
+                                      {tlExp ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                                    </button>
+                                    <div>
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">{leader.name}</span>
+                                        <Badge className="bg-amber-600/90 text-white text-[10px]">Team Leader</Badge>
+                                      </div>
+                                      <p className="text-[11px] text-slate-500">{leader.designation}</p>
+                                    </div>
+                                  </div>
+                                  <span className="text-[11px] text-slate-500 font-medium">{members.length} Reports</span>
+                                </div>
+                                {tlExp && members.length > 0 && (
+                                  <div className="p-3 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                    {members.map((member) => (
+                                      <MemberCard
+                                        key={member.id}
+                                        member={member}
+                                        renderAttendanceBadge={renderAttendanceBadge}
+                                        getSystemRoleBadge={getSystemRoleBadge}
+                                      />
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+
+                          {bmDirect.length > 0 && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                              {bmDirect.map((member) => (
+                                <MemberCard
+                                  key={member.id}
+                                  member={member}
+                                  renderAttendanceBadge={renderAttendanceBadge}
+                                  getSystemRoleBadge={getSystemRoleBadge}
+                                />
+                              ))}
+                            </div>
+                          )}
+
+                          {bmTls.length === 0 && bmDirect.length === 0 && (
+                            <p className="text-xs text-slate-500 italic py-2 text-center">
+                              No Team Leaders or members currently assigned under this Branch Manager.
+                            </p>
+                          )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

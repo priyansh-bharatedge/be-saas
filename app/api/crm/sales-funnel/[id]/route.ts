@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { updateFunnelEntryAction } from "@/lib/actions/sales-funnel";
-import { FunnelEntryStatus } from "@/lib/hrms/sales-funnel";
+import {
+  FunnelEntryStatus,
+  normalizeFunnelStatusInput,
+} from "@/lib/hrms/sales-funnel";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +36,7 @@ export async function PATCH(
       ticketSize:
         typeof body.ticketSize === "number" ? body.ticketSize : undefined,
       status: (typeof body.status === "string"
-        ? body.status
+        ? normalizeFunnelStatusInput(body.status)
         : "Pending") as FunnelEntryStatus,
       notInterestedReason:
         body.notInterestedReason === null || typeof body.notInterestedReason === "string"

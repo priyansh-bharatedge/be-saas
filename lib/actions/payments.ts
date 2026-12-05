@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
-import { isSuperAdminUser, requirePermission } from "@/lib/auth/rbac";
+import { isSuperAdminUser, requireDashboardAccess, requirePermission } from "@/lib/auth/rbac";
 import { auditPaymentScreenshots } from "@/lib/ai/vision-auditor";
 import {
   paymentRecordSchema,
@@ -132,7 +132,7 @@ export async function getPaymentRecordsAction(params: {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const perm = await requirePermission(user, "CRM", "payment_records", "canView");
+    const perm = await requireDashboardAccess(user, "accounts_payments");
     if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getCrmUserScope(user, "payment_records");

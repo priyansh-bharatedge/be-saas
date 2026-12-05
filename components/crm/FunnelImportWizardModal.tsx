@@ -113,6 +113,7 @@ interface PreviewResponse {
     bdmEmail: string;
     matchedBdmName: string | null;
     sheetExists: boolean;
+    status?: string;
     isExtendedFollowUp: boolean;
     action: "INSERT" | "DUPLICATE_IN_CRM" | "DUPLICATE_IN_FILE" | "ERROR";
     duplicateType?: "CRM" | "FILE";
@@ -760,9 +761,30 @@ export function FunnelImportWizardModal({
                             </span>
                           ) : (
                             <div className="flex flex-col gap-0.5">
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
-                                <CheckCircle2 className="w-3.5 h-3.5" /> Route New Lead
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
+                                  <CheckCircle2 className="w-3.5 h-3.5" /> Route New Lead
+                                </span>
+                                {row.status && (
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
+                                      row.status === "Prospect"
+                                        ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                                        : row.status === "Introduction"
+                                          ? "bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300"
+                                          : row.status === "Converted"
+                                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                            : row.status === "Not Interested"
+                                              ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                                              : row.status === "Interested" || row.status === "Proposal Sent"
+                                                ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                                                : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                    }`}
+                                  >
+                                    {row.status}
+                                  </span>
+                                )}
+                              </div>
                               {row.isExtendedFollowUp && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                                   <CalendarClock className="w-3 h-3" /> &gt;14d Follow-Up

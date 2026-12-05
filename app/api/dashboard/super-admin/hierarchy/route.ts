@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { isSuperAdminUser } from "@/lib/auth/rbac";
+import { requireDashboardAccess } from "@/lib/auth/rbac";
 import { getSuperAdminHierarchyData } from "@/lib/actions/super-admin-hierarchy";
-import { Role, SystemRole } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
 
@@ -13,13 +12,9 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const isSuperAdmin = isSuperAdminUser(user);
-
-    if (!isSuperAdmin) {
-      return NextResponse.json(
-        { error: "Forbidden: Super Admin access required." },
-        { status: 403 }
-      );
+    const access = await requireDashboardAccess(user, "super_admin_command");
+    if (!access.allowed) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
     }
 
     const { searchParams } = new URL(req.url);

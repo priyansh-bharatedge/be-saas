@@ -12,6 +12,8 @@ export {
   getEffectivePermissions,
   checkPermission,
   requirePermission,
+  hasDashboardAccess,
+  requireDashboardAccess,
 } from "@/lib/auth/permissions";
 
 export type ModuleCode = "crm" | "hrms" | "support" | "chat";
@@ -100,6 +102,7 @@ export interface UserScopeFilter {
   isAdmin: boolean;
   isHrAdmin: boolean;
   isHod: boolean;
+  isBranchManager: boolean;
   isTl: boolean;
   isTm: boolean;
   canViewAll: boolean;
@@ -165,12 +168,13 @@ export async function resolveSubordinateIds(
 ): Promise<{ subordinateIds: string[]; departmentEmployeeIds: string[] }> {
   try {
     const deptFilter = department ? buildDepartmentWhereFilter(department) : null;
-    const [subordinates, deptStaff] = await Promise.all([
+    const [directSubordinates, deptStaff] = await Promise.all([
       db.employee.findMany({
         where: {
           OR: [
             { teamLeaderId: employeeId },
             { reportingManagerId: employeeId },
+            { branchManagerId: employeeId },
           ],
         },
         select: { id: true },
@@ -183,7 +187,23 @@ export async function resolveSubordinateIds(
         : Promise.resolve([]),
     ]);
 
-    const subordinateIds = Array.from(new Set(subordinates.map((s) => s.id)));
+    const directIds = Array.from(new Set(directSubordinates.map((s) => s.id)));
+    let indirectIds: string[] = [];
+    if (directIds.length > 0) {
+      const indirect = await db.employee.findMany({
+        where: {
+          OR: [
+            { teamLeaderId: { in: directIds } },
+            { reportingManagerId: { in: directIds } },
+            { branchManagerId: { in: directIds } },
+          ],
+        },
+        select: { id: true },
+      });
+      indirectIds = indirect.map((s) => s.id);
+    }
+
+    const subordinateIds = Array.from(new Set([...directIds, ...indirectIds]));
     const departmentEmployeeIds = Array.from(new Set(deptStaff.map((d) => d.id)));
 
     return { subordinateIds, departmentEmployeeIds };
@@ -210,6 +230,7 @@ export async function getScopeFilter(
     isAdmin: false,
     isHrAdmin: false,
     isHod: false,
+    isBranchManager: false,
     isTl: false,
     isTm: true,
     canViewAll: false,
@@ -231,6 +252,7 @@ export async function getScopeFilter(
       department: true,
       teamLeaderId: true,
       reportingManagerId: true,
+      branchManagerId: true,
     },
   });
 
@@ -248,9 +270,10 @@ export async function getScopeFilter(
     systemRole === SystemRole.HR_ADMIN ||
     (isHrDept && (systemRole === SystemRole.HOD || role === Role.HRMS));
   const isHod = isAdmin || systemRole === SystemRole.HOD;
+  const isBranchManager = !isAdmin && !isHod && systemRole === SystemRole.BRANCH_MANAGER;
   const isTl = systemRole === SystemRole.TEAM_LEADER;
-  const isTm = !isAdmin && !isHod && !isTl && !isHrAdmin;
-  const isItTlOrTm = !isAdmin && !isHrAdmin && !isHod && isItDept;
+  const isTm = !isAdmin && !isHod && !isBranchManager && !isTl && !isHrAdmin;
+  const isItTlOrTm = !isAdmin && !isHrAdmin && !isHod && !isBranchManager && isItDept;
 
   // Resolve hierarchy subordinates & department colleagues
   const { subordinateIds, departmentEmployeeIds } = await resolveSubordinateIds(
@@ -269,6 +292,7 @@ export async function getScopeFilter(
       isAdmin: true,
       isHrAdmin: true,
       isHod: true,
+      isBranchManager: false,
       isTl: false,
       isTm: false,
       canViewAll: true,
@@ -293,6 +317,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod,
+          isBranchManager,
           isTl,
           isTm,
           canViewAll: true,
@@ -314,6 +339,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod,
+          isBranchManager,
           isTl,
           isTm,
           canViewAll: true,
@@ -335,6 +361,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: true,
+          isBranchManager: false,
           isTl: false,
           isTm: false,
           canViewAll: true,
@@ -356,6 +383,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: true,
+          isBranchManager: false,
           isTl: false,
           isTm: false,
           canViewAll: false,
@@ -377,6 +405,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: false,
+          isBranchManager: false,
           isTl: false,
           isTm: true,
           canViewAll: false,
@@ -384,6 +413,29 @@ export async function getScopeFilter(
           allowedEmployeeIds: [user.id],
           departmentEmployeeIds: [],
           subordinateIds: [],
+        };
+      }
+
+      // Branch Manager: Own records + all TLs & TMs reporting under them
+      if (isBranchManager) {
+        const branchTeamScope = Array.from(new Set([user.id, ...subordinateIds]));
+        return {
+          currentUserId: user.id,
+          role,
+          systemRole,
+          department: dept,
+          isSuperAdmin: false,
+          isAdmin: false,
+          isHrAdmin: false,
+          isHod: false,
+          isBranchManager: true,
+          isTl: false,
+          isTm: false,
+          canViewAll: false,
+          canManageAll: false,
+          allowedEmployeeIds: branchTeamScope,
+          departmentEmployeeIds,
+          subordinateIds,
         };
       }
 
@@ -400,6 +452,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: false,
+          isBranchManager: false,
           isTl: true,
           isTm: false,
           canViewAll: false,
@@ -421,6 +474,7 @@ export async function getScopeFilter(
         isAdmin: false,
         isHrAdmin: false,
         isHod: false,
+        isBranchManager: false,
         isTl: false,
         isTm: true,
         canViewAll: false,
@@ -443,6 +497,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: true,
           isHod,
+          isBranchManager,
           isTl,
           isTm,
           canViewAll: true,
@@ -464,6 +519,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: false,
+          isBranchManager: false,
           isTl: false,
           isTm: true,
           canViewAll: false,
@@ -486,11 +542,35 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: true,
+          isBranchManager: false,
           isTl: false,
           isTm: false,
           canViewAll: false,
           canManageAll: false,
           allowedEmployeeIds: deptScope,
+          departmentEmployeeIds,
+          subordinateIds,
+        };
+      }
+
+      // Branch Manager: Own data + reporting TLs and TMs
+      if (isBranchManager) {
+        const branchTeamScope = Array.from(new Set([user.id, ...subordinateIds]));
+        return {
+          currentUserId: user.id,
+          role,
+          systemRole,
+          department: dept,
+          isSuperAdmin: false,
+          isAdmin: false,
+          isHrAdmin: false,
+          isHod: false,
+          isBranchManager: true,
+          isTl: false,
+          isTm: false,
+          canViewAll: false,
+          canManageAll: false,
+          allowedEmployeeIds: branchTeamScope,
           departmentEmployeeIds,
           subordinateIds,
         };
@@ -508,6 +588,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: false,
+          isBranchManager: false,
           isTl: true,
           isTm: false,
           canViewAll: false,
@@ -528,6 +609,7 @@ export async function getScopeFilter(
         isAdmin: false,
         isHrAdmin: false,
         isHod: false,
+        isBranchManager: false,
         isTl: false,
         isTm: true,
         canViewAll: false,
@@ -550,6 +632,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod,
+          isBranchManager,
           isTl,
           isTm,
           canViewAll: true,
@@ -571,6 +654,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod,
+          isBranchManager,
           isTl,
           isTm,
           canViewAll: true,
@@ -593,6 +677,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod,
+          isBranchManager,
           isTl,
           isTm,
           canViewAll: false,
@@ -615,11 +700,35 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: true,
+          isBranchManager: false,
           isTl: false,
           isTm: false,
           canViewAll: false,
           canManageAll: false,
           allowedEmployeeIds: deptScope,
+          departmentEmployeeIds,
+          subordinateIds,
+        };
+      }
+
+      // Branch Manager: Tickets raised by themselves or reporting TLs/TMs
+      if (isBranchManager) {
+        const branchTeamScope = Array.from(new Set([user.id, ...subordinateIds]));
+        return {
+          currentUserId: user.id,
+          role,
+          systemRole,
+          department: dept,
+          isSuperAdmin: false,
+          isAdmin: false,
+          isHrAdmin: false,
+          isHod: false,
+          isBranchManager: true,
+          isTl: false,
+          isTm: false,
+          canViewAll: false,
+          canManageAll: false,
+          allowedEmployeeIds: branchTeamScope,
           departmentEmployeeIds,
           subordinateIds,
         };
@@ -637,6 +746,7 @@ export async function getScopeFilter(
           isAdmin: false,
           isHrAdmin: false,
           isHod: false,
+          isBranchManager: false,
           isTl: true,
           isTm: false,
           canViewAll: false,
@@ -657,6 +767,7 @@ export async function getScopeFilter(
         isAdmin: false,
         isHrAdmin: false,
         isHod: false,
+        isBranchManager: false,
         isTl: false,
         isTm: true,
         canViewAll: false,

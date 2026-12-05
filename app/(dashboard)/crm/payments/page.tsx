@@ -1,6 +1,10 @@
+import { redirect } from "next/navigation";
 import DepartmentHeader from "@/components/layout/DepartmentHeader";
 import PageTransition from "@/components/animations/PageTransition";
 import PaymentsView from "@/components/crm/PaymentsView";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
+import { getCurrentUser } from "@/lib/auth/session";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
 import {
   getPaymentRecordsAction,
   getPaymentMasterDataAction,
@@ -9,6 +13,21 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function PaymentsPage() {
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect("/login");
+  }
+
+  const dashAccess = await hasDashboardAccess(user, "accounts_payments");
+  if (!dashAccess.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="Accounts & Payment Verification Restricted"
+        routeBadge="/crm/payments"
+      />
+    );
+  }
+
   const [paymentsRes, masterDataRes] = await Promise.all([
     getPaymentRecordsAction(),
     getPaymentMasterDataAction(),

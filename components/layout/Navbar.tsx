@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -8,6 +9,7 @@ import {
   Search,
   LayoutGrid,
   ChevronRight,
+  ChevronDown,
   Clock,
   Users,
   Compass,
@@ -21,11 +23,15 @@ import {
   FileText,
   Activity,
   CalendarCheck,
+  LayoutDashboard,
+  ArrowUpRight,
 } from "lucide-react";
 import { AuthUser } from "@/lib/auth/session";
 import NotificationBell from "@/components/notifications/NotificationBell";
 import TopBarChatIcon from "@/components/layout/TopBarChatIcon";
 import ThemeToggle from "@/components/layout/ThemeToggle";
+import { usePermissions } from "@/hooks/usePermissions";
+import { SYSTEM_DASHBOARDS } from "@/lib/auth/dashboard-registry";
 
 interface NavbarProps {
   user?: AuthUser | null;
@@ -33,6 +39,35 @@ interface NavbarProps {
 
 export function Navbar({ user }: NavbarProps) {
   const pathname = usePathname();
+  const { canViewDashboard, getModule, isSuperAdmin } = usePermissions();
+  const [hubOpen, setHubOpen] = useState(false);
+  const hubRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setHubOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!hubOpen) return;
+    const onPointer = (e: MouseEvent) => {
+      if (hubRef.current && !hubRef.current.contains(e.target as Node)) {
+        setHubOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHubOpen(false);
+    };
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [hubOpen]);
+
+  const authorizedDashboards = SYSTEM_DASHBOARDS.filter((d) =>
+    canViewDashboard(d.moduleKey)
+  );
 
   // Generate dynamic breadcrumbs matching reference ("Maham > Schedule")
   const getBreadcrumbs = () => {
@@ -184,15 +219,75 @@ export function Navbar({ user }: NavbarProps) {
 
         <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 mx-1" />
 
-        {/* Central Hub Button */}
-        <Link
-          href="/portal"
-          title="Central Gateway Hub"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold shadow-2xs transition-all hover:scale-105 active:scale-95"
-        >
-          <LayoutGrid className="h-3.5 w-3.5 text-[#C66318] dark:text-[#F0944D]" />
-          <span className="hidden sm:inline">Hub</span>
-        </Link>
+        {/* Central Hub & Dynamic Switcher Menu */}
+        <div ref={hubRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setHubOpen((prev) => !prev)}
+            title="Switch Product & Authorized Dashboards"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold shadow-2xs transition-all hover:scale-105 active:scale-95 cursor-pointer"
+          >
+            <LayoutGrid className="h-3.5 w-3.5 text-[#C66318] dark:text-[#F0944D]" />
+            <span className="hidden sm:inline">Hub</span>
+            <ChevronDown className="h-3 w-3 text-slate-400 hidden sm:inline" />
+          </button>
+
+          {hubOpen && (
+            <div className="absolute right-0 mt-2 w-80 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/90 dark:border-slate-800 shadow-[0_20px_50px_rgba(15,23,42,0.18)] p-2 z-50">
+              <div className="px-2.5 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Switch Product &amp; Dashboards
+                </span>
+                <Link
+                  href="/portal"
+                  onClick={() => setHubOpen(false)}
+                  className="text-[11px] font-semibold text-[#C66318] dark:text-[#F0944D] hover:underline flex items-center gap-0.5"
+                >
+                  Central Hub
+                  <ArrowUpRight className="h-3 w-3" />
+                </Link>
+              </div>
+
+              <div className="max-h-80 overflow-y-auto py-1 space-y-0.5">
+                {authorizedDashboards.length === 0 ? (
+                  <p className="px-3 py-4 text-center text-xs text-slate-400">
+                    No dashboards enabled for your account.
+                  </p>
+                ) : (
+                  authorizedDashboards.map((dash) => {
+                    const mod = getModule("DASHBOARDS", dash.moduleKey);
+                    const isCustomGrant = !isSuperAdmin && mod?.source === "USER_OVERRIDE";
+                    return (
+                      <Link
+                        key={dash.moduleKey}
+                        href={dash.href}
+                        onClick={() => setHubOpen(false)}
+                        className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors group"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <LayoutDashboard className="h-3.5 w-3.5 text-[#F0944D] shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              {dash.label}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-400 truncate">
+                              {dash.routeBadge}
+                            </div>
+                          </div>
+                        </div>
+                        {isCustomGrant && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-[#F0944D]/15 text-[#C66318] border border-[#F0944D]/30 shrink-0">
+                            Granted
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

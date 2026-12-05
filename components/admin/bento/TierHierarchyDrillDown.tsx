@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useRef, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   Building2,
   ChevronRight,
@@ -13,8 +14,10 @@ import {
   TrendingUp,
   MapPin,
   X,
+  ArrowRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getEmployeeOversightDashboardHref } from "@/lib/auth/view-as-route";
 import {
   SuperAdminBentoData,
   BentoBranchData,
@@ -56,6 +59,7 @@ export function TierHierarchyDrillDown({
   onSearchChange,
   workforceSnapshot,
 }: TierHierarchyDrillDownProps) {
+  const router = useRouter();
   const [internalSearchQuery, setInternalSearchQuery] = useState("");
   const searchQuery =
     controlledSearchQuery !== undefined ? controlledSearchQuery : internalSearchQuery;
@@ -64,6 +68,7 @@ export function TierHierarchyDrillDown({
     onSearchChange?.(q);
   };
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
   // Close hierarchy dropdown cleanly on click outside or Escape key
@@ -143,30 +148,9 @@ export function TierHierarchyDrillDown({
   }, [searchQuery, data.allEmployeesLookup]);
 
   const handleSelectSearchResult = (item: (typeof data.allEmployeesLookup)[0]) => {
-    if (item.tier === "HOD") {
-      onSelect({
-        tier: "hod",
-        branchId: item.branchId,
-        hodId: item.id,
-      });
-    } else if (item.tier === "TL") {
-      onSelect({
-        tier: "tl",
-        branchId: item.branchId,
-        hodId: item.hodId || "hod-default",
-        tlId: item.id,
-      });
-    } else if (item.tier === "TM") {
-      onSelect({
-        tier: "tm",
-        branchId: item.branchId,
-        hodId: item.hodId || "hod-default",
-        tlId: item.tlId || "tl-default",
-        tmId: item.id,
-      });
-    }
-    setSearchQuery("");
     setIsSearchFocused(false);
+    setSearchQuery("");
+    router.push(getEmployeeOversightDashboardHref(item.id, item.department));
   };
 
   return (
@@ -284,11 +268,26 @@ export function TierHierarchyDrillDown({
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
+                  setHighlightedIndex(0);
                   setIsSearchFocused(true);
                 }}
                 onFocus={() => setIsSearchFocused(true)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") {
+                  if (e.key === "ArrowDown" && searchResults.length > 0) {
+                    e.preventDefault();
+                    setIsSearchFocused(true);
+                    setHighlightedIndex((prev) => (prev + 1) % searchResults.length);
+                  } else if (e.key === "ArrowUp" && searchResults.length > 0) {
+                    e.preventDefault();
+                    setIsSearchFocused(true);
+                    setHighlightedIndex(
+                      (prev) => (prev - 1 + searchResults.length) % searchResults.length
+                    );
+                  } else if (e.key === "Enter" && searchResults.length > 0) {
+                    e.preventDefault();
+                    const selected = searchResults[highlightedIndex] || searchResults[0];
+                    if (selected) handleSelectSearchResult(selected);
+                  } else if (e.key === "Escape") {
                     setIsSearchFocused(false);
                     (e.target as HTMLInputElement).blur();
                   }
@@ -299,7 +298,10 @@ export function TierHierarchyDrillDown({
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
+                  onClick={() => {
+                    setSearchQuery("");
+                    setHighlightedIndex(0);
+                  }}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   <X className="w-3 h-3" />
@@ -309,16 +311,20 @@ export function TierHierarchyDrillDown({
 
             {/* Search Dropdown */}
             {isSearchFocused && searchResults.length > 0 && (
-              <div className="absolute top-full right-0 mt-2 w-80 bg-white/95 backdrop-blur-xl border border-slate-200/90 rounded-xl shadow-2xl p-2 z-[9999] max-h-80 overflow-y-auto space-y-1">
+              <div className="absolute top-full right-0 mt-2 w-96 max-w-[calc(100vw-2rem)] bg-white/95 backdrop-blur-xl border border-slate-200/90 rounded-xl shadow-2xl p-2 z-[9999] max-h-80 overflow-y-auto space-y-1">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 py-1">
                   Hierarchy Matches ({searchResults.length})
                 </div>
-                {searchResults.map((item) => (
+                {searchResults.map((item, idx) => (
                   <button
                     key={item.id}
                     type="button"
+                    onMouseEnter={() => setHighlightedIndex(idx)}
                     onClick={() => handleSelectSearchResult(item)}
-                    className="w-full p-2 rounded-xl text-left hover:bg-slate-50 flex items-center justify-between group transition-colors cursor-pointer"
+                    className={cn(
+                      "w-full p-2 rounded-xl text-left hover:bg-slate-50 flex items-center justify-between gap-2 group transition-colors cursor-pointer",
+                      idx === highlightedIndex && "bg-slate-50"
+                    )}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-xs font-bold text-slate-700 shrink-0">
@@ -333,16 +339,23 @@ export function TierHierarchyDrillDown({
                         </div>
                       </div>
                     </div>
-                    <span
-                      className={cn(
-                        "text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md shrink-0",
-                        item.tier === "HOD" && "bg-purple-100 text-purple-700",
-                        item.tier === "TL" && "bg-amber-100 text-amber-700",
-                        item.tier === "TM" && "bg-blue-100 text-blue-700"
-                      )}
-                    >
-                      {item.tier}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={cn(
+                          "text-[9px] font-black uppercase px-1.5 py-0.5 rounded-md shrink-0",
+                          item.tier === "HOD" && "bg-purple-100 text-purple-700",
+                          item.tier === "BM" && "bg-indigo-100 text-indigo-700",
+                          item.tier === "TL" && "bg-amber-100 text-amber-700",
+                          item.tier === "TM" && "bg-blue-100 text-blue-700"
+                        )}
+                      >
+                        {item.tier}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#C66318] opacity-80 group-hover:opacity-100 whitespace-nowrap">
+                        Open Dashboard
+                        <ArrowRight className="w-3 h-3 transition-transform group-hover:translate-x-0.5" />
+                      </span>
+                    </div>
                   </button>
                 ))}
               </div>

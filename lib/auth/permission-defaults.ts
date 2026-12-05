@@ -1,7 +1,8 @@
 import { PermissionDataScope, Role, SystemRole } from "@prisma/client";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
+import { getDashboardDefinition, SYSTEM_DASHBOARDS } from "@/lib/auth/dashboard-registry";
 
-export type PermissionProduct = "CRM" | "HRMS" | "SUPPORT" | "CHAT";
+export type PermissionProduct = "CRM" | "HRMS" | "SUPPORT" | "CHAT" | "DASHBOARDS";
 export type PermissionAction =
   | "canView"
   | "canCreate"
@@ -28,6 +29,7 @@ export interface PermissionCatalogModule {
   label: string;
   description: string;
   href?: string;
+  routeBadge?: string;
 }
 
 export const PERMISSION_CATALOG: PermissionCatalogModule[] = [
@@ -75,6 +77,16 @@ export const PERMISSION_CATALOG: PermissionCatalogModule[] = [
 
   // Team Chat
   { product: "CHAT", moduleKey: "messaging", label: "Team Chat Messaging", description: "Direct messages, channels, and file sharing.", href: "/chat" },
+
+  // System-Wide Dashboards Registry (Auto-populated from SYSTEM_DASHBOARDS)
+  ...SYSTEM_DASHBOARDS.map((dash) => ({
+    product: "DASHBOARDS" as const,
+    moduleKey: dash.moduleKey,
+    label: dash.label,
+    description: dash.description,
+    href: dash.href,
+    routeBadge: dash.routeBadge,
+  })),
 ];
 
 /**
@@ -208,6 +220,60 @@ export function getDefaultModulePermission(
   const isQualityDept = dept.includes("quality");
   const isItDept = dept.split(/[^a-z0-9]+/).filter(Boolean).includes("it");
   const isQualityOrItDept = isQualityDept || isItDept;
+
+  // System-Wide Dashboards defaults
+  if (product === "DASHBOARDS") {
+    const dashDef = getDashboardDefinition(moduleKey);
+    if (!dashDef || dashDef.superAdminDefaultOnly) {
+      return {
+        canView: false,
+        canCreate: false,
+        canEdit: false,
+        canDelete: false,
+        canApprove: false,
+        canImport: false,
+        canExport: false,
+        dataScope: PermissionDataScope.OWN,
+      };
+    }
+    if (
+      dashDef.moduleKey === "operations_handover" &&
+      isSalesDept &&
+      systemRole !== SystemRole.ADMIN
+    ) {
+      return {
+        canView: false,
+        canCreate: false,
+        canEdit: false,
+        canDelete: false,
+        canApprove: false,
+        canImport: false,
+        canExport: false,
+        dataScope: PermissionDataScope.OWN,
+      };
+    }
+    if (dashDef.moduleKey === "central_hub") {
+      return { ...VIEW_ONLY_OWN };
+    }
+    if (dashDef.linkedModule) {
+      const inherited = getDefaultModulePermission(
+        systemRole,
+        department,
+        dashDef.linkedModule.product,
+        dashDef.linkedModule.moduleKey,
+        legacyRole
+      );
+      return {
+        ...inherited,
+        canCreate: false,
+        canEdit: false,
+        canDelete: false,
+        canApprove: false,
+        canImport: false,
+      };
+    }
+    return { ...VIEW_ONLY_OWN };
+  }
 
   // ADMIN (org-wide management, excluding employee delete which stays HR/Super Admin only)
   if (systemRole === SystemRole.ADMIN) {
@@ -353,6 +419,141 @@ export function getDefaultModulePermission(
       };
     }
 
+    return { ...SELF_SERVICE_WRITE };
+  }
+
+  // BRANCH_MANAGER (sits between HOD and TEAM_LEADER — branch/cluster manager across TLs & TMs)
+  if (systemRole === SystemRole.BRANCH_MANAGER) {
+    if (isItDept) {
+      if (product === "CRM") {
+        return {
+          canView: false,
+          canCreate: false,
+          canEdit: false,
+          canDelete: false,
+          canApprove: false,
+          canImport: false,
+          canExport: false,
+          dataScope: PermissionDataScope.OWN,
+        };
+      }
+      if (product === "HRMS") {
+        if (["workflows", "inbox"].includes(moduleKey)) {
+          return {
+            canView: false,
+            canCreate: false,
+            canEdit: false,
+            canDelete: false,
+            canApprove: false,
+            canImport: false,
+            canExport: false,
+            dataScope: PermissionDataScope.OWN,
+          };
+        }
+        if (moduleKey === "employees" || ["payroll", "policies", "calendar", "performance", "social_wall", "surveys"].includes(moduleKey)) {
+          return {
+            ...VIEW_ONLY_OWN,
+            canCreate: moduleKey === "social_wall" || moduleKey === "surveys",
+            canEdit: moduleKey === "surveys",
+          };
+        }
+        return { ...SELF_SERVICE_WRITE };
+      }
+      if (product === "SUPPORT") {
+        return {
+          canView: true,
+          canCreate: true,
+          canEdit: true,
+          canDelete: false,
+          canApprove: false,
+          canImport: false,
+          canExport: false,
+          dataScope: PermissionDataScope.DEPARTMENT,
+        };
+      }
+      return { ...SELF_SERVICE_WRITE };
+    }
+
+    if (product === "CRM") {
+      const canManageSales =
+        ["leads", "prospects", "sales_funnel", "sales_reports", "quotations", "deals", "clients", "companies", "operations", "payment_records"].includes(moduleKey);
+      return {
+        canView: true,
+        canCreate: canManageSales,
+        canEdit: canManageSales,
+        canDelete: false,
+        canApprove: true,
+        canImport: false,
+        canExport: true,
+        dataScope: PermissionDataScope.TEAM,
+      };
+    }
+    if (product === "HRMS") {
+      if (["employees"].includes(moduleKey)) {
+        return {
+          canView: true,
+          canCreate: false,
+          canEdit: false,
+          canDelete: false,
+          canApprove: false,
+          canImport: false,
+          canExport: false,
+          dataScope: PermissionDataScope.TEAM,
+        };
+      }
+      if (["leaves", "regularization", "performance"].includes(moduleKey)) {
+        return {
+          canView: true,
+          canCreate: true,
+          canEdit: true,
+          canDelete: false,
+          canApprove: true,
+          canImport: false,
+          canExport: false,
+          dataScope: PermissionDataScope.TEAM,
+        };
+      }
+      if (moduleKey === "attendance") {
+        return {
+          canView: true,
+          canCreate: true,
+          canEdit: false,
+          canDelete: false,
+          canApprove: true,
+          canImport: false,
+          canExport: true,
+          dataScope: PermissionDataScope.TEAM,
+        };
+      }
+      if (["workflows", "inbox"].includes(moduleKey)) {
+        return {
+          canView: false,
+          canCreate: false,
+          canEdit: false,
+          canDelete: false,
+          canApprove: false,
+          canImport: false,
+          canExport: false,
+          dataScope: PermissionDataScope.OWN,
+        };
+      }
+      if (["payroll", "policies", "calendar"].includes(moduleKey)) {
+        return { ...VIEW_ONLY_OWN };
+      }
+      return { ...SELF_SERVICE_WRITE };
+    }
+    if (product === "SUPPORT") {
+      return {
+        canView: true,
+        canCreate: true,
+        canEdit: true,
+        canDelete: false,
+        canApprove: false,
+        canImport: false,
+        canExport: false,
+        dataScope: isQualityOrItDept ? PermissionDataScope.DEPARTMENT : PermissionDataScope.TEAM,
+      };
+    }
     return { ...SELF_SERVICE_WRITE };
   }
 

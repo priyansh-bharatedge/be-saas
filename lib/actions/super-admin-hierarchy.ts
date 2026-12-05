@@ -2,7 +2,7 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { isSuperAdminUser } from "@/lib/auth/role-utils";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
 import {
   Role,
   SystemRole,
@@ -264,10 +264,9 @@ export async function getSuperAdminHierarchyData(params?: {
     throw new Error("Unauthorized: Authentication required.");
   }
 
-  const isSuperAdmin = isSuperAdminUser(currentUser);
-
-  if (!isSuperAdmin) {
-    throw new Error("Forbidden: Strict Super Admin access required.");
+  const access = await hasDashboardAccess(currentUser, "super_admin_command");
+  if (!access.allowed) {
+    throw new Error("Forbidden: Executive Command dashboard access required.");
   }
 
   const bounds = await resolveDateFilter(
@@ -882,7 +881,7 @@ export async function getSuperAdminHierarchyData(params?: {
           bookedRevenue: hodRoll.bookedRevenue,
           targetAmount: hodRoll.targetAmount,
           attainmentRate: hodRoll.attainmentRate,
-          teamLeaders: h.teamLeaders.map((tl) => {
+          teamLeaders: [...(h.branchManagers || []).flatMap((bm) => bm.teamLeaders), ...h.teamLeaders].map((tl) => {
             const tlRoll = sumSubtreeMetrics(tl.subtreeIds);
             return {
               id: tl.employee.id,

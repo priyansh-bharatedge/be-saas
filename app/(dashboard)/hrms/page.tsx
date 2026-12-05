@@ -29,6 +29,8 @@ import { getDailyQuoteIndex, getIstDateClockInfo } from "@/lib/hrms/daily-quotes
 import HrmsHeroGreeting from "@/components/hrms/HrmsHeroGreeting";
 import HrmsOverviewAutoRefresh from "@/components/hrms/HrmsOverviewAutoRefresh";
 import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
 import {
   resolveAuthorizedViewAsUser,
   ViewAsAuthorizationError,
@@ -51,6 +53,16 @@ export default async function HRMSOverviewPage({ searchParams }: HRMSOverviewPag
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
+  }
+
+  const dashAccess = await hasDashboardAccess(user, "hrms_overview");
+  if (!dashAccess.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="HRMS Overview Dashboard Restricted"
+        routeBadge="/hrms"
+      />
+    );
   }
 
   const sp = await searchParams;

@@ -162,6 +162,7 @@ export async function createEmployeeAction(
         totalExperience: data.totalExperience?.trim() || null,
         branch: standardizeBranchLabel(data.branch),
         systemRole: (data.systemRole as SystemRole) || SystemRole.TEAM_MEMBER,
+        branchManagerId: data.branchManagerId || null,
         teamLeaderId: data.teamLeaderId || null,
         reportingManagerId: data.reportingManagerId || null,
         monthlyTarget: data.monthlyTarget ? Number(data.monthlyTarget) : null,
@@ -325,6 +326,9 @@ export async function getEmployeesAction(params: GetEmployeesParams = {}) {
         skip: all ? undefined : (page - 1) * pageSize,
         take: all ? undefined : pageSize,
         include: {
+          branchManager: {
+            select: { id: true, firstName: true, lastName: true, employeeId: true },
+          },
           teamLeader: {
             select: { id: true, firstName: true, lastName: true, employeeId: true },
           },
@@ -395,6 +399,7 @@ export async function getHierarchyManagersAction() {
         systemRole: {
           in: [
             SystemRole.TEAM_LEADER,
+            SystemRole.BRANCH_MANAGER,
             SystemRole.HOD,
             SystemRole.HR_ADMIN,
             SystemRole.ADMIN,
@@ -409,7 +414,9 @@ export async function getHierarchyManagersAction() {
         lastName: true,
         department: true,
         designation: true,
+        branch: true,
         systemRole: true,
+        branchManagerId: true,
       },
       orderBy: { firstName: "asc" },
     });
@@ -437,6 +444,7 @@ export async function getEmployeeByIdAction(id: string) {
     const employee = await db.employee.findUnique({
       where: { id },
       include: {
+        branchManager: true,
         teamLeader: true,
         reportingManager: true,
         teamMembers: {
@@ -466,6 +474,15 @@ export async function getEmployeeByIdAction(id: string) {
       dateOfJoining: employee.dateOfJoining instanceof Date ? employee.dateOfJoining.toISOString() : employee.dateOfJoining,
       createdAt: employee.createdAt instanceof Date ? employee.createdAt.toISOString() : employee.createdAt,
       updatedAt: employee.updatedAt instanceof Date ? employee.updatedAt.toISOString() : employee.updatedAt,
+      branchManager: employee.branchManager
+        ? {
+            ...employee.branchManager,
+            monthlyTarget:
+              employee.branchManager.monthlyTarget != null
+                ? Number(employee.branchManager.monthlyTarget)
+                : null,
+          }
+        : null,
       teamLeader: employee.teamLeader
         ? {
             ...employee.teamLeader,
@@ -677,6 +694,7 @@ export async function updateEmployeeAction(
         systemRole: (data.systemRole as SystemRole) || existing.systemRole,
         monthlyTarget: data.monthlyTarget ? Number(data.monthlyTarget) : null,
 
+        branchManagerId: data.branchManagerId || null,
         teamLeaderId: data.teamLeaderId || null,
         reportingManagerId: data.reportingManagerId || null,
 
@@ -826,6 +844,8 @@ export interface HierarchyMember {
   role: Role;
   avatarUrl: string | null;
   status: EmployeeStatus;
+  branchManagerId: string | null;
+  branchManagerName?: string | null;
   teamLeaderId: string | null;
   teamLeaderName?: string | null;
   reportingManagerId: string | null;
@@ -840,9 +860,19 @@ export interface HierarchyMember {
   subordinatesCount?: number;
 }
 
+export interface DepartmentBranchManagerGroup {
+  branchManager: HierarchyMember;
+  teamLeaders: {
+    leader: HierarchyMember;
+    members: HierarchyMember[];
+  }[];
+  directMembers: HierarchyMember[];
+}
+
 export interface DepartmentGroup {
   department: string;
   hods: HierarchyMember[];
+  branchManagers: DepartmentBranchManagerGroup[];
   teamLeaders: {
     leader: HierarchyMember;
     members: HierarchyMember[];
@@ -906,8 +936,12 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
         role: true,
         avatarUrl: true,
         status: true,
+        branchManagerId: true,
         teamLeaderId: true,
         reportingManagerId: true,
+        branchManager: {
+          select: { id: true, firstName: true, lastName: true },
+        },
         teamLeader: {
           select: { id: true, firstName: true, lastName: true },
         },
@@ -993,6 +1027,8 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
         role: e.role,
         avatarUrl: e.avatarUrl,
         status: e.status,
+        branchManagerId: e.branchManagerId,
+        branchManagerName: e.branchManager ? `${e.branchManager.firstName} ${e.branchManager.lastName}` : null,
         teamLeaderId: e.teamLeaderId,
         teamLeaderName: e.teamLeader ? `${e.teamLeader.firstName} ${e.teamLeader.lastName}` : null,
         reportingManagerId: e.reportingManagerId,
@@ -1056,17 +1092,27 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
           m.systemRole === SystemRole.SUPER_ADMIN
       );
 
+      // Identify Branch Managers (tier between HOD and TL)
+      const bmMembers = deptMembers.filter(
+        (m) => m.systemRole === SystemRole.BRANCH_MANAGER
+      );
+
       // Identify TLs
       const tlMembers = deptMembers.filter(
         (m) => m.systemRole === SystemRole.TEAM_LEADER
       );
 
-      // Map TL branches
+      // Map Hierarchy Branches (HOD -> BM -> TL -> TM)
       const handledMemberIds = new Set<string>();
       hods.forEach((h) => handledMemberIds.add(h.id));
+      bmMembers.forEach((bm) => handledMemberIds.add(bm.id));
       tlMembers.forEach((t) => handledMemberIds.add(t.id));
 
-      const teamLeaders = tlMembers.map((tl) => {
+      const bmIdSet = new Set(bmMembers.map((b) => b.id));
+      const directTlList: DepartmentGroup["teamLeaders"] = [];
+      const tlGroupsByBmId = new Map<string, DepartmentGroup["teamLeaders"]>();
+
+      for (const tl of tlMembers) {
         const team = deptMembers.filter(
           (m) =>
             !handledMemberIds.has(m.id) &&
@@ -1074,19 +1120,48 @@ export async function getDepartmentHierarchyAction(): Promise<ActionResult<Depar
         );
         team.forEach((m) => handledMemberIds.add(m.id));
         tl.subordinatesCount = team.length;
+        const tlGroup = { leader: tl, members: team };
+
+        const parentBmId =
+          (tl.branchManagerId && bmIdSet.has(tl.branchManagerId) && tl.branchManagerId) ||
+          (tl.reportingManagerId && bmIdSet.has(tl.reportingManagerId) && tl.reportingManagerId) ||
+          (tl.teamLeaderId && bmIdSet.has(tl.teamLeaderId) && tl.teamLeaderId) ||
+          null;
+
+        if (parentBmId) {
+          const list = tlGroupsByBmId.get(parentBmId) || [];
+          list.push(tlGroup);
+          tlGroupsByBmId.set(parentBmId, list);
+        } else {
+          directTlList.push(tlGroup);
+        }
+      }
+
+      const branchManagers: DepartmentBranchManagerGroup[] = bmMembers.map((bm) => {
+        const bmTls = tlGroupsByBmId.get(bm.id) || [];
+        const bmDirect = deptMembers.filter(
+          (m) =>
+            !handledMemberIds.has(m.id) &&
+            (m.branchManagerId === bm.id || m.reportingManagerId === bm.id || m.teamLeaderId === bm.id)
+        );
+        bmDirect.forEach((m) => handledMemberIds.add(m.id));
+        bm.subordinatesCount =
+          bmTls.reduce((acc, g) => acc + 1 + g.members.length, 0) + bmDirect.length;
         return {
-          leader: tl,
-          members: team,
+          branchManager: bm,
+          teamLeaders: bmTls,
+          directMembers: bmDirect,
         };
       });
 
-      // Direct members not under a TL
+      // Direct members not under a BM or TL
       const directMembers = deptMembers.filter((m) => !handledMemberIds.has(m.id));
 
       departmentGroups.push({
         department: deptName,
         hods,
-        teamLeaders,
+        branchManagers,
+        teamLeaders: directTlList,
         directMembers,
         stats: {
           totalEmployees: deptMembers.length,

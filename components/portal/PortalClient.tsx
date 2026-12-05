@@ -6,6 +6,8 @@ import { AuthUser } from "@/lib/auth/session";
 import { canAccessModule, ModuleCode } from "@/lib/auth/rbac";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { logoutAction } from "@/lib/auth/actions";
+import type { ResolvedUserPermissions } from "@/lib/auth/permissions";
+import type { DashboardKey } from "@/lib/auth/dashboard-registry";
 import {
   Building2,
   Users,
@@ -21,9 +23,10 @@ import { motion } from "framer-motion";
 
 interface PortalClientProps {
   initialUser: AuthUser;
+  initialPermissions?: ResolvedUserPermissions | null;
 }
 
-export function PortalClient({ initialUser }: PortalClientProps) {
+export function PortalClient({ initialUser, initialPermissions = null }: PortalClientProps) {
   const searchParams = useSearchParams();
   const deniedParam = searchParams.get("denied");
   const user = initialUser;
@@ -32,11 +35,44 @@ export function PortalClient({ initialUser }: PortalClientProps) {
     await logoutAction();
   };
 
-  // Determine RBAC permissions for the 3 modules based strictly on unified employee permissions
-  const crmAllowed = canAccessModule(user, "crm");
-  const hrmsAllowed = canAccessModule(user, "hrms");
-  const supportAllowed = canAccessModule(user, "support");
   const isAdminOrSuperAdmin = isSuperAdminUser(user);
+
+  const canDash = (key: DashboardKey): boolean => {
+    if (isAdminOrSuperAdmin || initialPermissions?.isSuperAdmin) return true;
+    const mod = initialPermissions?.modules?.[`DASHBOARDS:${key}`];
+    if (!mod) return false;
+    return Boolean(mod.canView);
+  };
+
+  // Unlock gateways cleanly for both canonical RBAC roles AND explicit User-Wise dashboard grants
+  const crmAllowed =
+    canAccessModule(user, "crm") ||
+    canDash("super_admin_command") ||
+    canDash("crm_department") ||
+    canDash("crm_sales_reports") ||
+    canDash("operations_handover") ||
+    canDash("accounts_payments");
+
+  const hrmsAllowed =
+    canAccessModule(user, "hrms") ||
+    canDash("hrms_overview") ||
+    canDash("hrms_attendance") ||
+    canDash("hrms_payroll");
+
+  const supportAllowed =
+    canAccessModule(user, "support") || canDash("support_quality");
+
+  const crmHref = isAdminOrSuperAdmin || canDash("super_admin_command")
+    ? "/admin"
+    : canDash("crm_department")
+      ? "/crm/dashboard"
+      : canAccessModule(user, "crm")
+        ? "/crm/leads"
+        : canDash("accounts_payments")
+          ? "/crm/payments"
+          : canDash("operations_handover")
+            ? "/crm/operations"
+            : "/crm/sales-reports";
 
   const gateways = [
     {
@@ -44,7 +80,7 @@ export function PortalClient({ initialUser }: PortalClientProps) {
       title: "CRM",
       subtitle: "Customer Relationship Management",
       description: "Deals, pipelines, and revenue workflows",
-      href: isAdminOrSuperAdmin ? "/admin" : "/crm/leads",
+      href: crmHref,
       isAllowed: crmAllowed,
       icon: Building2,
       accentColor: "#F0944D", // Brand orange

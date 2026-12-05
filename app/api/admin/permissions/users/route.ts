@@ -13,7 +13,7 @@ import { isSuperAdminUser } from "@/lib/auth/role-utils";
 export const dynamic = "force-dynamic";
 
 const userOverrideItemSchema = z.object({
-  product: z.enum(["CRM", "HRMS", "SUPPORT", "CHAT"]),
+  product: z.enum(["CRM", "HRMS", "SUPPORT", "CHAT", "DASHBOARDS"]),
   moduleKey: z.string().min(1),
   canView: z.boolean().nullable().optional(),
   canCreate: z.boolean().nullable().optional(),

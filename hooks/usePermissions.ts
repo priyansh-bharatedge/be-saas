@@ -10,6 +10,7 @@ import type {
   ResolvedModulePermission,
   ResolvedUserPermissions,
 } from "@/lib/auth/permissions";
+import { getDashboardDefinition, type DashboardKey } from "@/lib/auth/dashboard-registry";
 import { usePermissionsContext } from "@/components/providers/PermissionsProvider";
 
 export function usePermissions() {
@@ -90,6 +91,29 @@ export function usePermissions() {
     [data, getModule]
   );
 
+  const canViewDashboard = useCallback(
+    (dashboardKey: DashboardKey | string): boolean => {
+      if (data?.isSuperAdmin) return true;
+      const dashMod = getModule("DASHBOARDS", dashboardKey);
+      if (!dashMod) return false;
+      if (dashMod.source === "USER_OVERRIDE") {
+        return Boolean(dashMod.canView);
+      }
+      const dashDef = getDashboardDefinition(dashboardKey);
+      if (dashDef?.linkedModule) {
+        const linked = getModule(
+          dashDef.linkedModule.product,
+          dashDef.linkedModule.moduleKey
+        );
+        if (linked && linked.source === "USER_OVERRIDE" && dashMod.source !== "ROLE_OVERRIDE") {
+          return Boolean(linked.canView);
+        }
+      }
+      return Boolean(dashMod.canView);
+    },
+    [data, getModule]
+  );
+
   return {
     permissions: data,
     isLoading,
@@ -102,6 +126,7 @@ export function usePermissions() {
     },
     getModule,
     can,
+    canViewDashboard,
     refresh,
   };
 }

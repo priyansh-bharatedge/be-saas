@@ -13,6 +13,8 @@ import {
 } from "@/lib/auth/view-as";
 import { getTicketsAction, getQualityAuditDashboardAction } from "@/lib/actions/support";
 import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +31,16 @@ export default async function SupportOverviewPage({ searchParams }: SupportOverv
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
+  }
+
+  const dashAccess = await hasDashboardAccess(user, "support_quality");
+  if (!dashAccess.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="Support Desk & Quality Audit Dashboard Restricted"
+        routeBadge="/support"
+      />
+    );
   }
 
   const sp = await searchParams;

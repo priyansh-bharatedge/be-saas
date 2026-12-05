@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { OperationStage, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth/session";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requireDashboardAccess, requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import { getOperationsAction } from "@/lib/actions/operations";
 import {
@@ -34,17 +34,9 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
 
-    const perm = await requirePermission(user, "CRM", "operations", "canView");
+    const perm = await requireDashboardAccess(user, "operations_handover");
     if (!perm.allowed) {
       return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
-    }
-
-    const flags = getOperationRbacFlags(user);
-    if (flags.isSalesBlocked) {
-      return NextResponse.json(
-        { success: false, error: "Forbidden: Operations records are restricted from Sales." },
-        { status: 403 }
-      );
     }
 
     const { searchParams } = new URL(req.url);

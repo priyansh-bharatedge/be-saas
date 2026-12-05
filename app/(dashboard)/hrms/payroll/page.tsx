@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter } from "@/lib/auth/rbac";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
 import PageTransition from "@/components/animations/PageTransition";
 import PayrollView from "@/components/payroll/PayrollView";
 import {
@@ -22,6 +24,16 @@ export default async function HRMSPayrollPage() {
 
   if (!user) {
     redirect("/login");
+  }
+
+  const dashAccess = await hasDashboardAccess(user, "hrms_payroll");
+  if (!dashAccess.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="Payroll & Disbursal Dashboard Restricted"
+        routeBadge="/hrms/payroll"
+      />
+    );
   }
 
   const scope = await getScopeFilter(user, "hrms");

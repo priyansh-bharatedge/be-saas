@@ -1,9 +1,9 @@
+import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
 import DepartmentHeader from "@/components/layout/DepartmentHeader";
 import PageTransition from "@/components/animations/PageTransition";
-import { ShieldAlert } from "lucide-react";
-import Link from "next/link";
-import { Button } from "@/components/ui/button";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
 import OperationsView from "@/components/crm/OperationsView";
 import {
   getOperationsAction,
@@ -22,27 +22,18 @@ interface PageProps {
 
 export default async function OperationsPage({ searchParams }: PageProps) {
   const user = await getCurrentUser();
-  const userDept = (user?.department || "").toLowerCase();
+  if (!user) {
+    redirect("/login");
+  }
 
-  // Strict isolation guard: Sales department is blocked from Internal Operations
-  if (userDept.includes("sales")) {
+  const dashAccess = await hasDashboardAccess(user, "operations_handover");
+  if (!dashAccess.allowed) {
     return (
-      <PageTransition>
-        <div className="min-h-[500px] flex flex-col items-center justify-center p-8 text-center space-y-4">
-          <div className="h-14 w-14 rounded-2xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center shadow-xs">
-            <ShieldAlert className="h-7 w-7" />
-          </div>
-          <h2 className="text-xl font-bold text-slate-900">Department Restricted Area</h2>
-          <p className="text-sm text-slate-500 max-w-md">
-            Internal Operations workflows and service fulfillment tracking are strictly restricted from the Sales department.
-          </p>
-          <Link href="/crm">
-            <Button variant="outline" className="text-xs">
-              Return to CRM Dashboard
-            </Button>
-          </Link>
-        </div>
-      </PageTransition>
+      <DashboardAccessDenied
+        title="Operations & Legal Handover Dashboard Restricted"
+        routeBadge="/crm/operations"
+        description="Internal Operations workflows and Legal handover tracking are restricted for your role unless granted by Super Admin."
+      />
     );
   }
 

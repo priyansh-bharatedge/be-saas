@@ -2,7 +2,7 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter } from "@/lib/auth/rbac";
+import { getScopeFilter, requireDashboardAccess } from "@/lib/auth/rbac";
 import { canImportSalesReports } from "@/lib/hrms/sales-reports";
 import { getIstComponents } from "@/lib/hrms/attendance-rules";
 
@@ -30,6 +30,9 @@ export async function getSalesCallReportsAction(params: {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const perm = await requireDashboardAccess(user, "crm_sales_reports");
+    if (!perm.allowed) return { success: false, error: perm.error };
 
     const ist = getIstComponents(new Date());
     const month = params.month || ist.month + 1;

@@ -6,12 +6,13 @@ import { getProspectsDataAction } from "@/lib/actions/prospects";
 export const dynamic = "force-dynamic";
 
 interface ProspectsPageProps {
-  searchParams: Promise<{ tabId?: string; sheetId?: string }>;
+  searchParams: Promise<{ bmId?: string; tabId?: string; sheetId?: string }>;
 }
 
 export default async function ProspectsPage({ searchParams }: ProspectsPageProps) {
   const resolvedParams = await searchParams;
   const res = await getProspectsDataAction({
+    selectedBmId: resolvedParams?.bmId,
     selectedTabId: resolvedParams?.tabId,
     selectedSheetId: resolvedParams?.sheetId,
   });
@@ -21,7 +22,7 @@ export default async function ProspectsPage({ searchParams }: ProspectsPageProps
       <PageTransition>
         <DepartmentHeader
           title="Prospect Master Sheets"
-          description="Dynamic TL-wise & BDM/CDM sub-tabs with customizable column schemas and real-time cell tracking."
+          description="Branch Manager → Team Leader → BDM/CDM sub-tabs with customizable column schemas and real-time cell tracking."
           departmentBadge="CRM PRE-SALES"
         />
         <div className="p-8 rounded-2xl bg-white/70 border border-red-200 text-center">
@@ -34,6 +35,8 @@ export default async function ProspectsPage({ searchParams }: ProspectsPageProps
   }
 
   const {
+    bmTabs,
+    activeBmTab,
     tabs,
     activeTab,
     activeSheet,
@@ -41,6 +44,8 @@ export default async function ProspectsPage({ searchParams }: ProspectsPageProps
     rows,
     canManageSchema,
     canManageTabs,
+    canManageBmTabs,
+    userProspectRole,
     availableEmployees,
   } = res.data;
 
@@ -48,11 +53,13 @@ export default async function ProspectsPage({ searchParams }: ProspectsPageProps
     <PageTransition>
       <DepartmentHeader
         title="Prospect Master Sheets"
-        description="Dynamic TL-wise & BDM/CDM sub-tabs with customizable column schemas and real-time cell tracking."
+        description="Branch Manager → Team Leader → BDM/CDM sub-tabs with customizable column schemas and real-time cell tracking."
         departmentBadge="CRM PRE-SALES"
       />
 
       <ProspectsSpreadsheetView
+        initialBmTabs={bmTabs}
+        initialActiveBmTab={activeBmTab}
         initialTabs={tabs}
         initialActiveTab={activeTab}
         initialActiveSheet={activeSheet}
@@ -60,6 +67,8 @@ export default async function ProspectsPage({ searchParams }: ProspectsPageProps
         initialRows={rows}
         canManageSchema={canManageSchema}
         canManageTabs={canManageTabs}
+        canManageBmTabs={canManageBmTabs}
+        userProspectRole={userProspectRole}
         availableEmployees={availableEmployees}
       />
     </PageTransition>

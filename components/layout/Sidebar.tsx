@@ -42,6 +42,7 @@ import { logoutAction } from "@/lib/auth/actions";
 import { UserProfilePhotoModal } from "@/components/profile/UserProfilePhotoModal";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { PermissionProduct } from "@/lib/auth/permission-defaults";
+import { SYSTEM_DASHBOARDS, type DashboardKey } from "@/lib/auth/dashboard-registry";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
 
 interface SidebarProps {
@@ -120,7 +121,7 @@ export function Sidebar({ user }: SidebarProps) {
   const isHRMS = pathname.startsWith("/hrms");
   const isSupport = pathname.startsWith("/support");
   const isChat = pathname.startsWith("/chat");
-  const { can } = usePermissions();
+  const { can, canViewDashboard, getModule } = usePermissions();
 
   // Determine user permissions and department
   const userDept = (user?.department || "").toLowerCase();
@@ -131,6 +132,7 @@ export function Sidebar({ user }: SidebarProps) {
     isSuperAdmin ||
     user?.systemRole === "ADMIN" ||
     user?.systemRole === "HOD" ||
+    user?.systemRole === "BRANCH_MANAGER" ||
     user?.systemRole === "HR_ADMIN" ||
     (user?.systemRole === "TEAM_LEADER" && !isItDept);
   const isHrAdmin =
@@ -139,10 +141,17 @@ export function Sidebar({ user }: SidebarProps) {
     userDept.includes("hr") ||
     (userDept.includes("human resource") && user?.role === "HRMS");
 
+  const canViewModule = (product: PermissionProduct, moduleKey: string) =>
+    isSuperAdmin || can(product, moduleKey, "canView");
+
+  const canSeeDashboard = (dashboardKey: DashboardKey) =>
+    isSuperAdmin || canViewDashboard(dashboardKey);
+
   const getSettingsItems = (): NavItem[] => {
-    const items: NavItem[] = [
-      { title: "Central Hub", href: "/portal", icon: LayoutGrid },
-    ];
+    const items: NavItem[] = [];
+    if (canSeeDashboard("central_hub")) {
+      items.push({ title: "Central Hub", href: "/portal", icon: LayoutGrid });
+    }
     if (isSuperAdmin) {
       items.push({
         title: "Permissions Manager",
@@ -154,56 +163,86 @@ export function Sidebar({ user }: SidebarProps) {
     return items;
   };
 
-  const canViewModule = (product: PermissionProduct, moduleKey: string) =>
-    isSuperAdmin || can(product, moduleKey, "canView");
+  // Appends any dashboards explicitly granted via User-Wise Override outside the active domain menu
+  const withGrantedDashboardsSection = (sections: NavSection[]): NavSection[] => {
+    if (isSuperAdmin) return sections;
+    const existingHrefs = new Set<string>();
+    for (const sec of sections) {
+      for (const item of sec.items) {
+        existingHrefs.add(item.href.split("?")[0]);
+      }
+    }
+    const extraGranted: NavItem[] = SYSTEM_DASHBOARDS.filter((dash) => {
+      if (dash.moduleKey === "central_hub") return false;
+      const mod = getModule("DASHBOARDS", dash.moduleKey);
+      return mod?.source === "USER_OVERRIDE" && canSeeDashboard(dash.moduleKey) && !existingHrefs.has(dash.href);
+    }).map((dash) => ({
+      title: dash.label
+        .replace("Super Admin ", "")
+        .replace(" Dashboard", ""),
+      href: dash.href,
+      icon: LayoutDashboard,
+    }));
+
+    if (extraGranted.length === 0) return sections;
+
+    const settingsIdx = sections.findIndex((s) => s.section === "Settings and access");
+    const grantedSection: NavSection = {
+      section: "Granted Dashboards",
+      items: extraGranted,
+    };
+    if (settingsIdx >= 0) {
+      return [
+        ...sections.slice(0, settingsIdx),
+        grantedSection,
+        ...sections.slice(settingsIdx),
+      ];
+    }
+    return [...sections, grantedSection];
+  };
 
   // Dynamic Navigation Sections based strictly on Active Product
   const getNavSections = (): NavSection[] => {
     if (isAdmin) {
-      return [
-        {
-          section: "Executive Command",
-          items: [
+      const execItems: NavItem[] = canSeeDashboard("super_admin_command")
+        ? [
             { title: "Sales & Funnel BDM", href: "/admin", icon: LayoutDashboard },
             { title: "Financial Overview", href: "/admin?tab=financials", icon: TrendingUp },
             { title: "Operation Activity", href: "/admin?tab=activity", icon: Activity },
             { title: "Workforce Attendance", href: "/admin?tab=attendance", icon: Users },
-          ],
-        },
-        {
-          section: "CRM Modules",
-          items: [
-            { title: "Leads", href: "/crm/leads", icon: UserPlus },
-            { title: "Prospects", href: "/crm/prospects", icon: Table2 },
-            { title: "Sales Funnel", href: "/crm/sales-funnel", icon: Filter },
-            { title: "Quotations", href: "/crm/quotations", icon: FileText },
-            { title: "Payment Records", href: "/crm/payments", icon: IndianRupee },
-            { title: "Deals", href: "/crm/deals", icon: Briefcase },
-            { title: "Internal Operations", href: "/crm/operations", icon: GitBranch },
-            { title: "Sales Reports", href: "/crm/sales-reports", icon: Activity },
-            { title: "Clients", href: "/crm/clients", icon: Users },
-            { title: "Companies", href: "/crm/companies", icon: Building2 },
-            { title: "Services", href: "/crm/services", icon: Layers },
-          ],
-        },
-        {
-          section: "Enterprise Modules",
-          items: [
-            { title: "HRMS Portal", href: "/hrms", icon: Users },
-            { title: "Support Desk", href: "/support", icon: MessageSquare },
-            { title: "Team Chat", href: "/chat", icon: MessageSquare },
-          ],
-        },
-        {
-          section: "Settings and access",
-          items: getSettingsItems(),
-        },
-      ];
+          ]
+        : [];
+
+      const adminCrmItems: NavItem[] = [];
+      if (canSeeDashboard("crm_department")) adminCrmItems.push({ title: "Dept Dashboard", href: "/crm/dashboard", icon: LayoutDashboard });
+      if (canViewModule("CRM", "leads")) adminCrmItems.push({ title: "Leads", href: "/crm/leads", icon: UserPlus });
+      if (canViewModule("CRM", "prospects")) adminCrmItems.push({ title: "Prospects", href: "/crm/prospects", icon: Table2 });
+      if (canViewModule("CRM", "sales_funnel")) adminCrmItems.push({ title: "Sales Funnel", href: "/crm/sales-funnel", icon: Filter });
+      if (canViewModule("CRM", "quotations")) adminCrmItems.push({ title: "Quotations", href: "/crm/quotations", icon: FileText });
+      if (canSeeDashboard("accounts_payments") || canViewModule("CRM", "payment_records")) adminCrmItems.push({ title: "Payment Records", href: "/crm/payments", icon: IndianRupee });
+      if (canViewModule("CRM", "deals")) adminCrmItems.push({ title: "Deals", href: "/crm/deals", icon: Briefcase });
+      if (canSeeDashboard("operations_handover")) adminCrmItems.push({ title: "Internal Operations", href: "/crm/operations", icon: GitBranch });
+      if (canSeeDashboard("crm_sales_reports")) adminCrmItems.push({ title: "Sales Reports", href: "/crm/sales-reports", icon: Activity });
+      if (canViewModule("CRM", "clients")) adminCrmItems.push({ title: "Clients", href: "/crm/clients", icon: Users });
+      if (canViewModule("CRM", "companies")) adminCrmItems.push({ title: "Companies", href: "/crm/companies", icon: Building2 });
+      if (canViewModule("CRM", "services")) adminCrmItems.push({ title: "Services", href: "/crm/services", icon: Layers });
+
+      const adminEnterpriseItems: NavItem[] = [];
+      if (canSeeDashboard("hrms_overview")) adminEnterpriseItems.push({ title: "HRMS Portal", href: "/hrms", icon: Users });
+      if (canSeeDashboard("support_quality")) adminEnterpriseItems.push({ title: "Support Desk", href: "/support", icon: MessageSquare });
+      if (canViewModule("CHAT", "messaging")) adminEnterpriseItems.push({ title: "Team Chat", href: "/chat", icon: MessageSquare });
+
+      const adminSections: NavSection[] = [];
+      if (execItems.length > 0) adminSections.push({ section: "Executive Command", items: execItems });
+      if (adminCrmItems.length > 0) adminSections.push({ section: "CRM Modules", items: adminCrmItems });
+      if (adminEnterpriseItems.length > 0) adminSections.push({ section: "Enterprise Modules", items: adminEnterpriseItems });
+      adminSections.push({ section: "Settings and access", items: getSettingsItems() });
+      return withGrantedDashboardsSection(adminSections);
     }
 
     if (isCRM) {
       const crmItems: NavItem[] = [];
-      if (isSuperAdmin) {
+      if (canSeeDashboard("super_admin_command")) {
         crmItems.push({
           title: "Executive Command",
           href: "/admin",
@@ -211,7 +250,7 @@ export function Sidebar({ user }: SidebarProps) {
           shortcut: "⌘D",
         });
       }
-      if (canViewModule("CRM", "dashboard")) {
+      if (canSeeDashboard("crm_department")) {
         crmItems.push({
           title: isSuperAdmin ? "Dept Dashboard" : "Dashboard",
           href: "/crm/dashboard",
@@ -223,11 +262,11 @@ export function Sidebar({ user }: SidebarProps) {
       if (canViewModule("CRM", "prospects")) crmItems.push({ title: "Prospects", href: "/crm/prospects", icon: Table2 });
       if (canViewModule("CRM", "sales_funnel")) crmItems.push({ title: "Sales Funnel", href: "/crm/sales-funnel", icon: Filter });
       if (canViewModule("CRM", "quotations")) crmItems.push({ title: "Quotations", href: "/crm/quotations", icon: FileText });
-      if (canViewModule("CRM", "payment_records")) crmItems.push({ title: "Payment Records", href: "/crm/payments", icon: IndianRupee });
+      if (canSeeDashboard("accounts_payments")) crmItems.push({ title: "Payment Records", href: "/crm/payments", icon: IndianRupee });
       if (canViewModule("CRM", "deals")) crmItems.push({ title: "Deals", href: "/crm/deals", icon: Briefcase });
 
-      // Internal Operations is strictly hidden from the Sales department unless explicitly enabled
-      if (!isSalesDepartment && canViewModule("CRM", "operations")) {
+      // Respect explicit Operations Dashboard grants while keeping default isolation for Sales
+      if (canSeeDashboard("operations_handover")) {
         crmItems.push({
           title: "Internal Operations",
           href: "/crm/operations",
@@ -235,12 +274,12 @@ export function Sidebar({ user }: SidebarProps) {
         });
       }
 
-      if (canViewModule("CRM", "sales_reports")) crmItems.push({ title: "Sales Reports", href: "/crm/sales-reports", icon: Activity });
+      if (canSeeDashboard("crm_sales_reports")) crmItems.push({ title: "Sales Reports", href: "/crm/sales-reports", icon: Activity });
       if (canViewModule("CRM", "clients")) crmItems.push({ title: "Clients", href: "/crm/clients", icon: Users });
       if (canViewModule("CRM", "companies")) crmItems.push({ title: "Companies", href: "/crm/companies", icon: Building2 });
       if (canViewModule("CRM", "services")) crmItems.push({ title: "Services", href: "/crm/services", icon: Layers });
 
-      return [
+      return withGrantedDashboardsSection([
         {
           section: "CRM Modules",
           items: crmItems,
@@ -249,14 +288,14 @@ export function Sidebar({ user }: SidebarProps) {
           section: "Settings and access",
           items: getSettingsItems(),
         },
-      ];
+      ]);
     }
 
     if (isHRMS) {
       const hrmsItems: NavItem[] = [];
-      if (isSuperAdmin) {
+      if (canSeeDashboard("super_admin_command")) {
         hrmsItems.push({
-          title: "Dashboard",
+          title: "Executive Command",
           href: "/admin",
           icon: LayoutDashboard,
         });
@@ -268,15 +307,15 @@ export function Sidebar({ user }: SidebarProps) {
           icon: Inbox,
         });
       }
-      if (canViewModule("HRMS", "dashboard")) hrmsItems.push({ title: "Overview", href: "/hrms", icon: Compass, shortcut: "⌘M" });
+      if (canSeeDashboard("hrms_overview")) hrmsItems.push({ title: "Overview", href: "/hrms", icon: Compass, shortcut: "⌘M" });
       if (canViewModule("HRMS", "social_wall")) hrmsItems.push({ title: "Social Wall", href: "/hrms/social", icon: Award });
       if (canViewModule("HRMS", "employees")) hrmsItems.push({ title: "Directory", href: "/hrms/directory", icon: Users });
-      if (canViewModule("HRMS", "attendance")) hrmsItems.push({ title: "Attendance", href: "/hrms/attendance", icon: Clock });
+      if (canSeeDashboard("hrms_attendance")) hrmsItems.push({ title: "Attendance", href: "/hrms/attendance", icon: Clock });
       if (canViewModule("HRMS", "leaves")) hrmsItems.push({ title: "Leave & Off", href: "/hrms/leave", icon: CalendarCheck });
       if (canViewModule("HRMS", "reimbursements")) hrmsItems.push({ title: "Reimbursements", href: "/hrms/reimbursements", icon: Receipt });
       if (canViewModule("HRMS", "helpdesk")) hrmsItems.push({ title: "Helpdesk", href: "/hrms/helpdesk", icon: MessageSquare });
       if (canViewModule("HRMS", "performance")) hrmsItems.push({ title: "Performance", href: "/hrms/performance", icon: TrendingUp });
-      if (canViewModule("HRMS", "payroll")) hrmsItems.push({ title: "Payroll", href: "/hrms/payroll", icon: FileText });
+      if (canSeeDashboard("hrms_payroll")) hrmsItems.push({ title: "Payroll", href: "/hrms/payroll", icon: FileText });
       if (canViewModule("HRMS", "resignations")) hrmsItems.push({ title: "Resignations", href: "/hrms/resignations", icon: LogOut });
       if (canViewModule("HRMS", "surveys")) hrmsItems.push({ title: "Surveys", href: "/hrms/surveys", icon: Activity });
       if (canViewModule("HRMS", "calendar")) hrmsItems.push({ title: "Calendar", href: "/hrms/calendar", icon: Calendar });
@@ -300,7 +339,7 @@ export function Sidebar({ user }: SidebarProps) {
       }
       accessItems.push(...getSettingsItems());
 
-      return [
+      return withGrantedDashboardsSection([
         {
           section: "HRMS Modules",
           items: hrmsItems,
@@ -309,19 +348,19 @@ export function Sidebar({ user }: SidebarProps) {
           section: "Settings and access",
           items: accessItems,
         },
-      ];
+      ]);
     }
 
     if (isSupport) {
       const supportItems: NavItem[] = [];
-      if (isSuperAdmin) {
+      if (canSeeDashboard("super_admin_command")) {
         supportItems.push({
-          title: "Dashboard",
+          title: "Executive Command",
           href: "/admin",
           icon: LayoutDashboard,
         });
       }
-      if (canViewModule("SUPPORT", "tickets")) {
+      if (canSeeDashboard("support_quality")) {
         supportItems.push(
           { title: "Overview", href: "/support", icon: Compass },
           { title: "Tickets", href: "/support/tickets", icon: MessageSquare, badge: 2 },
@@ -329,7 +368,7 @@ export function Sidebar({ user }: SidebarProps) {
         );
       }
 
-      return [
+      return withGrantedDashboardsSection([
         {
           section: "Support Desk",
           items: supportItems,
@@ -338,33 +377,33 @@ export function Sidebar({ user }: SidebarProps) {
           section: "Settings and access",
           items: getSettingsItems(),
         },
-      ];
+      ]);
     }
 
     if (isChat) {
       const enterpriseModules: NavItem[] = [];
-      if (isSuperAdmin) {
+      if (canSeeDashboard("super_admin_command")) {
         enterpriseModules.push({
-          title: "Dashboard",
+          title: "Executive Command",
           href: "/admin",
           icon: LayoutDashboard,
         });
       }
-      if (!isSuperAdmin) {
+      if (!isSuperAdmin && (canSeeDashboard("crm_department") || canViewModule("CRM", "leads"))) {
         enterpriseModules.push({
           title: "CRM Suite",
-          href: canViewModule("CRM", "dashboard") ? "/crm/dashboard" : "/crm/leads",
+          href: canSeeDashboard("crm_department") ? "/crm/dashboard" : "/crm/leads",
           icon: Briefcase,
         });
       }
-      enterpriseModules.push(
-        { title: "HRMS Portal", href: "/hrms", icon: Users },
-        ...(canViewModule("SUPPORT", "tickets")
-          ? [{ title: "Support Desk", href: "/support", icon: MessageSquare }]
-          : [])
-      );
+      if (canSeeDashboard("hrms_overview")) {
+        enterpriseModules.push({ title: "HRMS Portal", href: "/hrms", icon: Users });
+      }
+      if (canSeeDashboard("support_quality")) {
+        enterpriseModules.push({ title: "Support Desk", href: "/support", icon: MessageSquare });
+      }
 
-      return [
+      return withGrantedDashboardsSection([
         {
           section: "Team Messaging",
           items: canViewModule("CHAT", "messaging")
@@ -379,24 +418,32 @@ export function Sidebar({ user }: SidebarProps) {
           section: "Settings and access",
           items: getSettingsItems(),
         },
-      ];
+      ]);
     }
 
     // Default / Global Fallback (including /settings/permissions)
     const fallbackMain: NavItem[] = [];
-    if (isSuperAdmin) {
+    if (canSeeDashboard("super_admin_command")) {
       fallbackMain.push({ title: "Dashboard", href: "/admin", icon: LayoutDashboard });
     }
-    fallbackMain.push({ title: "Overview", href: "/portal", icon: Compass });
-    if (!isSuperAdmin) {
-      fallbackMain.push({ title: "CRM Suite", href: "/crm/leads", icon: Briefcase });
+    if (canSeeDashboard("central_hub")) {
+      fallbackMain.push({ title: "Overview", href: "/portal", icon: Compass });
     }
-    fallbackMain.push(
-      { title: "HRMS Portal", href: "/hrms", icon: Users },
-      { title: "Support Desk", href: "/support", icon: MessageSquare }
-    );
+    if (!isSuperAdmin && (canSeeDashboard("crm_department") || canViewModule("CRM", "leads"))) {
+      fallbackMain.push({
+        title: "CRM Suite",
+        href: canSeeDashboard("crm_department") ? "/crm/dashboard" : "/crm/leads",
+        icon: Briefcase,
+      });
+    }
+    if (canSeeDashboard("hrms_overview")) {
+      fallbackMain.push({ title: "HRMS Portal", href: "/hrms", icon: Users });
+    }
+    if (canSeeDashboard("support_quality")) {
+      fallbackMain.push({ title: "Support Desk", href: "/support", icon: MessageSquare });
+    }
 
-    return [
+    return withGrantedDashboardsSection([
       {
         section: "Main menu",
         items: fallbackMain,
@@ -405,7 +452,7 @@ export function Sidebar({ user }: SidebarProps) {
         section: "Settings and access",
         items: getSettingsItems(),
       },
-    ];
+    ]);
   };
 
   const navSections = getNavSections();

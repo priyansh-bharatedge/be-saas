@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
 import { isHrAdminRole, isItDepartment } from "@/lib/auth/rbac";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
 import ClockWidget from "@/components/attendance/ClockWidget";
 import EmployeesOnBreakPanel from "@/components/attendance/EmployeesOnBreakPanel";
 import AttendanceReportView from "@/components/attendance/AttendanceReportView";
@@ -25,6 +27,16 @@ export default async function HRMSAttendancePage() {
 
   if (!user) {
     redirect("/login");
+  }
+
+  const dashAccess = await hasDashboardAccess(user, "hrms_attendance");
+  if (!dashAccess.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="Attendance & Telemetry Dashboard Restricted"
+        routeBadge="/hrms/attendance"
+      />
+    );
   }
 
   // Check whether user has organizational HR admin access or self-service access

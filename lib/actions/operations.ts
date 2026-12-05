@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requireDashboardAccess, requirePermission } from "@/lib/auth/rbac";
 import {
   operationFormSchema,
   qualityAuditSchema,
@@ -66,7 +66,7 @@ export async function getOperationsAction(params: {
     if (!user) return { success: false, error: "Unauthorized." };
 
     const scope = await getCrmUserScope(user, "operations");
-    const perm = await requirePermission(user, "CRM", "operations", "canView");
+    const perm = await requireDashboardAccess(user, "operations_handover");
     if (!perm.allowed) return { success: false, error: perm.error };
     const userDept = (user.department || "").toLowerCase().trim();
     const isSuperAdmin =

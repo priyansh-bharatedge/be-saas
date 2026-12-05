@@ -3,6 +3,7 @@
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
 import {
   Role,
   SystemRole,
@@ -303,13 +304,27 @@ export async function assertSuperAdmin() {
   return user;
 }
 
+export async function assertExecutiveDashboardAccess() {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error("UNAUTHORIZED");
+  }
+
+  const access = await hasDashboardAccess(user, "super_admin_command");
+  if (!access.allowed) {
+    throw new Error("FORBIDDEN");
+  }
+
+  return user;
+}
+
 /**
  * Core Data Engine: Fetches aggregated Super Admin Dashboard data
  */
 export async function getSuperAdminDashboardData(
   params?: SuperAdminDashboardParams
 ): Promise<SuperAdminDashboardData> {
-  await assertSuperAdmin();
+  await assertExecutiveDashboardAccess();
 
   const bounds = await resolveDateFilter(
     params?.range,

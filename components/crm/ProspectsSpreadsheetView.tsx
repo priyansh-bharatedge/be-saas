@@ -19,6 +19,7 @@ import {
   Loader2,
   X,
   FileSpreadsheet,
+  Building2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,10 +42,15 @@ import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import {
+  SerializedProspectBranchTab,
   SerializedProspectTab,
   SerializedProspectSheet,
   SerializedProspectColumn,
   SerializedProspectRow,
+  ProspectEmployeeOption,
+  createProspectBranchTabAction,
+  updateProspectBranchTabAction,
+  deleteProspectBranchTabAction,
   createProspectTabAction,
   updateProspectTabAction,
   deleteProspectTabAction,
@@ -61,6 +67,8 @@ import {
 import { z } from "zod";
 
 interface ProspectsSpreadsheetViewProps {
+  initialBmTabs: SerializedProspectBranchTab[];
+  initialActiveBmTab: SerializedProspectBranchTab | null;
   initialTabs: SerializedProspectTab[];
   initialActiveTab: SerializedProspectTab | null;
   initialActiveSheet: SerializedProspectSheet | null;
@@ -68,10 +76,14 @@ interface ProspectsSpreadsheetViewProps {
   initialRows: SerializedProspectRow[];
   canManageSchema: boolean;
   canManageTabs: boolean;
-  availableEmployees: { id: string; name: string; department: string }[];
+  canManageBmTabs: boolean;
+  userProspectRole: "HOD_ADMIN" | "BRANCH_MANAGER" | "TEAM_LEADER" | "TEAM_MEMBER";
+  availableEmployees: ProspectEmployeeOption[];
 }
 
 export default function ProspectsSpreadsheetView({
+  initialBmTabs,
+  initialActiveBmTab,
   initialTabs,
   initialActiveTab,
   initialActiveSheet,
@@ -79,6 +91,8 @@ export default function ProspectsSpreadsheetView({
   initialRows,
   canManageSchema,
   canManageTabs,
+  canManageBmTabs,
+  userProspectRole,
   availableEmployees,
 }: ProspectsSpreadsheetViewProps) {
   const router = useRouter();
@@ -100,26 +114,56 @@ export default function ProspectsSpreadsheetView({
     runBulkDelete: runRowBulkDelete,
   } = useSuperAdminBulkSelect();
 
+  const [bmTabs, setBmTabs] = useState<SerializedProspectBranchTab[]>(initialBmTabs);
+  const [activeBmTab, setActiveBmTab] = useState<SerializedProspectBranchTab | null>(initialActiveBmTab);
   const [tabs, setTabs] = useState<SerializedProspectTab[]>(initialTabs);
   const [activeTab, setActiveTab] = useState<SerializedProspectTab | null>(initialActiveTab);
   const [activeSheet, setActiveSheet] = useState<SerializedProspectSheet | null>(initialActiveSheet);
   const [columns, setColumns] = useState<SerializedProspectColumn[]>(initialColumns);
   const [rows, setRows] = useState<SerializedProspectRow[]>(initialRows);
 
+  const filteredTlTabs = activeBmTab
+    ? tabs.filter((t) => t.effectiveBmTabId === activeBmTab.id)
+    : tabs;
+
+  const branchManagerOptions = availableEmployees.filter((e) =>
+    ["BRANCH_MANAGER", "HOD", "ADMIN", "SUPER_ADMIN"].includes(e.systemRole)
+  );
+
   const [search, setSearch] = useState("");
   const [isPending, startTransition] = useTransition();
   const [savingCellKey, setSavingCellKey] = useState<string | null>(null);
 
-  // Tab & Sheet Modals
+  // Branch Manager (Tier 1) Modals
+  const [isAddBmTabOpen, setIsAddBmTabOpen] = useState(false);
+  const [newBmTabName, setNewBmTabName] = useState("");
+  const [newBmTabManagerId, setNewBmTabManagerId] = useState("");
+  const [newBmTabBranchLabel, setNewBmTabBranchLabel] = useState("");
+  const [isCreatingBmTab, setIsCreatingBmTab] = useState(false);
+
+  const [editingBmTab, setEditingBmTab] = useState<SerializedProspectBranchTab | null>(null);
+  const [editBmTabName, setEditBmTabName] = useState("");
+  const [editBmTabManagerId, setEditBmTabManagerId] = useState("");
+  const [editBmTabBranchLabel, setEditBmTabBranchLabel] = useState("");
+  const [isUpdatingBmTab, setIsUpdatingBmTab] = useState(false);
+
+  const [deletingBmTab, setDeletingBmTab] = useState<SerializedProspectBranchTab | null>(null);
+  const [isDeletingBmTab, setIsDeletingBmTab] = useState(false);
+
+  // TL Tab (Tier 2) & Sheet (Tier 3) Modals
   const [isAddTabOpen, setIsAddTabOpen] = useState(false);
   const [newTabName, setNewTabName] = useState("");
   const [newTabTlId, setNewTabTlId] = useState("");
+  const [newTabBmId, setNewTabBmId] = useState(
+    initialActiveBmTab?.branchManagerId || ""
+  );
   const [isCreatingTab, setIsCreatingTab] = useState(false);
 
-  // Edit & Delete Tab States (HOD Only)
+  // Edit & Delete Tab States (HOD / BM)
   const [editingTab, setEditingTab] = useState<SerializedProspectTab | null>(null);
   const [editTabName, setEditTabName] = useState("");
   const [editTabTlId, setEditTabTlId] = useState("");
+  const [editTabBmId, setEditTabBmId] = useState("");
   const [isUpdatingTab, setIsUpdatingTab] = useState(false);
 
   const [deletingTab, setDeletingTab] = useState<SerializedProspectTab | null>(null);
@@ -133,7 +177,7 @@ export default function ProspectsSpreadsheetView({
   const [deletingSheet, setDeletingSheet] = useState<SerializedProspectSheet | null>(null);
   const [isDeletingSheet, setIsDeletingSheet] = useState(false);
 
-  // Column Schema Modal (HOD)
+  // Column Schema Modal (HOD / BM)
   const [isColumnModalOpen, setIsColumnModalOpen] = useState(false);
   const [newColName, setNewColName] = useState("");
   const [newColType, setNewColType] = useState("TEXT");
@@ -146,7 +190,18 @@ export default function ProspectsSpreadsheetView({
   // Row Delete Modal
   const [deletingRowId, setDeletingRowId] = useState<string | null>(null);
 
-  // Switch Active Tab
+  // Switch Tier-1 Branch Manager Tab
+  const handleSwitchBmTab = (bmTab: SerializedProspectBranchTab) => {
+    setActiveBmTab(bmTab);
+    const matchingTlTabs = tabs.filter((t) => t.effectiveBmTabId === bmTab.id);
+    const firstTab = matchingTlTabs[0] || null;
+    const firstSheet = firstTab?.sheets[0] || null;
+    setActiveTab(firstTab);
+    setActiveSheet(firstSheet);
+    window.location.href = `/crm/prospects?bmId=${encodeURIComponent(bmTab.id)}${firstTab ? `&tabId=${firstTab.id}` : ""}${firstSheet ? `&sheetId=${firstSheet.id}` : ""}`;
+  };
+
+  // Switch Tier-2 Team Leader Tab
   const handleSwitchTab = (tab: SerializedProspectTab) => {
     setActiveTab(tab);
     if (tab.sheets.length > 0) {
@@ -154,14 +209,15 @@ export default function ProspectsSpreadsheetView({
     } else {
       setActiveSheet(null);
     }
-    // Reload data for this tab
-    window.location.href = `/crm/prospects?tabId=${tab.id}${tab.sheets[0] ? `&sheetId=${tab.sheets[0].id}` : ""}`;
+    const bmParam = activeBmTab?.id || tab.effectiveBmTabId;
+    window.location.href = `/crm/prospects?bmId=${encodeURIComponent(bmParam)}&tabId=${tab.id}${tab.sheets[0] ? `&sheetId=${tab.sheets[0].id}` : ""}`;
   };
 
-  // Switch Active Sub-Sheet
+  // Switch Tier-3 Active Sub-Sheet
   const handleSwitchSheet = (sheet: SerializedProspectSheet) => {
     setActiveSheet(sheet);
-    window.location.href = `/crm/prospects?tabId=${activeTab?.id}&sheetId=${sheet.id}`;
+    const bmParam = activeBmTab?.id || activeTab?.effectiveBmTabId || "";
+    window.location.href = `/crm/prospects?${bmParam ? `bmId=${encodeURIComponent(bmParam)}&` : ""}tabId=${activeTab?.id}&sheetId=${sheet.id}`;
   };
 
   // Inline Cell Edit Handler
@@ -243,7 +299,112 @@ export default function ProspectsSpreadsheetView({
     }
   };
 
-  // Create TL Tab (HOD)
+  // Create Tier-1 Branch Manager Tab (HOD / Super Admin)
+  const handleCreateBmTab = async () => {
+    if (!newBmTabName.trim()) {
+      toast.error("Please enter a Branch Manager tab name.");
+      return;
+    }
+    setIsCreatingBmTab(true);
+    try {
+      const res = await createProspectBranchTabAction({
+        name: newBmTabName.trim(),
+        branchManagerId: newBmTabManagerId || null,
+        branchLabel: newBmTabBranchLabel.trim() || null,
+      });
+      if (res.success && res.data?.branchTabId) {
+        toast.success(`Branch Manager tab "${newBmTabName.trim()}" created!`);
+        setIsAddBmTabOpen(false);
+        setNewBmTabName("");
+        setNewBmTabManagerId("");
+        setNewBmTabBranchLabel("");
+        window.location.href = `/crm/prospects?bmId=${encodeURIComponent(res.data.branchTabId)}`;
+      } else {
+        toast.error(res.error || "Failed to create Branch Manager tab.");
+      }
+    } catch {
+      toast.error("Failed to create Branch Manager tab.");
+    } finally {
+      setIsCreatingBmTab(false);
+    }
+  };
+
+  // Open Edit Tier-1 Branch Manager Tab
+  const handleOpenEditBmTab = (
+    bmTab: SerializedProspectBranchTab,
+    e?: React.MouseEvent
+  ) => {
+    e?.stopPropagation();
+    if (bmTab.isFallbackUnassigned) return;
+    setEditingBmTab(bmTab);
+    setEditBmTabName(bmTab.name);
+    setEditBmTabManagerId(bmTab.branchManagerId || "");
+    setEditBmTabBranchLabel(bmTab.branchLabel || "");
+  };
+
+  // Submit Edit Tier-1 Branch Manager Tab
+  const handleUpdateBmTabSubmit = async () => {
+    if (!editingBmTab) return;
+    const trimmed = editBmTabName.trim();
+    if (!trimmed) {
+      toast.error("Branch Manager tab name cannot be empty.");
+      return;
+    }
+    setIsUpdatingBmTab(true);
+    try {
+      const res = await updateProspectBranchTabAction({
+        branchTabId: editingBmTab.id,
+        name: trimmed,
+        branchManagerId: editBmTabManagerId || null,
+        branchLabel: editBmTabBranchLabel.trim() || null,
+      });
+      if (res.success && res.data?.branchTabId) {
+        toast.success(`Branch Manager tab "${trimmed}" updated!`);
+        setEditingBmTab(null);
+        window.location.href = `/crm/prospects?bmId=${encodeURIComponent(res.data.branchTabId)}`;
+      } else {
+        toast.error(res.error || "Failed to update Branch Manager tab.");
+      }
+    } catch {
+      toast.error("An error occurred while updating Branch Manager tab.");
+    } finally {
+      setIsUpdatingBmTab(false);
+    }
+  };
+
+  // Open Delete Tier-1 Branch Manager Tab
+  const handleOpenDeleteBmTab = (
+    bmTab: SerializedProspectBranchTab,
+    e?: React.MouseEvent
+  ) => {
+    e?.stopPropagation();
+    if (bmTab.isFallbackUnassigned) return;
+    setDeletingBmTab(bmTab);
+  };
+
+  // Confirm Delete Tier-1 Branch Manager Tab (non-destructive: preserves TL tabs & sheets)
+  const handleConfirmDeleteBmTab = async () => {
+    if (!deletingBmTab) return;
+    setIsDeletingBmTab(true);
+    try {
+      const res = await deleteProspectBranchTabAction(deletingBmTab.id);
+      if (res.success) {
+        toast.success(
+          `Branch Manager tab "${deletingBmTab.name}" removed. Team Leader sheets remain preserved.`
+        );
+        setDeletingBmTab(null);
+        window.location.href = "/crm/prospects";
+      } else {
+        toast.error(res.error || "Failed to delete Branch Manager tab.");
+      }
+    } catch {
+      toast.error("An error occurred while deleting the Branch Manager tab.");
+    } finally {
+      setIsDeletingBmTab(false);
+    }
+  };
+
+  // Create TL Tab (HOD / Branch Manager)
   const handleCreateTab = async () => {
     if (!newTabName.trim()) {
       toast.error("Please enter a tab name.");
@@ -251,14 +412,31 @@ export default function ProspectsSpreadsheetView({
     }
     setIsCreatingTab(true);
     try {
-      const res = await createProspectTabAction(newTabName.trim(), newTabTlId || undefined);
+      const resolvedBmId =
+        newTabBmId ||
+        (userProspectRole === "BRANCH_MANAGER"
+          ? activeBmTab?.branchManagerId || null
+          : activeBmTab?.branchManagerId || null);
+      const matchedCustomBmTab = resolvedBmId
+        ? bmTabs.find((b) => b.isCustomTab && b.branchManagerId === resolvedBmId)
+        : activeBmTab?.isCustomTab && !activeBmTab.isFallbackUnassigned
+          ? activeBmTab
+          : undefined;
+
+      const res = await createProspectTabAction(
+        newTabName.trim(),
+        newTabTlId || undefined,
+        resolvedBmId,
+        matchedCustomBmTab?.id || null
+      );
       if (res.success) {
         toast.success(`Team Leader tab "${newTabName}" created!`);
         setIsAddTabOpen(false);
         setNewTabName("");
         setNewTabTlId("");
         if (res.data?.tabId) {
-          window.location.href = `/crm/prospects?tabId=${res.data.tabId}`;
+          const bmQuery = matchedCustomBmTab?.id || activeBmTab?.id;
+          window.location.href = `/crm/prospects?${bmQuery ? `bmId=${encodeURIComponent(bmQuery)}&` : ""}tabId=${res.data.tabId}`;
         } else {
           window.location.reload();
         }
@@ -272,7 +450,7 @@ export default function ProspectsSpreadsheetView({
     }
   };
 
-  // Create Sub-Sheet (HOD / TL)
+  // Create Sub-Sheet (HOD / BM / TL)
   const handleCreateSheet = async () => {
     if (!activeTab) return;
     if (!newSheetName.trim()) {
@@ -292,7 +470,8 @@ export default function ProspectsSpreadsheetView({
         setNewSheetName("");
         setNewSheetBdmId("");
         if (res.data?.sheetId) {
-          window.location.href = `/crm/prospects?tabId=${activeTab.id}&sheetId=${res.data.sheetId}`;
+          const bmQuery = activeBmTab?.id || activeTab.effectiveBmTabId;
+          window.location.href = `/crm/prospects?${bmQuery ? `bmId=${encodeURIComponent(bmQuery)}&` : ""}tabId=${activeTab.id}&sheetId=${res.data.sheetId}`;
         } else {
           window.location.reload();
         }
@@ -306,15 +485,16 @@ export default function ProspectsSpreadsheetView({
     }
   };
 
-  // Open Edit Tab Modal (HOD)
+  // Open Edit Tab Modal (HOD / BM)
   const handleOpenEditTab = (tab: SerializedProspectTab, e?: React.MouseEvent) => {
     e?.stopPropagation();
     setEditingTab(tab);
     setEditTabName(tab.name);
     setEditTabTlId(tab.teamLeaderId || "");
+    setEditTabBmId(tab.branchManagerId || "");
   };
 
-  // Submit Edit Tab (HOD)
+  // Submit Edit Tab (HOD / BM)
   const handleUpdateTabSubmit = async () => {
     if (!editingTab) return;
     const trimmed = editTabName.trim();
@@ -324,44 +504,22 @@ export default function ProspectsSpreadsheetView({
     }
     setIsUpdatingTab(true);
     try {
+      const matchedCustomBmTab = editTabBmId
+        ? bmTabs.find((b) => b.isCustomTab && b.branchManagerId === editTabBmId)
+        : undefined;
+
       const res = await updateProspectTabAction({
         tabId: editingTab.id,
         name: trimmed,
         teamLeaderId: editTabTlId || null,
+        branchManagerId: editTabBmId || null,
+        branchTabId: matchedCustomBmTab?.id || null,
       });
 
       if (res.success && res.data) {
         toast.success(`Team Leader tab "${res.data.name}" updated!`);
-        const updatedName = res.data.name;
-        const updatedTl = res.data.teamLeaderName;
-
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.id === editingTab.id
-              ? {
-                ...t,
-                name: updatedName,
-                teamLeaderName: updatedTl,
-                teamLeaderId: editTabTlId || null,
-              }
-              : t
-          )
-        );
-
-        if (activeTab?.id === editingTab.id) {
-          setActiveTab((prev) =>
-            prev
-              ? {
-                ...prev,
-                name: updatedName,
-                teamLeaderName: updatedTl,
-                teamLeaderId: editTabTlId || null,
-              }
-              : null
-          );
-        }
-
         setEditingTab(null);
+        window.location.href = `/crm/prospects?tabId=${editingTab.id}`;
       } else {
         toast.error(res.error || "Failed to update TL tab.");
       }
@@ -372,13 +530,13 @@ export default function ProspectsSpreadsheetView({
     }
   };
 
-  // Open Delete Tab Confirmation (HOD)
+  // Open Delete Tab Confirmation (HOD / BM)
   const handleOpenDeleteTab = (tab: SerializedProspectTab, e?: React.MouseEvent) => {
     e?.stopPropagation();
     setDeletingTab(tab);
   };
 
-  // Confirm Delete Tab (HOD)
+  // Confirm Delete Tab (HOD / BM)
   const handleConfirmDeleteTab = async () => {
     if (!deletingTab) return;
     setIsDeletingTab(true);
@@ -395,6 +553,8 @@ export default function ProspectsSpreadsheetView({
         if (wasActive) {
           if (nextTabId) {
             window.location.href = `/crm/prospects?tabId=${nextTabId}${nextSheetId ? `&sheetId=${nextSheetId}` : ""}`;
+          } else if (activeBmTab) {
+            window.location.href = `/crm/prospects?bmId=${encodeURIComponent(activeBmTab.id)}`;
           } else {
             window.location.href = "/crm/prospects";
           }
@@ -504,11 +664,139 @@ export default function ProspectsSpreadsheetView({
 
   return (
     <PermissionGuard product="CRM" moduleKey="prospects">
-      <div className="space-y-4">
-        {/* 1. TOP-LEVEL TABS (TL-WISE HIERARCHY) */}
-        <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
-          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1">
-            {tabs.map((tab) => {
+      <div className="space-y-3 w-full min-w-0">
+        {/* 1. TIER-1 BRANCH MANAGER TABS */}
+        {userProspectRole !== "TEAM_MEMBER" && bmTabs.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-white/75 backdrop-blur-md border border-slate-200/80 px-3 py-2 shadow-2xs w-full min-w-0">
+            <div className="flex items-center gap-1.5 overflow-x-auto max-w-full scrollbar-none py-0.5 min-w-0 flex-1">
+              {bmTabs.map((bmTab) => {
+                const isActive = activeBmTab?.id === bmTab.id;
+                return (
+                  <div
+                    key={bmTab.id}
+                    onClick={() => handleSwitchBmTab(bmTab)}
+                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer group select-none ${isActive
+                      ? "bg-[#111827] text-white shadow-xs"
+                      : "bg-slate-100/80 text-slate-700 hover:text-slate-900 hover:bg-white border border-slate-200/80"
+                      }`}
+                  >
+                    <Building2
+                      className={`h-3.5 w-3.5 ${isActive ? "text-[#F0944D]" : "text-slate-500"}`}
+                    />
+                    <span>{bmTab.name}</span>
+                    {bmTab.branchLabel && !bmTab.isFallbackUnassigned && (
+                      <span
+                        className={`hidden sm:inline-block text-[10px] font-medium px-1.5 py-0.5 rounded-md ${isActive
+                          ? "bg-white/10 text-slate-200"
+                          : "bg-white text-slate-500 border border-slate-200/70"
+                          }`}
+                      >
+                        {bmTab.branchLabel}
+                      </span>
+                    )}
+                    <span
+                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${isActive ? "bg-slate-800 text-slate-300" : "bg-white text-slate-500"
+                        }`}
+                    >
+                      {bmTab.tlTabsCount} TLs
+                    </span>
+
+                    {canManageBmTabs && !bmTab.isFallbackUnassigned && (
+                      <div className="flex items-center gap-0.5 ml-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          title={`Edit Branch Manager Tab "${bmTab.name}"`}
+                          onClick={(e) => handleOpenEditBmTab(bmTab, e)}
+                          className={`p-1 rounded-full transition-colors ${isActive
+                            ? "hover:bg-slate-800 text-slate-400 hover:text-white"
+                            : "hover:bg-slate-200 text-slate-400 hover:text-slate-800"
+                            }`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        {bmTab.isCustomTab && (
+                          <button
+                            type="button"
+                            title={`Delete Branch Manager Tab "${bmTab.name}"`}
+                            onClick={(e) => handleOpenDeleteBmTab(bmTab, e)}
+                            className={`p-1 rounded-full transition-colors ${isActive
+                              ? "hover:bg-rose-900/60 text-slate-400 hover:text-rose-300"
+                              : "hover:bg-rose-100 text-slate-400 hover:text-rose-600"
+                              }`}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {canManageBmTabs && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setNewBmTabName("");
+                    setNewBmTabManagerId("");
+                    setNewBmTabBranchLabel("");
+                    setIsAddBmTabOpen(true);
+                  }}
+                  className="rounded-xl text-xs h-8 gap-1.5 border-dashed border-slate-300 text-slate-700 hover:text-slate-900 shrink-0"
+                >
+                  <Plus className="h-3 w-3 text-[#F0944D]" />
+                  New Branch Manager Tab
+                </Button>
+              )}
+            </div>
+
+            {activeBmTab && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 shrink-0">
+                <div className="flex items-center gap-1.5 bg-slate-100/80 border border-slate-200/70 px-2.5 py-1 rounded-full">
+                  <span className="font-semibold text-slate-600">Branch Manager:</span>
+                  <span className="font-bold text-slate-900">{activeBmTab.branchManagerName}</span>
+                  {activeBmTab.branchLabel && (
+                    <span className="text-slate-500">• {activeBmTab.branchLabel}</span>
+                  )}
+                </div>
+
+                {canManageBmTabs && !activeBmTab.isFallbackUnassigned && (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={(e) => handleOpenEditBmTab(activeBmTab, e)}
+                      className="h-7 px-2.5 rounded-full text-[11px] gap-1 text-slate-600 hover:text-slate-900 border-slate-200 bg-white/80 shadow-2xs"
+                    >
+                      <Pencil className="h-3 w-3 text-[#F0944D]" />
+                      Edit BM Tab
+                    </Button>
+                    {activeBmTab.isCustomTab && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={(e) => handleOpenDeleteBmTab(activeBmTab, e)}
+                        className="h-7 px-2.5 rounded-full text-[11px] gap-1 text-rose-600 hover:text-rose-700 hover:bg-rose-50 border-rose-200/80 bg-white/80 shadow-2xs"
+                      >
+                        <Trash2 className="h-3 w-3 text-rose-500" />
+                        Delete BM Tab
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 2. TIER-2 TEAM LEADER TABS (SCOPED BY ACTIVE BM TAB) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2 w-full min-w-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full scrollbar-none py-1 min-w-0 flex-1">
+            {filteredTlTabs.map((tab) => {
               const isActive = activeTab?.id === tab.id;
               return (
                 <div
@@ -528,7 +816,7 @@ export default function ProspectsSpreadsheetView({
                     {tab.sheets.length} sheets
                   </span>
 
-                  {/* HOD Tab Action Buttons */}
+                  {/* HOD / Branch Manager Tab Action Buttons */}
                   {canManageTabs && (
                     <div className="flex items-center gap-0.5 ml-1 opacity-60 group-hover:opacity-100 transition-opacity">
                       <button
@@ -564,7 +852,10 @@ export default function ProspectsSpreadsheetView({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setIsAddTabOpen(true)}
+                onClick={() => {
+                  setNewTabBmId(activeBmTab?.branchManagerId || "");
+                  setIsAddTabOpen(true);
+                }}
                 className="rounded-2xl text-xs h-8 gap-1.5 border-dashed border-slate-300 text-slate-600 hover:text-slate-900 shrink-0"
               >
                 <Plus className="h-3 w-3" />
@@ -574,8 +865,8 @@ export default function ProspectsSpreadsheetView({
           </div>
 
           {activeTab && (
-            <div className="flex items-center gap-3 text-xs text-slate-500 shrink-0">
-              <div className="hidden lg:flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 shrink-0">
+              <div className="flex items-center gap-1.5">
                 <span className="font-semibold text-slate-700">Team Leader:</span>
                 <span className="font-medium text-slate-900">{activeTab.teamLeaderName}</span>
               </div>
@@ -608,10 +899,10 @@ export default function ProspectsSpreadsheetView({
           )}
         </div>
 
-        {/* 2. SUB-TABS (PERSON-WISE BDM / CDM SHEETS) */}
+        {/* 3. SUB-TABS (PERSON-WISE BDM / CDM SHEETS) */}
         {activeTab && activeTab.sheets.length > 0 && (
-          <div className="flex items-center justify-between bg-slate-100/70 p-1.5 rounded-2xl border border-slate-200/70">
-            <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
+          <div className="flex items-center justify-between bg-slate-100/70 p-1.5 rounded-2xl border border-slate-200/70 w-full min-w-0">
+            <div className="flex items-center gap-1 overflow-x-auto max-w-full scrollbar-none">
               {activeTab.sheets.map((sheet) => {
                 const isActive = activeSheet?.id === sheet.id;
                 return (
@@ -660,17 +951,24 @@ export default function ProspectsSpreadsheetView({
           </div>
           <div className="space-y-1 max-w-md mx-auto">
             <h3 className="text-base font-bold text-slate-900">
-              No Prospect TL Tabs created yet.
+              {activeBmTab && !activeBmTab.isFallbackUnassigned
+                ? `No Team Leader tabs under "${activeBmTab.name}" yet.`
+                : "No Prospect TL Tabs created yet."}
             </h3>
             <p className="text-xs text-slate-500">
-              Click + NEW TL TAB to create your first team sheet.
+              {canManageTabs
+                ? "Click + NEW TL TAB to create a Team Leader sheet under this branch manager."
+                : "Ask your Branch Manager or Sales HOD to assign a Team Leader sheet here."}
             </p>
           </div>
           {canManageTabs && (
             <Button
               type="button"
               size="sm"
-              onClick={() => setIsAddTabOpen(true)}
+              onClick={() => {
+                setNewTabBmId(activeBmTab?.branchManagerId || "");
+                setIsAddTabOpen(true);
+              }}
               className="rounded-full text-xs font-semibold px-5 h-9 text-white bg-slate-900 hover:bg-slate-800 shadow-xs cursor-pointer gap-1.5"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -952,7 +1250,197 @@ export default function ProspectsSpreadsheetView({
         </>
       )}
 
-            {/* MODAL 1: CREATE TL TAB (HOD) */}
+            {/* MODAL 0A: CREATE BRANCH MANAGER TAB (HOD / SUPER ADMIN) */}
+            <Dialog open={isAddBmTabOpen} onOpenChange={setIsAddBmTabOpen}>
+              <DialogContent className="sm:max-w-[440px] rounded-[28px] bg-white p-6 shadow-2xl">
+                <DialogHeader>
+                  <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    <Building2 className="h-4 w-4 text-[#F0944D]" />
+                    Create Branch Manager Tab
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-slate-500 mt-0.5">
+                    Create a top-level regional / Branch Manager workspace housing child Team Leader sheets.
+                  </DialogDescription>
+                </DialogHeader>
+
+                <div className="space-y-4 py-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">BM Tab Name *</Label>
+                    <Input
+                      placeholder="e.g. Jaipur Branch • Rahul Sharma"
+                      value={newBmTabName}
+                      onChange={(e) => setNewBmTabName(e.target.value)}
+                      className="h-9 text-xs rounded-xl"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Assigned Branch Manager
+                    </Label>
+                    <select
+                      value={newBmTabManagerId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNewBmTabManagerId(val);
+                        const emp = branchManagerOptions.find((b) => b.id === val);
+                        if (emp && !newBmTabBranchLabel) {
+                          setNewBmTabBranchLabel(emp.branch || "");
+                        }
+                      }}
+                      className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
+                    >
+                      <option value="">-- Unassigned / Virtual Pod --</option>
+                      {branchManagerOptions.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} ({emp.systemRole.replace("_", " ")} • {emp.branch})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Branch Label (Optional)
+                    </Label>
+                    <Input
+                      placeholder="e.g. Jaipur Hub"
+                      value={newBmTabBranchLabel}
+                      onChange={(e) => setNewBmTabBranchLabel(e.target.value)}
+                      className="h-9 text-xs rounded-xl"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsAddBmTabOpen(false)}
+                    className="rounded-full text-xs"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleCreateBmTab}
+                    disabled={isCreatingBmTab}
+                    className="rounded-full text-xs bg-[#F0944D] hover:bg-[#E07E32] text-white"
+                  >
+                    {isCreatingBmTab ? "Creating..." : "Create BM Tab"}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+
+            {/* MODAL 0B: EDIT BRANCH MANAGER TAB (HOD / SUPER ADMIN) */}
+            <Dialog
+              open={!!editingBmTab}
+              onOpenChange={(open) => !open && setEditingBmTab(null)}
+            >
+              <DialogContent className="sm:max-w-[440px] rounded-[28px] bg-white p-6 shadow-2xl">
+                <DialogHeader>
+                  <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    <Pencil className="h-4 w-4 text-[#F0944D]" />
+                    Edit Branch Manager Tab
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-slate-500 mt-0.5">
+                    Update the Branch Manager tab label, assigned Branch Manager, and regional branch name.
+                  </DialogDescription>
+                </DialogHeader>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleUpdateBmTabSubmit();
+                  }}
+                  className="space-y-4 py-2"
+                >
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">BM Tab Name *</Label>
+                    <Input
+                      placeholder="e.g. Ahmedabad Head Office • Vikram Mehta"
+                      value={editBmTabName}
+                      onChange={(e) => setEditBmTabName(e.target.value)}
+                      className="h-9 text-xs rounded-xl"
+                      required
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Assigned Branch Manager
+                    </Label>
+                    <select
+                      value={editBmTabManagerId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditBmTabManagerId(val);
+                        const emp = branchManagerOptions.find((b) => b.id === val);
+                        if (emp) {
+                          setEditBmTabBranchLabel(emp.branch || "");
+                        }
+                      }}
+                      className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
+                    >
+                      <option value="">-- Unassigned --</option>
+                      {branchManagerOptions.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} ({emp.systemRole.replace("_", " ")} • {emp.branch})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">Branch Label</Label>
+                    <Input
+                      placeholder="e.g. Ahmedabad (Head Office)"
+                      value={editBmTabBranchLabel}
+                      onChange={(e) => setEditBmTabBranchLabel(e.target.value)}
+                      className="h-9 text-xs rounded-xl"
+                    />
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEditingBmTab(null)}
+                      className="rounded-full text-xs"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={isUpdatingBmTab}
+                      className="rounded-full text-xs bg-[#F0944D] hover:bg-[#E07E32] text-white"
+                    >
+                      {isUpdatingBmTab ? "Saving..." : "Save Changes"}
+                    </Button>
+                  </div>
+                </form>
+              </DialogContent>
+            </Dialog>
+
+            {/* MODAL 0C: DELETE BRANCH MANAGER TAB CONFIRMATION (NON-DESTRUCTIVE) */}
+            <ConfirmationModal
+              open={!!deletingBmTab}
+              onOpenChange={(open) => !open && setDeletingBmTab(null)}
+              title={`Remove "${deletingBmTab?.name}" BM Tab?`}
+              description="Removing this Branch Manager tab will safely move its Team Leader sheets to All Branches / Unassigned without deleting any prospect sheets or rows."
+              confirmLabel="Remove BM Tab"
+              cancelLabel="Keep BM Tab"
+              isDestructive={true}
+              isPending={isDeletingBmTab}
+              onConfirm={handleConfirmDeleteBmTab}
+            />
+
+            {/* MODAL 1: CREATE TL TAB (HOD / BRANCH MANAGER) */}
             <Dialog open={isAddTabOpen} onOpenChange={setIsAddTabOpen}>
               <DialogContent className="sm:max-w-[420px] rounded-[28px] bg-white p-6 shadow-2xl">
                 <DialogHeader>
@@ -960,7 +1448,7 @@ export default function ProspectsSpreadsheetView({
                     Create Team Leader Tab
                   </DialogTitle>
                   <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                    Top-level partitioning by Team Leader hierarchy or sales division.
+                    Tier-2 partitioning by Team Leader hierarchy under a Branch Manager.
                   </DialogDescription>
                 </DialogHeader>
 
@@ -975,47 +1463,75 @@ export default function ProspectsSpreadsheetView({
                     />
                   </div>
 
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-slate-700">Assigned Team Leader</Label>
-                  <select
-                    value={newTabTlId}
-                    onChange={(e) => setNewTabTlId(e.target.value)}
-                    className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
-                  >
-                    <option value="">-- Select Team Leader --</option>
-                    {availableEmployees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.name} ({emp.department})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Assigned Team Leader
+                    </Label>
+                    <select
+                      value={newTabTlId}
+                      onChange={(e) => {
+                        const tlId = e.target.value;
+                        setNewTabTlId(tlId);
+                        const tlEmp = availableEmployees.find((emp) => emp.id === tlId);
+                        if (tlEmp?.branchManagerId) {
+                          setNewTabBmId(tlEmp.branchManagerId);
+                        }
+                      }}
+                      className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
+                    >
+                      <option value="">-- Select Team Leader --</option>
+                      {availableEmployees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} ({emp.department})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">
+                      Assigned Branch Manager
+                    </Label>
+                    <select
+                      value={newTabBmId}
+                      onChange={(e) => setNewTabBmId(e.target.value)}
+                      disabled={userProspectRole === "BRANCH_MANAGER"}
+                      className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 disabled:bg-slate-50 disabled:text-slate-500"
+                    >
+                      <option value="">-- Unassigned / All Branches --</option>
+                      {branchManagerOptions.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} ({emp.branch})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-              </div>
 
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsAddTabOpen(false)}
-                  className="rounded-full text-xs"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleCreateTab}
-                  disabled={isCreatingTab}
-                  className="rounded-full text-xs bg-[#F0944D] hover:bg-[#E07E32] text-white"
-                >
-                  {isCreatingTab ? "Creating..." : "Create Tab"}
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsAddTabOpen(false)}
+                    className="rounded-full text-xs"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleCreateTab}
+                    disabled={isCreatingTab}
+                    className="rounded-full text-xs bg-[#F0944D] hover:bg-[#E07E32] text-white"
+                  >
+                    {isCreatingTab ? "Creating..." : "Create Tab"}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
 
-        {/* MODAL 1B: EDIT TL TAB (HOD ONLY) */}
+        {/* MODAL 1B: EDIT TL TAB (HOD / BRANCH MANAGER) */}
         <Dialog open={!!editingTab} onOpenChange={(open) => !open && setEditingTab(null)}>
           <DialogContent className="sm:max-w-[420px] rounded-[28px] bg-white p-6 shadow-2xl">
             <DialogHeader>
@@ -1024,7 +1540,7 @@ export default function ProspectsSpreadsheetView({
                 Edit Team Leader Tab
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                Modify the tab title and reassigned Team Leader for this division.
+                Modify the tab title, Team Leader, and supervising Branch Manager for this division.
               </DialogDescription>
             </DialogHeader>
 
@@ -1050,13 +1566,39 @@ export default function ProspectsSpreadsheetView({
                 <Label className="text-xs font-semibold text-slate-700">Assigned Team Leader</Label>
                 <select
                   value={editTabTlId}
-                  onChange={(e) => setEditTabTlId(e.target.value)}
+                  onChange={(e) => {
+                    const tlId = e.target.value;
+                    setEditTabTlId(tlId);
+                    const tlEmp = availableEmployees.find((emp) => emp.id === tlId);
+                    if (tlEmp?.branchManagerId) {
+                      setEditTabBmId(tlEmp.branchManagerId);
+                    }
+                  }}
                   className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
                 >
                   <option value="">-- Unassigned / Direct --</option>
                   {availableEmployees.map((emp) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.name} ({emp.department})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-700">
+                  Assigned Branch Manager
+                </Label>
+                <select
+                  value={editTabBmId}
+                  onChange={(e) => setEditTabBmId(e.target.value)}
+                  disabled={userProspectRole === "BRANCH_MANAGER"}
+                  className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 disabled:bg-slate-50 disabled:text-slate-500"
+                >
+                  <option value="">-- Unassigned / All Branches --</option>
+                  {branchManagerOptions.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name} ({emp.branch})
                     </option>
                   ))}
                 </select>

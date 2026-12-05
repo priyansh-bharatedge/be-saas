@@ -10,6 +10,10 @@ import {
   PermissionAction,
   PermissionProduct,
 } from "@/lib/auth/permission-defaults";
+import {
+  getDashboardDefinition,
+  type DashboardKey,
+} from "@/lib/auth/dashboard-registry";
 
 export type PermissionSource = "SUPER_ADMIN" | "USER_OVERRIDE" | "ROLE_OVERRIDE" | "DEFAULT";
 
@@ -19,6 +23,7 @@ export interface ResolvedModulePermission extends ModulePermissionState {
   label: string;
   description: string;
   href?: string;
+  routeBadge?: string;
   source: PermissionSource;
   defaultState: ModulePermissionState;
 }
@@ -211,6 +216,7 @@ export async function resolveUserPermissions(
       label: mod.label,
       description: mod.description,
       href: mod.href,
+      routeBadge: mod.routeBadge,
       source,
       defaultState,
     };
@@ -343,6 +349,147 @@ export async function requirePermission(
   return {
     allowed: true,
     dataScope: check.dataScope,
+    permission: check.permission,
+  };
+}
+
+/**
+ * Checks whether a user (by employeeId string or AuthUser object) has access
+ * to a registered dashboard in SYSTEM_DASHBOARDS.
+ * Precedence: SUPER_ADMIN > User-Wise Override > Role-Wise Override > Default Matrix.
+ */
+export async function hasDashboardAccess(
+  userOrId: string | Pick<AuthUser, "id" | "role" | "systemRole" | "department"> | null,
+  dashboardKey: DashboardKey | string
+): Promise<{
+  allowed: boolean;
+  dataScope: PermissionDataScope;
+  source: PermissionSource;
+  permission: ResolvedModulePermission | null;
+}> {
+  if (!userOrId) {
+    return {
+      allowed: false,
+      dataScope: PermissionDataScope.OWN,
+      source: "DEFAULT",
+      permission: null,
+    };
+  }
+
+  const resolved =
+    typeof userOrId === "string"
+      ? await getEffectivePermissions(userOrId)
+      : userOrId.id
+        ? await resolveUserPermissions(userOrId)
+        : null;
+
+  if (!resolved) {
+    return {
+      allowed: false,
+      dataScope: PermissionDataScope.OWN,
+      source: "DEFAULT",
+      permission: null,
+    };
+  }
+
+  const dashPerm = resolved.modules[permissionCompositeKey("DASHBOARDS", dashboardKey)] || null;
+  if (resolved.isSuperAdmin) {
+    return {
+      allowed: true,
+      dataScope: PermissionDataScope.ALL,
+      source: "SUPER_ADMIN",
+      permission: dashPerm,
+    };
+  }
+
+  if (!dashPerm) {
+    return {
+      allowed: false,
+      dataScope: PermissionDataScope.OWN,
+      source: "DEFAULT",
+      permission: null,
+    };
+  }
+
+  // Explicit per-user override on the dashboard always wins
+  if (dashPerm.source === "USER_OVERRIDE") {
+    return {
+      allowed: Boolean(dashPerm.canView),
+      dataScope: dashPerm.dataScope,
+      source: dashPerm.source,
+      permission: dashPerm,
+    };
+  }
+
+  // Preserve backward compatibility with explicit per-user overrides on linked modules
+  const dashDef = getDashboardDefinition(dashboardKey);
+  if (dashDef?.linkedModule) {
+    const linkedPerm =
+      resolved.modules[
+        permissionCompositeKey(dashDef.linkedModule.product, dashDef.linkedModule.moduleKey)
+      ] || null;
+    if (linkedPerm && linkedPerm.source === "USER_OVERRIDE" && dashPerm.source !== "ROLE_OVERRIDE") {
+      return {
+        allowed: Boolean(linkedPerm.canView),
+        dataScope: linkedPerm.dataScope,
+        source: linkedPerm.source,
+        permission: dashPerm,
+      };
+    }
+  }
+
+  return {
+    allowed: Boolean(dashPerm.canView),
+    dataScope: dashPerm.dataScope,
+    source: dashPerm.source,
+    permission: dashPerm,
+  };
+}
+
+/**
+ * Standardized Server Action / API Route guard for SYSTEM_DASHBOARDS.
+ */
+export async function requireDashboardAccess(
+  userOrId: string | Pick<AuthUser, "id" | "role" | "systemRole" | "department"> | null,
+  dashboardKey: DashboardKey | string
+): Promise<
+  | {
+      allowed: true;
+      dataScope: PermissionDataScope;
+      source: PermissionSource;
+      permission: ResolvedModulePermission | null;
+    }
+  | {
+      allowed: false;
+      error: string;
+      status: 401 | 403;
+      dataScope: PermissionDataScope;
+    }
+> {
+  if (!userOrId || (typeof userOrId !== "string" && !userOrId.id)) {
+    return {
+      allowed: false,
+      error: "Unauthorized. Please log in.",
+      status: 401,
+      dataScope: PermissionDataScope.OWN,
+    };
+  }
+
+  const check = await hasDashboardAccess(userOrId, dashboardKey);
+  if (!check.allowed) {
+    const def = getDashboardDefinition(dashboardKey);
+    return {
+      allowed: false,
+      error: `Forbidden: You do not have view access to ${def?.label || dashboardKey} (${def?.routeBadge || dashboardKey}).`,
+      status: 403,
+      dataScope: check.dataScope,
+    };
+  }
+
+  return {
+    allowed: true,
+    dataScope: check.dataScope,
+    source: check.source,
     permission: check.permission,
   };
 }

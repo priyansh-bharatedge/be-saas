@@ -238,6 +238,7 @@ enum Language {
 enum SystemRole {
   TEAM_MEMBER
   TEAM_LEADER
+  BRANCH_MANAGER
   HOD
   HR_ADMIN
   ADMIN
@@ -379,13 +380,35 @@ model Service {
   @@map("services")
 }
 
+model ProspectBranchTab {
+  id              String        @id @default(uuid())
+  name            String
+  branchManagerId String?
+  branchManager   Employee?     @relation("BMProspectBranchTabs", fields: [branchManagerId], references: [id], onDelete: SetNull)
+  branchLabel     String?
+  order           Int           @default(0)
+  isActive        Boolean       @default(true)
+
+  tlTabs ProspectTab[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([branchManagerId])
+  @@map("prospect_branch_tabs")
+}
+
 model ProspectTab {
-  id           String          @id @default(uuid())
-  name         String
-  teamLeaderId String?
-  teamLeader   Employee?       @relation("TLProspectTabs", fields: [teamLeaderId], references: [id], onDelete: SetNull)
-  order        Int             @default(0)
-  isActive     Boolean         @default(true)
+  id              String             @id @default(uuid())
+  name            String
+  branchTabId     String?
+  branchTab       ProspectBranchTab? @relation(fields: [branchTabId], references: [id], onDelete: SetNull)
+  branchManagerId String?
+  branchManager   Employee?          @relation("BMProspectTabs", fields: [branchManagerId], references: [id], onDelete: SetNull)
+  teamLeaderId    String?
+  teamLeader      Employee?          @relation("TLProspectTabs", fields: [teamLeaderId], references: [id], onDelete: SetNull)
+  order           Int                @default(0)
+  isActive        Boolean            @default(true)
 
   sheets  ProspectSheet[]
   columns ProspectColumn[]
@@ -393,6 +416,8 @@ model ProspectTab {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([branchTabId])
+  @@index([branchManagerId])
   @@index([teamLeaderId])
   @@map("prospect_tabs")
 }
@@ -1033,6 +1058,8 @@ model Employee {
   assignedLeads         Lead[]              @relation("AssignedLeads")
   assignedClients       Client[]            @relation("AssignedClients")
   tlProspectTabs        ProspectTab[]       @relation("TLProspectTabs")
+  bmProspectTabs        ProspectTab[]       @relation("BMProspectTabs")
+  bmProspectBranchTabs  ProspectBranchTab[] @relation("BMProspectBranchTabs")
   bdmProspectSheets     ProspectSheet[]     @relation("BDMProspectSheets")
   bdmProspectRows       ProspectRow[]       @relation("BDMProspectRows")
   preparedQuotations    Quotation[]         @relation("PreparedQuotations")
@@ -1951,6 +1978,7 @@ model SalesFunnelEntry {
 enum PermissionDataScope {
   OWN
   TEAM
+  BRANCH
   DEPARTMENT
   ALL
 }
@@ -1959,7 +1987,7 @@ model RolePermissionOverride {
   id          String              @id @default(uuid())
   systemRole  SystemRole
   department  String              @default("*") // "*" = applies across all departments for this role
-  product     String              // "CRM" | "HRMS" | "SUPPORT" | "CHAT"
+  product     String              // "CRM" | "HRMS" | "SUPPORT" | "CHAT" | "DASHBOARDS"
   moduleKey   String
   canView     Boolean             @default(true)
   canCreate   Boolean             @default(false)
@@ -1983,7 +2011,7 @@ model UserPermissionOverride {
   id          String               @id @default(uuid())
   employeeId  String
   employee    Employee             @relation("EmployeePermissionOverrides", fields: [employeeId], references: [id], onDelete: Cascade)
-  product     String               // "CRM" | "HRMS" | "SUPPORT" | "CHAT"
+  product     String               // "CRM" | "HRMS" | "SUPPORT" | "CHAT" | "DASHBOARDS"
   moduleKey   String
   canView     Boolean?
   canCreate   Boolean?

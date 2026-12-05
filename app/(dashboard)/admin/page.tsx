@@ -4,8 +4,8 @@ import { getSuperAdminDashboardData } from "@/lib/actions/super-admin";
 import { getSuperAdminHierarchyData } from "@/lib/actions/super-admin-hierarchy";
 import { getSuperAdminBentoData } from "@/lib/actions/super-admin-bento";
 import { UnifiedSuperAdminDashboard } from "@/components/admin/UnifiedSuperAdminDashboard";
-import { Role, SystemRole } from "@prisma/client";
-import { isSuperAdminUser } from "@/lib/auth/rbac";
+import { hasDashboardAccess } from "@/lib/auth/rbac";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
 
 export const dynamic = "force-dynamic";
 
@@ -32,11 +32,16 @@ export default async function SuperAdminDashboardPage({
     redirect("/login");
   }
 
-  const isSuperAdmin = isSuperAdminUser(user);
+  const access = await hasDashboardAccess(user, "super_admin_command");
 
-  if (!isSuperAdmin) {
-    // Non-Super Admin roles are strictly blocked
-    redirect("/portal?denied=admin");
+  if (!access.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="Executive Command Center Restricted"
+        routeBadge="/admin"
+        description="Super Admin Executive Command Center access requires SUPER_ADMIN or an explicit DASHBOARDS grant in Permissions Manager."
+      />
+    );
   }
 
   const resolvedParams = await searchParams;

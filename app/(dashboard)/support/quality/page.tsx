@@ -1,7 +1,13 @@
+import { redirect } from "next/navigation";
 import DepartmentHeader from "@/components/layout/DepartmentHeader";
 import PageTransition from "@/components/animations/PageTransition";
 import QualityDeskView from "@/components/support/QualityDeskView";
 import { getQualityAuditDashboardAction } from "@/lib/actions/support";
+import { getCurrentUser } from "@/lib/auth/session";
+import { hasDashboardAccess } from "@/lib/auth/permissions";
+import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
+
+export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "Quality Supervision Desk | BharatEdge Support",
@@ -9,6 +15,21 @@ export const metadata = {
 };
 
 export default async function SupportQualityDeskPage() {
+  const user = await getCurrentUser();
+  if (!user) {
+    redirect("/login");
+  }
+
+  const dashAccess = await hasDashboardAccess(user, "support_quality");
+  if (!dashAccess.allowed) {
+    return (
+      <DashboardAccessDenied
+        title="Quality Audit Dashboard Restricted"
+        routeBadge="/support/quality"
+      />
+    );
+  }
+
   const result = await getQualityAuditDashboardAction();
 
   const initialData = result.success && result.data ? (result.data as any) : {
