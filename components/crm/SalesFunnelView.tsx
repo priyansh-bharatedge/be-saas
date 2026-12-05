@@ -52,9 +52,13 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
-  FUNNEL_ENTRY_STATUSES,
   FunnelEntryStatus,
+  getDynamicSelectOptions,
+  getFunnelStatusToneClass,
   getMissedEscalationTier,
+  getStatusColumnOptions,
+  isClosedFunnelStatus,
+  isNotInterestedStatus,
 } from "@/lib/hrms/sales-funnel";
 import {
   SerializedFunnelColumn,
@@ -141,6 +145,17 @@ function getDaysSinceYmdIst(ymd?: string | null): number | null {
   const b = Date.parse(`${ymd}T00:00:00Z`);
   if (isNaN(a) || isNaN(b)) return null;
   return Math.floor((a - b) / (1000 * 60 * 60 * 24));
+}
+
+function mergeWithLegacyOption(
+  options: string[],
+  currentValue?: string | null
+): string[] {
+  const trimmed = (currentValue || "").trim();
+  if (!trimmed || options.includes(trimmed)) {
+    return options;
+  }
+  return [...options, trimmed];
 }
 
 interface RowDraftState {
@@ -344,6 +359,31 @@ export default function SalesFunnelView({
     });
   };
 
+  const handleColumnsChanged = async (updatedColumn?: SerializedFunnelColumn) => {
+    if (updatedColumn) {
+      setColumns((prev) => {
+        const exists = prev.some((c) => c.id === updatedColumn.id);
+        return exists
+          ? prev.map((c) => (c.id === updatedColumn.id ? updatedColumn : c))
+          : [...prev, updatedColumn];
+      });
+    }
+    try {
+      const res = await fetch("/api/crm/sales-funnel/columns", {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.success && Array.isArray(json.data)) {
+          setColumns(json.data);
+        }
+      }
+    } catch {
+      // Fall through to workspace reload
+    }
+    reloadWorkspace(activeSheet?.id);
+  };
+
   useEffect(() => {
     setDrafts({});
   }, [activeSheet?.id]);
@@ -357,6 +397,29 @@ export default function SalesFunnelView({
     () => columns.filter((col) => !STANDARD_FUNNEL_KEYS.has(col.key)),
     [columns]
   );
+  const statusOptions = useMemo(
+    () => getStatusColumnOptions(columns),
+    [columns]
+  );
+  const defaultStatusOption = useMemo(
+    () =>
+      statusOptions.find((o) => o.toLowerCase() === "pending") ||
+      statusOptions[0] ||
+      "Pending",
+    [statusOptions]
+  );
+  const statusFilterOptions = useMemo(() => {
+    const seen = new Set(statusOptions);
+    const legacy = [];
+    for (const e of entries) {
+      const s = (e.status || "").trim();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        legacy.push(s);
+      }
+    }
+    return [...statusOptions, ...legacy];
+  }, [statusOptions, entries]);
 
   // Categorized sheets for dropdown + Open Sheet pill
   const highValueSheet = useMemo(
@@ -409,8 +472,7 @@ export default function SalesFunnelView({
 
       if (followUpFilter !== "ALL") {
         const fKey = entry.followUpDate;
-        const isClosed =
-          entry.status === "Converted" || entry.status === "Not Interested";
+        const isClosed = isClosedFunnelStatus(entry.status);
         if (followUpFilter === "DUE_TODAY") {
           if (isClosed || fKey !== todayKey) return false;
         } else if (followUpFilter === "MISSED") {
@@ -464,9 +526,7 @@ export default function SalesFunnelView({
       state: entry.state || "",
       serviceInquired: entry.serviceInquired,
       ticketSize: entry.ticketSize,
-      status: (FUNNEL_ENTRY_STATUSES.includes(entry.status as FunnelEntryStatus)
-        ? entry.status
-        : "Pending") as FunnelEntryStatus,
+      status: (entry.status || "").trim() || defaultStatusOption,
       notInterestedReason: entry.notInterestedReason || "",
       followUpDate: entry.followUpDate || "",
       remark: entry.remark || "",
@@ -495,7 +555,7 @@ export default function SalesFunnelView({
   const handleSaveRowDraft = async (entry: SerializedFunnelEntry) => {
     const draft = getDraft(entry);
 
-    if (draft.status === "Not Interested") {
+    if (isNotInterestedStatus(draft.status)) {
       if (!draft.notInterestedReason.trim() || draft.notInterestedReason.trim().length < 2) {
         setDrafts((prev) => ({
           ...prev,
@@ -556,8 +616,9 @@ export default function SalesFunnelView({
         serviceInquired: draft.serviceInquired.trim(),
         ticketSize: Number(draft.ticketSize || 0),
         status: draft.status,
-        notInterestedReason:
-          draft.status === "Not Interested" ? draft.notInterestedReason.trim() : null,
+        notInterestedReason: isNotInterestedStatus(draft.status)
+          ? draft.notInterestedReason.trim()
+          : null,
         followUpDate: draft.followUpDate || null,
         remark: draft.remark.trim() || null,
         tlRemark: draft.tlRemark.trim() || null,
@@ -625,7 +686,7 @@ export default function SalesFunnelView({
 
   const handleSaveModal = async () => {
     if (!editingEntry) return;
-    if (modalForm.status === "Not Interested") {
+    if (isNotInterestedStatus(modalForm.status)) {
       if (modalForm.notInterestedReason.trim().length < 2) {
         setModalError("Not Interested Reason is mandatory.");
         return;
@@ -644,10 +705,9 @@ export default function SalesFunnelView({
         city: modalForm.city.trim() || null,
         state: modalForm.state.trim() || null,
         status: modalForm.status,
-        notInterestedReason:
-          modalForm.status === "Not Interested"
-            ? modalForm.notInterestedReason.trim()
-            : null,
+        notInterestedReason: isNotInterestedStatus(modalForm.status)
+          ? modalForm.notInterestedReason.trim()
+          : null,
         followUpDate: modalForm.followUpDate || null,
         remark: modalForm.remark.trim() || null,
         tlRemark: modalForm.tlRemark.trim() || null,
@@ -800,8 +860,8 @@ export default function SalesFunnelView({
       }
     }
 
-    const chosenStatus = (manualValues.status || "Pending") as FunnelEntryStatus;
-    if (chosenStatus === "Not Interested") {
+    const chosenStatus = manualValues.status || defaultStatusOption;
+    if (isNotInterestedStatus(chosenStatus)) {
       if (manualNotInterestedReason.trim().length < 2) {
         toast.error("Not Interested Reason is required when Status is Not Interested.");
         return;
@@ -833,8 +893,9 @@ export default function SalesFunnelView({
         serviceInquired: manualValues.serviceInquired || "",
         ticketSize: manualValues.ticketSize || "",
         status: chosenStatus,
-        notInterestedReason:
-          chosenStatus === "Not Interested" ? manualNotInterestedReason.trim() : "",
+        notInterestedReason: isNotInterestedStatus(chosenStatus)
+          ? manualNotInterestedReason.trim()
+          : "",
         followUpDate: manualValues.followUpDate || "",
         remark: manualValues.remark || "",
         customFields,
@@ -848,7 +909,7 @@ export default function SalesFunnelView({
         toast.info(res.notice);
       }
       setIsAddRowOpen(false);
-      setManualValues({ status: "Pending" });
+      setManualValues({ status: defaultStatusOption });
       setManualNotInterestedReason("");
       reloadWorkspace(activeSheet.id);
     } finally {
@@ -1109,7 +1170,8 @@ export default function SalesFunnelView({
         );
 
       case "status": {
-        const showNotInterestedInline = draft.status === "Not Interested";
+        const showNotInterestedInline = isNotInterestedStatus(draft.status);
+        const rowStatusOptions = mergeWithLegacyOption(statusOptions, draft.status);
         return (
           <td key={col.id} className="py-2.5 px-3 min-w-[150px] space-y-1.5">
             <select
@@ -1120,20 +1182,12 @@ export default function SalesFunnelView({
                   status: e.target.value as FunnelEntryStatus,
                 })
               }
-              className={`w-full h-7 px-2 rounded-lg border text-xs font-semibold ${draft.status === "Converted"
-                ? "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
-                : draft.status === "Not Interested"
-                  ? "bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/50 dark:text-rose-300"
-                  : draft.status === "Prospect"
-                    ? "bg-indigo-50 border-indigo-300 text-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
-                    : draft.status === "Introduction"
-                      ? "bg-violet-50 border-violet-300 text-violet-800 dark:bg-violet-950/50 dark:text-violet-300"
-                      : draft.status === "Interested" || draft.status === "Proposal Sent"
-                        ? "bg-sky-50 border-sky-300 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300"
-                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700"
-                }`}
+              className={`w-full h-7 px-2 rounded-lg border text-xs font-semibold ${getFunnelStatusToneClass(
+                draft.status,
+                "select"
+              )}`}
             >
-              {FUNNEL_ENTRY_STATUSES.map((s) => (
+              {rowStatusOptions.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -1159,8 +1213,7 @@ export default function SalesFunnelView({
       }
 
       case "followUpDate": {
-        const isClosed =
-          entry.status === "Converted" || entry.status === "Not Interested";
+        const isClosed = isClosedFunnelStatus(entry.status);
         const isDueToday = entry.followUpDate === todayKey && !isClosed;
         const daysPast = !isClosed ? getDaysSinceYmdIst(entry.followUpDate) : null;
         return (
@@ -1221,7 +1274,7 @@ export default function SalesFunnelView({
           hodRemark: "HOD Remark",
         } as const;
         const showNotInterestedRequired =
-          draft.status === "Not Interested" && primaryKey === "remark";
+          isNotInterestedStatus(draft.status) && primaryKey === "remark";
 
         const siblingChips: Array<{ role: string; text: string; tone: string }> = [];
         if (primaryKey !== "remark" && draft.remark) {
@@ -1300,6 +1353,10 @@ export default function SalesFunnelView({
 
       default: {
         const cfVal = String(draft.customFields?.[col.key] ?? "");
+        const customSelectOptions = mergeWithLegacyOption(
+          getDynamicSelectOptions(col),
+          cfVal
+        );
         return (
           <td key={col.id} className="py-2.5 px-3 min-w-[140px]">
             {editableCell ? (
@@ -1317,7 +1374,7 @@ export default function SalesFunnelView({
                   className="w-full h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                 >
                   <option value="">-- Select --</option>
-                  {(col.options || []).map((opt) => (
+                  {customSelectOptions.map((opt) => (
                     <option key={opt} value={opt}>
                       {opt}
                     </option>
@@ -1755,7 +1812,7 @@ export default function SalesFunnelView({
                 className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
               >
                 <option value="ALL">All Statuses</option>
-                {FUNNEL_ENTRY_STATUSES.map((s) => (
+                {statusFilterOptions.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -1814,7 +1871,7 @@ export default function SalesFunnelView({
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      setManualValues({ status: "Pending" });
+                      setManualValues({ status: defaultStatusOption });
                       setManualNotInterestedReason("");
                       setIsAddRowOpen(true);
                     }}
@@ -2052,7 +2109,7 @@ export default function SalesFunnelView({
     open={isColumnsModalOpen}
     onOpenChange={setIsColumnsModalOpen}
     columns={columns}
-    onColumnsChanged={() => reloadWorkspace(activeSheet?.id)}
+    onColumnsChanged={handleColumnsChanged}
   />
 
   {/* Create New BDM Tab Modal */ }
@@ -2326,11 +2383,11 @@ export default function SalesFunnelView({
               </label>
               {isStatusCol ? (
                 <select
-                  value={val || "Pending"}
+                  value={val || defaultStatusOption}
                   onChange={(e) => updateField(e.target.value)}
                   className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
                 >
-                  {FUNNEL_ENTRY_STATUSES.map((s) => (
+                  {statusOptions.map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
@@ -2343,7 +2400,7 @@ export default function SalesFunnelView({
                   className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs mt-1"
                 >
                   <option value="">-- Select --</option>
-                  {(col.options || []).map((opt) => (
+                  {getDynamicSelectOptions(col).map((opt) => (
                     <option key={opt} value={opt}>
                       {opt}
                     </option>
@@ -2372,7 +2429,7 @@ export default function SalesFunnelView({
           );
         })}
 
-        {(manualValues.status || "Pending") === "Not Interested" && (
+        {isNotInterestedStatus(manualValues.status || defaultStatusOption) && (
           <div className="sm:col-span-2 p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1">
             <label className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
               Not Interested Reason *
@@ -2453,7 +2510,7 @@ export default function SalesFunnelView({
                       }}
                       className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                     >
-                      {FUNNEL_ENTRY_STATUSES.map((s) => (
+                      {mergeWithLegacyOption(statusOptions, modalForm.status).map((s) => (
                         <option key={s} value={s}>
                           {s}
                         </option>
@@ -2514,7 +2571,7 @@ export default function SalesFunnelView({
                   </div>
                 </div>
 
-                {modalForm.status === "Not Interested" && (
+                {isNotInterestedStatus(modalForm.status) && (
                   <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 space-y-1">
                     <label className="font-bold text-rose-700 dark:text-rose-300">
                       Not Interested Reason *
@@ -2555,7 +2612,10 @@ export default function SalesFunnelView({
                               className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                             >
                               <option value="">-- Select --</option>
-                              {(col.options || []).map((opt) => (
+                              {mergeWithLegacyOption(
+                                getDynamicSelectOptions(col),
+                                val
+                              ).map((opt) => (
                                 <option key={opt} value={opt}>
                                   {opt}
                                 </option>
@@ -2584,7 +2644,7 @@ export default function SalesFunnelView({
 
                 <div className="space-y-1">
                   <label className="font-semibold">
-                    BDM Remark {modalForm.status === "Not Interested" ? "*" : ""}
+                    BDM Remark {isNotInterestedStatus(modalForm.status) ? "*" : ""}
                   </label>
                   <textarea
                     rows={2}

@@ -23,7 +23,109 @@ export const FUNNEL_ENTRY_STATUSES = [
   "Not Interested",
 ] as const;
 
-export type FunnelEntryStatus = (typeof FUNNEL_ENTRY_STATUSES)[number];
+export type FunnelEntryStatus = string;
+
+/**
+ * Splits/trims comma-separated strings or arrays into clean, deduplicated (case-insensitive)
+ * option labels while preserving the user's original casing.
+ */
+export function sanitizeFunnelSelectOptions(raw: unknown): string[] {
+  const items: string[] =
+    typeof raw === "string"
+      ? raw.split(",")
+      : Array.isArray(raw)
+        ? raw.map((item) => String(item ?? ""))
+        : [];
+
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of items) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+  }
+  return cleaned;
+}
+
+/**
+ * Extracts live SELECT options from a column definition, falling back only when null/empty.
+ */
+export function getDynamicSelectOptions(
+  col?: { options?: unknown } | null,
+  fallback: readonly string[] = []
+): string[] {
+  const live = sanitizeFunnelSelectOptions(col?.options);
+  return live.length > 0 ? live : [...fallback];
+}
+
+/**
+ * Returns live options configured on the Sales Funnel `status` column.
+ */
+export function getStatusColumnOptions(
+  columns: Array<{ key: string; options?: unknown }>
+): string[] {
+  const statusCol = columns.find((c) => c.key === "status");
+  return getDynamicSelectOptions(statusCol, FUNNEL_ENTRY_STATUSES);
+}
+
+export function isNotInterestedStatus(status?: string | null): boolean {
+  return String(status ?? "").trim().toLowerCase() === "not interested";
+}
+
+export function isConvertedStatus(status?: string | null): boolean {
+  return String(status ?? "").trim().toLowerCase() === "converted";
+}
+
+export function isClosedFunnelStatus(status?: string | null): boolean {
+  return isConvertedStatus(status) || isNotInterestedStatus(status);
+}
+
+/**
+ * Maps known core statuses (case-insensitively) to distinct Tailwind classes and gives
+ * any custom/newly added status clean neutral pill styling in Light & Dark modes.
+ */
+export function getFunnelStatusToneClass(
+  status?: string | null,
+  variant: "select" | "pill" = "select"
+): string {
+  const s = String(status ?? "").trim().toLowerCase();
+  if (s === "converted") {
+    return variant === "pill"
+      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+      : "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-300";
+  }
+  if (s === "not interested") {
+    return variant === "pill"
+      ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+      : "bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-300";
+  }
+  if (s === "prospect") {
+    return variant === "pill"
+      ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+      : "bg-indigo-50 border-indigo-300 text-indigo-800 dark:bg-indigo-950/50 dark:border-indigo-800 dark:text-indigo-300";
+  }
+  if (s === "introduction") {
+    return variant === "pill"
+      ? "bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300"
+      : "bg-violet-50 border-violet-300 text-violet-800 dark:bg-violet-950/50 dark:border-violet-800 dark:text-violet-300";
+  }
+  if (s === "interested" || s === "proposal sent") {
+    return variant === "pill"
+      ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+      : "bg-sky-50 border-sky-300 text-sky-800 dark:bg-sky-950/50 dark:border-sky-800 dark:text-sky-300";
+  }
+  if (s === "follow-up") {
+    return variant === "pill"
+      ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+      : "bg-amber-50/70 border-amber-300 text-amber-800 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-300";
+  }
+  return variant === "pill"
+    ? "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+    : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100";
+}
 
 export type MissedEscalationTier =
   | "UP_TO_10K"
@@ -197,19 +299,30 @@ export function getFunnelDisplayLabel(entry: {
   return company || person || phone || "Prospect";
 }
 
-export function normalizeFunnelStatusInput(raw: unknown): FunnelEntryStatus {
-  const clean = String(raw ?? "").trim().toLowerCase();
-  if (!clean) return "Pending";
-  const matched = FUNNEL_ENTRY_STATUSES.find((s) => s.toLowerCase() === clean);
-  if (matched) return matched;
-  if (clean.includes("prospect")) return "Prospect";
-  if (clean.includes("intro")) return "Introduction";
-  if (clean.includes("follow")) return "Follow-Up";
-  if (clean.includes("not") && clean.includes("interest")) return "Not Interested";
-  if (clean.includes("interest")) return "Interested";
-  if (clean.includes("proposal")) return "Proposal Sent";
-  if (clean.includes("convert") || clean.includes("won")) return "Converted";
-  return "Pending";
+export function normalizeFunnelStatusInput(
+  raw: unknown,
+  allowedOptions?: readonly string[]
+): FunnelEntryStatus {
+  const trimmed = String(raw ?? "").trim();
+  const opts =
+    allowedOptions && allowedOptions.length > 0
+      ? allowedOptions
+      : FUNNEL_ENTRY_STATUSES;
+  const fallback =
+    opts.find((s) => s.toLowerCase() === "pending") || opts[0] || "Pending";
+  if (!trimmed) return fallback;
+
+  const clean = trimmed.toLowerCase();
+  const exact = opts.find((s) => s.toLowerCase() === clean);
+  if (exact) return exact;
+
+  // Return trimmed raw string if caller provided a custom or unrecognized label so
+  // dynamic column validation can accept configured values or reject invalid ones cleanly.
+  if (allowedOptions && allowedOptions.length > 0) {
+    return trimmed;
+  }
+
+  return trimmed;
 }
 
 const STANDARD_COLUMN_KEY_SET = new Set([
@@ -280,9 +393,19 @@ export interface DynamicFunnelValidationResult {
 export function validateFunnelRowAgainstColumns(
   raw: DynamicFunnelCandidateInput,
   columns: DynamicFunnelColumnDef[],
-  options: { requireBdmEmail?: boolean; enforcedKeys?: Set<string> } = {}
+  options: {
+    requireBdmEmail?: boolean;
+    enforcedKeys?: Set<string>;
+    defaultBlankStatus?: boolean;
+    preserveLegacyStatus?: string | null;
+  } = {}
 ): DynamicFunnelValidationResult {
-  const { requireBdmEmail = false, enforcedKeys } = options;
+  const {
+    requireBdmEmail = false,
+    enforcedKeys,
+    defaultBlankStatus = false,
+    preserveLegacyStatus = null,
+  } = options;
   const errors: string[] = [];
 
   const trimOrNull = (val: unknown): string | null => {
@@ -320,7 +443,13 @@ export function validateFunnelRowAgainstColumns(
       ? ""
       : String(raw.followUpDate).trim();
 
-  const status = normalizeFunnelStatusInput(raw.status);
+  const liveStatusOptions = getStatusColumnOptions(columns);
+  const defaultStatus =
+    liveStatusOptions.find((o) => o.toLowerCase() === "pending") ||
+    liveStatusOptions[0] ||
+    "Pending";
+  const rawStatusStr = String(raw.status ?? "").trim();
+  let status = rawStatusStr || (defaultBlankStatus ? defaultStatus : "");
   const remark = trimOrNull(raw.remark);
   const notInterestedReason = trimOrNull(raw.notInterestedReason);
   const firstStatus = trimOrNull(raw.firstStatus);
@@ -346,7 +475,7 @@ export function validateFunnelRowAgainstColumns(
     state: loc.state,
     serviceInquired,
     ticketSize: rawTicketStr || null,
-    status,
+    status: status || null,
     followUpDate: followUpDateIso || rawFollowUpStr || null,
     remark,
   };
@@ -354,8 +483,12 @@ export function validateFunnelRowAgainstColumns(
   for (const col of columns) {
     if (enforcedKeys && !enforcedKeys.has(col.key)) continue;
 
-    // Hidden columns are skipped unless bdmEmail is needed for routing
-    if (!col.isVisible && !(requireBdmEmail && col.key === "bdmEmail")) {
+    // Hidden columns are skipped unless bdmEmail (routing) or status (core workflow)
+    if (
+      !col.isVisible &&
+      !(requireBdmEmail && col.key === "bdmEmail") &&
+      col.key !== "status"
+    ) {
       continue;
     }
 
@@ -410,17 +543,27 @@ export function validateFunnelRowAgainstColumns(
         break;
       }
       case FunnelColumnFieldType.SELECT: {
-        const opts = Array.isArray(col.options)
-          ? col.options.map((o) => String(o).trim()).filter(Boolean)
-          : [];
-        if (opts.length > 0 && col.key !== "status") {
+        const opts = getDynamicSelectOptions(
+          col,
+          col.key === "status" ? FUNNEL_ENTRY_STATUSES : []
+        );
+        if (opts.length > 0) {
+          const isUnchangedLegacy =
+            col.key === "status" &&
+            Boolean(preserveLegacyStatus) &&
+            strVal.toLowerCase() === String(preserveLegacyStatus).trim().toLowerCase();
+
           const matchedOpt = opts.find(
             (o) => o.toLowerCase() === strVal.toLowerCase()
           );
-          if (!matchedOpt) {
+          if (!matchedOpt && !isUnchangedLegacy) {
             errors.push(`${col.label} must be one of: ${opts.join(", ")}`);
-          } else {
-            incomingCustom[col.key] = matchedOpt;
+          } else if (matchedOpt) {
+            if (col.key === "status") {
+              status = matchedOpt;
+            } else {
+              incomingCustom[col.key] = matchedOpt;
+            }
           }
         }
         break;
@@ -447,7 +590,7 @@ export function validateFunnelRowAgainstColumns(
       ticketSize,
       firstStatus,
       talkTimeMinutes,
-      status,
+      status: status || defaultStatus,
       notInterestedReason,
       followUpDate: parsedFollowUp,
       followUpDateIso,
@@ -562,7 +705,7 @@ export const funnelEntryUpdateSchema = z
     state: z.string().trim().optional().nullable(),
     serviceInquired: z.string().trim().optional().nullable(),
     ticketSize: z.coerce.number().min(0).optional(),
-    status: z.enum(FUNNEL_ENTRY_STATUSES),
+    status: z.string().trim().min(1, "Status is required").optional(),
     notInterestedReason: z.string().trim().optional().nullable(),
     followUpDate: z.string().trim().optional().nullable(),
     remark: z.string().trim().optional().nullable(),
@@ -572,7 +715,7 @@ export const funnelEntryUpdateSchema = z
     customFields: z.record(z.string(), z.any()).optional(),
   })
   .superRefine((data, ctx) => {
-    if (data.status === "Not Interested") {
+    if (isNotInterestedStatus(data.status)) {
       if (!data.notInterestedReason || data.notInterestedReason.trim().length < 2) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -602,7 +745,7 @@ export const funnelImportRowSchema = z.object({
   ticketSize: z.coerce.number().min(0, "Ticket Size must be >= 0").default(0),
   firstStatus: z.string().trim().optional().default(""),
   talkTimeMinutes: z.coerce.number().min(0, "Talk Time must be >= 0").default(0),
-  status: z.enum(FUNNEL_ENTRY_STATUSES).optional().default("Pending"),
+  status: z.string().trim().optional().default("Pending"),
   followUpDate: z.string().trim().optional().default(""),
   remark: z.string().trim().optional().default(""),
   bdmEmail: z.string().trim().toLowerCase().email("Valid BDM Email is required"),
@@ -1159,21 +1302,14 @@ export async function ensureSalesFunnelDefaultColumns(createdById?: string | nul
     changed = true;
   }
 
-  // Ensure the system `status` column stays synced with Prospect & Introduction options
+  // Only seed default options if the `status` column has null/empty options (never overwrite admin edits)
   const statusCol = existing.find((c) => c.key === "status");
   if (statusCol) {
-    const currentOpts = Array.isArray(statusCol.options)
-      ? statusCol.options.map((o) => String(o))
-      : [];
-    const hasProspect = currentOpts.includes("Prospect");
-    const hasIntroduction = currentOpts.includes("Introduction");
-    if (!hasProspect || !hasIntroduction) {
-      const baseSet = new Set<string>(FUNNEL_ENTRY_STATUSES);
-      const extraCustom = currentOpts.filter((o) => !baseSet.has(o));
-      const mergedOptions = [...FUNNEL_ENTRY_STATUSES, ...extraCustom];
+    const currentOpts = sanitizeFunnelSelectOptions(statusCol.options);
+    if (currentOpts.length === 0) {
       await db.salesFunnelColumn.update({
         where: { id: statusCol.id },
-        data: { options: mergedOptions },
+        data: { options: [...FUNNEL_ENTRY_STATUSES] },
       });
       changed = true;
     }
@@ -1571,7 +1707,10 @@ export async function runSalesFunnelEscalationEngine(
     db.salesFunnelEntry.findMany({
       where: {
         isOpenPool: false,
-        status: { notIn: ["Converted", "Not Interested"] },
+        AND: [
+          { NOT: { status: { equals: "Converted", mode: "insensitive" } } },
+          { NOT: { status: { equals: "Not Interested", mode: "insensitive" } } },
+        ],
         followUpDate: { not: null },
       },
       include: {

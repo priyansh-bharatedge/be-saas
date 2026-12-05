@@ -204,7 +204,7 @@ export async function POST(req: NextRequest) {
           customFields,
         },
         columns,
-        { requireBdmEmail: true }
+        { requireBdmEmail: true, defaultBlankStatus: true }
       );
 
       const n = validation.normalized;

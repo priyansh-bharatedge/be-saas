@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { SerializedFunnelColumn } from "@/lib/actions/sales-funnel";
+import { getFunnelStatusToneClass } from "@/lib/hrms/sales-funnel";
 
 interface FunnelImportWizardModalProps {
   open: boolean;
@@ -767,19 +768,10 @@ export function FunnelImportWizardModal({
                                 </span>
                                 {row.status && (
                                   <span
-                                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${
-                                      row.status === "Prospect"
-                                        ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
-                                        : row.status === "Introduction"
-                                          ? "bg-violet-100 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300"
-                                          : row.status === "Converted"
-                                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                            : row.status === "Not Interested"
-                                              ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
-                                              : row.status === "Interested" || row.status === "Proposal Sent"
-                                                ? "bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
-                                                : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                                    }`}
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold ${getFunnelStatusToneClass(
+                                      row.status,
+                                      "pill"
+                                    )}`}
                                   >
                                     {row.status}
                                   </span>

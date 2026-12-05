@@ -32,14 +32,18 @@ import {
   funnelEntryUpdateSchema,
   getFunnelDisplayLabel,
   getMissedEscalationTier,
+  getStatusColumnOptions,
   isBranchManagerTitle,
+  isClosedFunnelStatus,
   isExtendedFollowUpDate,
+  isNotInterestedStatus,
   isSalesDepartmentEmployee,
   isSalesHodEmployee,
   normalizeSalesFunnelPhone,
   parseFollowUpDateInput,
   RemarkLogItem,
   runSalesFunnelEscalationEngine,
+  sanitizeFunnelSelectOptions,
   splitCityAndState,
   syncAllSalesFunnelSheets,
   validateFunnelRowAgainstColumns,
@@ -198,12 +202,18 @@ function serializeColumn(col: {
   isVisible: boolean;
   sortOrder: number;
 }): SerializedFunnelColumn {
+  const sanitizedOpts = sanitizeFunnelSelectOptions(col.options);
   return {
     id: col.id,
     key: col.key,
     label: col.label,
     fieldType: col.fieldType,
-    options: Array.isArray(col.options) ? col.options.map(String) : null,
+    options:
+      col.fieldType === FunnelColumnFieldType.SELECT && sanitizedOpts.length > 0
+        ? sanitizedOpts
+        : Array.isArray(col.options)
+          ? sanitizedOpts
+          : null,
     isRequired: col.isRequired,
     isSystem: col.isSystem,
     isVisible: col.isVisible,
@@ -483,7 +493,10 @@ export async function getSalesFunnelWorkspaceAction(params?: {
         db.salesFunnelEntry.findMany({
           where: {
             isOpenPool: false,
-            status: { notIn: ["Converted", "Not Interested"] },
+            AND: [
+              { NOT: { status: { equals: "Converted", mode: "insensitive" } } },
+              { NOT: { status: { equals: "Not Interested", mode: "insensitive" } } },
+            ],
             ticketSize: { gt: 10000 },
           },
           include: {
@@ -502,7 +515,10 @@ export async function getSalesFunnelWorkspaceAction(params?: {
         db.salesFunnelEntry.count({
           where: {
             isOpenPool: true,
-            status: { notIn: ["Converted", "Not Interested"] },
+            AND: [
+              { NOT: { status: { equals: "Converted", mode: "insensitive" } } },
+              { NOT: { status: { equals: "Not Interested", mode: "insensitive" } } },
+            ],
           },
         }),
       ]);
@@ -643,7 +659,10 @@ export async function getSalesFunnelWorkspaceAction(params?: {
         entriesRaw = await db.salesFunnelEntry.findMany({
           where: {
             isOpenPool: true,
-            status: { notIn: ["Converted", "Not Interested"] },
+            AND: [
+              { NOT: { status: { equals: "Converted", mode: "insensitive" } } },
+              { NOT: { status: { equals: "Not Interested", mode: "insensitive" } } },
+            ],
           },
           include: {
             bdm: {
@@ -689,18 +708,10 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       const followUpKey = e.followUpDate
         ? new Date(e.followUpDate).toISOString().slice(0, 10)
         : null;
-      if (
-        followUpKey === todayKey &&
-        e.status !== "Converted" &&
-        e.status !== "Not Interested"
-      ) {
+      if (followUpKey === todayKey && !isClosedFunnelStatus(e.status)) {
         dueTodayCount += 1;
       }
-      if (
-        e.isMissedFollowUp &&
-        e.status !== "Converted" &&
-        e.status !== "Not Interested"
-      ) {
+      if (e.isMissedFollowUp && !isClosedFunnelStatus(e.status)) {
         missedFollowUpCount += 1;
       }
 
@@ -848,15 +859,40 @@ export async function getSalesFunnelWorkspaceAction(params?: {
 // DYNAMIC COLUMN SCHEMA ACTIONS
 // ==========================================
 
+export async function getSalesFunnelColumnsAction(): Promise<
+  ActionResult<SerializedFunnelColumn[]>
+> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, statusCode: 401, error: "Unauthorized." };
+
+    const perm = await requirePermission(user, "CRM", "sales_funnel", "canView");
+    if (!perm.allowed) {
+      return { success: false, statusCode: 403, error: perm.error };
+    }
+
+    await ensureSalesFunnelDefaultColumns(user.id);
+    const cols = await db.salesFunnelColumn.findMany({
+      orderBy: { sortOrder: "asc" },
+    });
+    return { success: true, data: cols.map(serializeColumn) };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to load columns.",
+    };
+  }
+}
+
 export async function createSalesFunnelColumnAction(params: {
   label: string;
   fieldType: FunnelColumnFieldType;
-  options?: string[];
+  options?: string[] | string;
   isRequired?: boolean;
 }): Promise<ActionResult<SerializedFunnelColumn>> {
   try {
     const user = await getCurrentUser();
-    if (!user) return { success: false, error: "Unauthorized." };
+    if (!user) return { success: false, statusCode: 401, error: "Unauthorized." };
 
     const empRecord = await db.employee.findUnique({
       where: { id: user.id },
@@ -865,12 +901,26 @@ export async function createSalesFunnelColumnAction(params: {
     if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
       return {
         success: false,
+        statusCode: 403,
         error: "Forbidden: Only Lead Handler, Sales HOD, Admin, or Super Admin can manage columns.",
       };
     }
 
     const label = params.label.trim();
     if (!label) return { success: false, error: "Column label cannot be empty." };
+
+    const fieldType = params.fieldType || FunnelColumnFieldType.TEXT;
+    const cleanedOptions =
+      fieldType === FunnelColumnFieldType.SELECT
+        ? sanitizeFunnelSelectOptions(params.options)
+        : [];
+
+    if (fieldType === FunnelColumnFieldType.SELECT && cleanedOptions.length === 0) {
+      return {
+        success: false,
+        error: "Select (Dropdown) columns must have at least one non-empty option.",
+      };
+    }
 
     const baseKey = label
       .toLowerCase()
@@ -886,9 +936,8 @@ export async function createSalesFunnelColumnAction(params: {
       data: {
         key,
         label,
-        fieldType: params.fieldType || FunnelColumnFieldType.TEXT,
-        options:
-          params.options && params.options.length > 0 ? params.options : undefined,
+        fieldType,
+        options: cleanedOptions.length > 0 ? cleanedOptions : undefined,
         isRequired: Boolean(params.isRequired),
         isSystem: false,
         isVisible: true,
@@ -911,13 +960,13 @@ export async function updateSalesFunnelColumnAction(params: {
   id: string;
   label?: string;
   fieldType?: FunnelColumnFieldType;
-  options?: string[] | null;
+  options?: string[] | string | null;
   isRequired?: boolean;
   isVisible?: boolean;
 }): Promise<ActionResult<SerializedFunnelColumn>> {
   try {
     const user = await getCurrentUser();
-    if (!user) return { success: false, error: "Unauthorized." };
+    if (!user) return { success: false, statusCode: 401, error: "Unauthorized." };
 
     const empRecord = await db.employee.findUnique({
       where: { id: user.id },
@@ -926,14 +975,41 @@ export async function updateSalesFunnelColumnAction(params: {
     if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
       return {
         success: false,
+        statusCode: 403,
         error: "Forbidden: Only Lead Handler, Sales HOD, Admin, or Super Admin can modify columns.",
       };
     }
 
     const existing = await db.salesFunnelColumn.findUnique({ where: { id: params.id } });
-    if (!existing) return { success: false, error: "Column not found." };
+    if (!existing) {
+      return { success: false, statusCode: 404, error: "Column not found." };
+    }
 
+    // Core protection prevents deleting or changing system key / fieldType / visibility,
+    // while explicitly allowing label, options (e.g., Status dropdown choices), and isRequired updates.
     const isCore = existing.isSystem || CORE_SYSTEM_COLUMN_KEYS.has(existing.key);
+    const effectiveFieldType =
+      !isCore && params.fieldType !== undefined
+        ? params.fieldType
+        : existing.fieldType;
+
+    let nextOptionsData: string[] | typeof Prisma.JsonNull | undefined = undefined;
+    if (params.options !== undefined) {
+      if (effectiveFieldType === FunnelColumnFieldType.SELECT) {
+        const cleaned = sanitizeFunnelSelectOptions(params.options);
+        if (cleaned.length === 0) {
+          return {
+            success: false,
+            error: `"${existing.label}" must keep at least one dropdown option.`,
+          };
+        }
+        nextOptionsData = cleaned;
+      } else {
+        nextOptionsData = Prisma.JsonNull;
+      }
+    } else if (!isCore && params.fieldType && params.fieldType !== FunnelColumnFieldType.SELECT) {
+      nextOptionsData = Prisma.JsonNull;
+    }
 
     const updated = await db.salesFunnelColumn.update({
       where: { id: params.id },
@@ -944,14 +1020,7 @@ export async function updateSalesFunnelColumnAction(params: {
         ...(!isCore && params.fieldType !== undefined
           ? { fieldType: params.fieldType }
           : {}),
-        ...(params.options !== undefined
-          ? {
-              options:
-                params.options && params.options.length > 0
-                  ? params.options
-                  : Prisma.JsonNull,
-            }
-          : {}),
+        ...(nextOptionsData !== undefined ? { options: nextOptionsData } : {}),
         ...(existing.key !== "bdmEmail" && params.isRequired !== undefined
           ? { isRequired: params.isRequired }
           : {}),
@@ -1231,7 +1300,7 @@ export async function updateFunnelEntryAction(raw: {
   state?: string | null;
   serviceInquired?: string;
   ticketSize?: number;
-  status: FunnelEntryStatus;
+  status?: FunnelEntryStatus;
   notInterestedReason?: string | null;
   followUpDate?: string | null;
   remark?: string | null;
@@ -1337,11 +1406,7 @@ export async function updateFunnelEntryAction(raw: {
     const todayKey = ist.normalizedDate.toISOString().slice(0, 10);
     const followUpKey = parsedDate ? parsedDate.toISOString().slice(0, 10) : null;
 
-    const shouldClearMissed =
-      d.status === "Converted" ||
-      d.status === "Not Interested" ||
-      (followUpKey !== null && followUpKey >= todayKey) ||
-      followUpKey === null;
+    const candidateStatus = d.status !== undefined ? d.status : existing.status;
 
     const normStr = (v?: string | null) => {
       const s = v ? v.trim() : "";
@@ -1399,6 +1464,10 @@ export async function updateFunnelEntryAction(raw: {
     const nextHodRemark =
       d.hodRemark !== undefined ? normStr(d.hodRemark) : existing.hodRemark;
 
+    const statusUnchanged =
+      d.status === undefined ||
+      d.status.trim().toLowerCase() === (existing.status || "").trim().toLowerCase();
+
     // Validate resulting row against live SalesFunnelColumn settings (excluding bdmEmail)
     const dynamicCheck = validateFunnelRowAgainstColumns(
       {
@@ -1410,13 +1479,16 @@ export async function updateFunnelEntryAction(raw: {
         state: loc.state,
         serviceInquired: nextServiceInquired,
         ticketSize: nextTicketSize,
-        status: d.status,
+        status: candidateStatus,
         followUpDate: followUpKey || null,
         remark: nextRemark,
         customFields: mergedCustomFields,
       },
       columns,
-      { requireBdmEmail: false }
+      {
+        requireBdmEmail: false,
+        preserveLegacyStatus: statusUnchanged ? existing.status : null,
+      }
     );
     if (!dynamicCheck.valid) {
       return {
@@ -1424,6 +1496,28 @@ export async function updateFunnelEntryAction(raw: {
         error: dynamicCheck.firstError || "Row failed dynamic column validation.",
       };
     }
+
+    const resolvedStatus = dynamicCheck.normalized.status;
+    if (isNotInterestedStatus(resolvedStatus)) {
+      const reasonVal = (d.notInterestedReason ?? existing.notInterestedReason ?? "").trim();
+      if (reasonVal.length < 2) {
+        return {
+          success: false,
+          error: "Not Interested Reason is mandatory when status is Not Interested.",
+        };
+      }
+      if (!nextRemark || nextRemark.length < 2) {
+        return {
+          success: false,
+          error: "Remark is mandatory when marking a prospect Not Interested.",
+        };
+      }
+    }
+
+    const shouldClearMissed =
+      isClosedFunnelStatus(resolvedStatus) ||
+      (followUpKey !== null && followUpKey >= todayKey) ||
+      followUpKey === null;
 
     const tierEval = await buildHighValueTierNotifications({
       entryId: existing.id,
@@ -1527,9 +1621,10 @@ export async function updateFunnelEntryAction(raw: {
           assignedBmId: tierEval.assignedBmId,
           assignedHodId: tierEval.assignedHodId,
           lastHighValueNotifiedTier: tierEval.newLastHighValueNotifiedTier,
-          status: d.status,
-          notInterestedReason:
-            d.status === "Not Interested" ? (d.notInterestedReason || "").trim() : null,
+          status: resolvedStatus,
+          notInterestedReason: isNotInterestedStatus(resolvedStatus)
+            ? (d.notInterestedReason ?? existing.notInterestedReason ?? "").trim()
+            : null,
           followUpDate: parsedDate,
           followUpApprovalStatus: approvalTransition.fields.followUpApprovalStatus,
           requestedFollowUpDate: approvalTransition.fields.requestedFollowUpDate,
@@ -1703,6 +1798,12 @@ export async function createManualFunnelEntryAction(params: {
       return { success: false, statusCode: 403, error: "Forbidden." };
     }
 
+    const liveStatusOptions = getStatusColumnOptions(columns);
+    const defaultStatus =
+      liveStatusOptions.find((o) => o.toLowerCase() === "pending") ||
+      liveStatusOptions[0] ||
+      "Pending";
+
     const validation = validateFunnelRowAgainstColumns(
       {
         bdmEmail: ownerBdm.workEmail,
@@ -1717,7 +1818,7 @@ export async function createManualFunnelEntryAction(params: {
         ticketSize: params.ticketSize,
         firstStatus: params.firstStatus,
         talkTimeMinutes: params.talkTimeMinutes,
-        status: params.status || "Pending",
+        status: params.status !== undefined ? params.status : defaultStatus,
         notInterestedReason: params.notInterestedReason,
         followUpDate: params.followUpDate,
         remark: params.remark,
@@ -1735,7 +1836,7 @@ export async function createManualFunnelEntryAction(params: {
     }
 
     const n = validation.normalized;
-    if (n.status === "Not Interested") {
+    if (isNotInterestedStatus(n.status)) {
       if (!n.notInterestedReason || n.notInterestedReason.length < 2) {
         return {
           success: false,
@@ -1794,7 +1895,7 @@ export async function createManualFunnelEntryAction(params: {
           firstStatus: params.firstStatus?.trim() || "Dialed",
           talkTimeMinutes: Number(params.talkTimeMinutes || 0),
           status: n.status,
-          notInterestedReason: n.status === "Not Interested" ? n.notInterestedReason : null,
+          notInterestedReason: isNotInterestedStatus(n.status) ? n.notInterestedReason : null,
           followUpDate: n.followUpDate,
           followUpApprovalStatus: approvalTransition.fields.followUpApprovalStatus,
           requestedFollowUpDate: approvalTransition.fields.requestedFollowUpDate,

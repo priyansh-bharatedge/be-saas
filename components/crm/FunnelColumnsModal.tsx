@@ -33,12 +33,13 @@ import {
   reorderSalesFunnelColumnsAction,
   deleteSalesFunnelColumnAction,
 } from "@/lib/actions/sales-funnel";
+import { sanitizeFunnelSelectOptions } from "@/lib/hrms/sales-funnel";
 
 interface FunnelColumnsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   columns: SerializedFunnelColumn[];
-  onColumnsChanged: () => void;
+  onColumnsChanged: (updatedColumn?: SerializedFunnelColumn) => Promise<void> | void;
 }
 
 const FIELD_TYPES: Array<{ value: FunnelColumnFieldType; label: string }> = [
@@ -77,10 +78,7 @@ export default function FunnelColumnsModal({
     }
     const parsedOptions =
       newType === "SELECT"
-        ? newOptionsText
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean)
+        ? sanitizeFunnelSelectOptions(newOptionsText)
         : undefined;
     if (newType === "SELECT" && (!parsedOptions || parsedOptions.length === 0)) {
       toast.error("Enter comma-separated options for Select columns.");
@@ -104,7 +102,7 @@ export default function FunnelColumnsModal({
       setNewType("TEXT");
       setNewOptionsText("");
       setNewRequired(false);
-      onColumnsChanged();
+      await onColumnsChanged(res.data);
     } finally {
       setIsCreating(false);
     }
@@ -123,13 +121,16 @@ export default function FunnelColumnsModal({
       toast.error("Column label cannot be empty.");
       return;
     }
+    const effectiveType = col.isSystem ? col.fieldType : editType;
     const parsedOptions =
-      editType === "SELECT"
-        ? editOptionsText
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean)
+      effectiveType === "SELECT"
+        ? sanitizeFunnelSelectOptions(editOptionsText)
         : null;
+
+    if (effectiveType === "SELECT" && (!parsedOptions || parsedOptions.length === 0)) {
+      toast.error("Enter at least one comma-separated option for Select columns.");
+      return;
+    }
 
     setBusyId(col.id);
     try {
@@ -137,7 +138,7 @@ export default function FunnelColumnsModal({
         id: col.id,
         label: editLabel.trim(),
         fieldType: col.isSystem ? undefined : editType,
-        options: editType === "SELECT" ? parsedOptions : undefined,
+        options: effectiveType === "SELECT" ? parsedOptions : undefined,
         isRequired: col.key !== "bdmEmail" ? editRequired : undefined,
       });
       if (!res.success) {
@@ -146,7 +147,7 @@ export default function FunnelColumnsModal({
       }
       toast.success(`Updated column "${editLabel.trim()}"`);
       setEditingColId(null);
-      onColumnsChanged();
+      await onColumnsChanged(res.data);
     } finally {
       setBusyId(null);
     }
@@ -164,7 +165,7 @@ export default function FunnelColumnsModal({
         toast.error(res.error || "Failed to toggle column visibility.");
         return;
       }
-      onColumnsChanged();
+      await onColumnsChanged(res.data);
     } finally {
       setBusyId(null);
     }
@@ -183,7 +184,7 @@ export default function FunnelColumnsModal({
         toast.error(res.error || "Failed to reorder columns.");
         return;
       }
-      onColumnsChanged();
+      await onColumnsChanged();
     } finally {
       setBusyId(null);
     }
@@ -199,7 +200,7 @@ export default function FunnelColumnsModal({
         return;
       }
       toast.success(`Column "${col.label}" removed.`);
-      onColumnsChanged();
+      await onColumnsChanged();
     } finally {
       setBusyId(null);
     }
@@ -357,38 +358,50 @@ export default function FunnelColumnsModal({
                     </div>
                   ) : (
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-[10px] font-mono text-slate-400 w-5">
-                          #{idx + 1}
-                        </span>
-                        <span
-                          className={`text-xs font-semibold truncate ${
-                            col.isVisible
-                              ? "text-slate-800 dark:text-slate-100"
-                              : "text-slate-400 line-through"
-                          }`}
-                        >
-                          {col.label}
-                        </span>
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] font-mono uppercase px-1.5 py-0"
-                        >
-                          {col.fieldType}
-                        </Badge>
-                        {col.isSystem && (
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[10px] font-mono text-slate-400 w-5">
+                            #{idx + 1}
+                          </span>
+                          <span
+                            className={`text-xs font-semibold truncate ${
+                              col.isVisible
+                                ? "text-slate-800 dark:text-slate-100"
+                                : "text-slate-400 line-through"
+                            }`}
+                          >
+                            {col.label}
+                          </span>
                           <Badge
                             variant="outline"
-                            className="text-[10px] bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 gap-0.5 px-1.5 py-0"
+                            className="text-[10px] font-mono uppercase px-1.5 py-0"
                           >
-                            <Lock className="w-2.5 h-2.5" /> Core
+                            {col.fieldType}
                           </Badge>
-                        )}
-                        {col.isRequired && (
-                          <span className="text-[10px] text-rose-500 font-semibold">
-                            Required
-                          </span>
-                        )}
+                          {col.isSystem && (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800 gap-0.5 px-1.5 py-0"
+                            >
+                              <Lock className="w-2.5 h-2.5" /> Core
+                            </Badge>
+                          )}
+                          {col.isRequired && (
+                            <span className="text-[10px] text-rose-500 font-semibold">
+                              Required
+                            </span>
+                          )}
+                        </div>
+                        {col.fieldType === "SELECT" &&
+                          col.options &&
+                          col.options.length > 0 && (
+                            <p
+                              className="text-[11px] text-slate-500 dark:text-slate-400 truncate pl-7"
+                              title={col.options.join(", ")}
+                            >
+                              {col.options.join(", ")}
+                            </p>
+                          )}
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">

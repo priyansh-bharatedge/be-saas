@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { createManualFunnelEntryAction } from "@/lib/actions/sales-funnel";
-import {
-  ensureSalesFunnelSheetForEmployee,
-  FunnelEntryStatus,
-  normalizeFunnelStatusInput,
-} from "@/lib/hrms/sales-funnel";
+import { ensureSalesFunnelSheetForEmployee } from "@/lib/hrms/sales-funnel";
 
 export const dynamic = "force-dynamic";
 
@@ -44,10 +40,7 @@ export async function POST(req: NextRequest) {
         typeof body.ticketSize === "number" || typeof body.ticketSize === "string"
           ? body.ticketSize
           : undefined,
-      status:
-        typeof body.status === "string"
-          ? normalizeFunnelStatusInput(body.status)
-          : undefined,
+      status: typeof body.status === "string" ? body.status : undefined,
       notInterestedReason:
         typeof body.notInterestedReason === "string" ? body.notInterestedReason : undefined,
       firstStatus: typeof body.firstStatus === "string" ? body.firstStatus : undefined,
