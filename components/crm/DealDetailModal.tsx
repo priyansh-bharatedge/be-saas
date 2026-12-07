@@ -33,7 +33,9 @@ import {
   X,
 } from "lucide-react";
 import { SerializedDeal } from "@/lib/validations/deal";
+import { normalizePaymentScreenshots } from "@/lib/validations/payment";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
+import PaymentProofGallery from "@/components/crm/PaymentProofGallery";
 
 interface DealDetailModalProps {
   deal: SerializedDeal | null;
@@ -455,30 +457,15 @@ export default function DealDetailModal({
             </div>
 
             <div className="space-y-3">
-              {/* Payment Proof */}
-              <div>
-                <span className="text-[11px] font-semibold text-slate-500">Payment Screenshot / Proof:</span>
-                {deal.paymentScreenshotUrl ? (
-                  <div className="mt-1 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openDocumentPreview(
-                          deal.paymentScreenshotUrl!,
-                          `Payment Screenshot — ${deal.companyName || deal.title || "Deal"}`,
-                          "image"
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-200 bg-sky-50 text-sky-700 font-semibold hover:bg-sky-100 transition-colors cursor-pointer"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      View Payment Screenshot
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-slate-400 italic text-[11px] mt-0.5">No screenshot uploaded.</p>
+              {/* Payment Proofs / Screenshots Multi-Image Gallery */}
+              <PaymentProofGallery
+                urls={normalizePaymentScreenshots(
+                  deal.paymentScreenshotUrls,
+                  deal.paymentScreenshotUrl
                 )}
-              </div>
+                titlePrefix={`Payment Proof — ${deal.companyName || deal.title || "Deal"}`}
+                emptyMessage="No payment screenshots uploaded."
+              />
 
               {/* Uploaded Documents */}
               <div>

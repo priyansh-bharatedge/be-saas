@@ -631,8 +631,9 @@ model Deal {
   partnerBdm        Employee? @relation("PartnerDeals", fields: [partnerBdmId], references: [id], onDelete: SetNull)
   accountsStatus    String    @default("DRAFT")
   accountsVerifiedAt DateTime?
-  paymentScreenshotUrl String?
-  paymentScreenshotKey String?
+  paymentScreenshotUrl  String?
+  paymentScreenshotKey  String?
+  paymentScreenshotUrls String[] @default([])
 
   teamType          String?
   internalLegalStatus LegalStatus @default(PENDING)
@@ -844,10 +845,61 @@ model AuditLog {
 // HRMS MODULES & UNIFIED EMPLOYEE
 // ==========================================
 
+model Shift {
+  id                  String   @id @default(uuid())
+  name                String   @unique
+  startTimeIST        String   // "09:30", "10:00", etc. (24h IST HH:mm)
+  endTimeIST          String   // "18:30", "18:00", etc. (24h IST HH:mm)
+  earlyLockStartIST   String   @default("09:00")
+  earlyClockInOpenIST String   @default("09:20")
+  flexEndIST          String   @default("09:45")
+  lateMarkEndIST      String   @default("10:00")
+  applicableDays      String[] @default(["MON", "TUE", "WED", "THU", "FRI"])
+  applyToAll          Boolean  @default(false)
+  isDefault           Boolean  @default(false)
+  isActive            Boolean  @default(true)
+  createdById         String?
+  createdBy           Employee? @relation("CreatedShifts", fields: [createdById], references: [id], onDelete: SetNull)
+
+  assignments ShiftAssignment[]
+  attendances Attendance[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isDefault])
+  @@index([isActive])
+  @@map("hrms_shifts")
+}
+
+model ShiftAssignment {
+  id            String    @id @default(uuid())
+  shiftId       String
+  shift         Shift     @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  employeeId    String
+  employee      Employee  @relation("EmployeeShiftAssignments", fields: [employeeId], references: [id], onDelete: Cascade)
+  effectiveFrom DateTime  @db.Date
+  effectiveTo   DateTime? @db.Date
+  isActive      Boolean   @default(true)
+  assignedById  String?
+  assignedBy    Employee? @relation("AssignedShiftRecords", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([shiftId])
+  @@index([employeeId])
+  @@index([isActive])
+  @@index([effectiveFrom, effectiveTo])
+  @@map("hrms_shift_assignments")
+}
+
 model Attendance {
   id               String              @id @default(uuid())
   employeeId       String
   employee         Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shiftId          String?
+  shift            Shift?              @relation(fields: [shiftId], references: [id], onDelete: SetNull)
   date             DateTime            @db.Date
   clockInTime      DateTime?
   clockOutTime     DateTime?
@@ -855,6 +907,11 @@ model Attendance {
   totalBreakMinutes Int                @default(0)
   currentStatus    TrackerStatus       @default(CLOCKED_OUT)
   status           AttendanceStatus    @default(PRESENT)
+  arrivalCategory  String?             // "ON_TIME" | "FLEX_COMPENSATE" | "LATE_MARK" | "SHORT_LEAVE" | "AUTO_HALF_DAY"
+  compensationMinutesRequired Int      @default(0)
+  requiredShiftEndIST String?
+  leaveDeductedAmount Float            @default(0)
+  leaveDeductionApplied Boolean        @default(false)
   isLateComing     Boolean             @default(false)
   lateReason       String?
   isHalfDay        Boolean             @default(false)
@@ -878,8 +935,10 @@ model Attendance {
 
   @@unique([employeeId, date])
   @@index([employeeId])
+  @@index([shiftId])
   @@index([date])
   @@index([currentStatus])
+  @@index([arrivalCategory])
   @@map("attendance_records")
 }
 
@@ -984,9 +1043,12 @@ model Employee {
   branchManager      Employee?  @relation("BranchManagerRelation", fields: [branchManagerId], references: [id], onDelete: SetNull)
   branchSubordinates Employee[] @relation("BranchManagerRelation")
 
-  // Attendance Records
-  attendances      Attendance[]
-  attendanceBreaks AttendanceBreak[]
+  // Attendance Records & Shifts
+  attendances          Attendance[]
+  attendanceBreaks     AttendanceBreak[]
+  createdShifts        Shift[]            @relation("CreatedShifts")
+  shiftAssignments     ShiftAssignment[]  @relation("EmployeeShiftAssignments")
+  assignedShiftRecords ShiftAssignment[]  @relation("AssignedShiftRecords")
 
   // Leave Management Relations
   leaveBalances   LeaveBalance[]
@@ -1129,6 +1191,9 @@ model Employee {
   bankStatementUrl         String?
   salarySlipsUrl           String?
   passportPhotoUrl         String?
+
+  // UI Preferences (Strictly Per-User Scoped)
+  operationsViewConfig Json?
 
   status    EmployeeStatus @default(ACTIVE)
   createdAt DateTime       @default(now())
@@ -1577,16 +1642,17 @@ model PolicyAcknowledgment {
 }
 
 model SocialPost {
-  id        String           @id @default(uuid())
-  content   String           @db.Text
-  mediaUrls Json             @default("[]")
-  isPinned  Boolean          @default(false)
-  authorId  String
-  author    Employee         @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  reactions SocialReaction[]
-  comments  SocialComment[]
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
+  id             String           @id @default(uuid())
+  content        String           @db.Text
+  mediaUrls      Json             @default("[]")
+  isAnnouncement Boolean          @default(false)
+  isPinned       Boolean          @default(false)
+  authorId       String
+  author         Employee         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  reactions      SocialReaction[]
+  comments       SocialComment[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   @@index([authorId])
   @@index([createdAt])
@@ -1603,7 +1669,7 @@ model SocialReaction {
   emoji      String
   createdAt  DateTime   @default(now())
 
-  @@unique([postId, employeeId, emoji])
+  @@unique([postId, employeeId])
   @@index([postId])
   @@index([employeeId])
   @@map("social_reactions")

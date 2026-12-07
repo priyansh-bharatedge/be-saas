@@ -31,6 +31,19 @@ import {
   verifyBranchOfficeIp,
 } from "@/lib/hrms/office-network";
 import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
+import {
+  evaluateShiftEarlyLock,
+  formatHHMMToIst12h,
+  getMonthlyAttendanceQuotaSummary,
+  parseHHMMToMinutes,
+  resolveEmployeeActiveShift,
+  resolveEmployeeDisplayShift,
+} from "@/lib/hrms/shifts";
+import {
+  formatAttendanceIstDate,
+  formatAttendanceIstTime,
+} from "@/lib/hrms/attendance-columns";
+import { buildAttendanceReportWhere } from "@/lib/hrms/attendance-export";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -89,6 +102,36 @@ export interface TodayAttendanceState {
   isHalfDay: boolean;
   lateReason: string | null;
   lopDays: number;
+  serverNowIso: string;
+  activeShift: {
+    id: string;
+    name: string;
+    startTimeIST: string;
+    endTimeIST: string;
+    earlyLockStartIST: string;
+    earlyClockInOpenIST: string;
+    flexEndIST: string;
+    lateMarkEndIST: string;
+    isDefault: boolean;
+  } | null;
+  arrivalCategory: string | null;
+  compensationMinutesRequired: number;
+  requiredShiftEndIST: string | null;
+  requiredShiftEndMinutesIST: number | null;
+  leaveDeductedAmount: number;
+  earlyBlockState: {
+    isBlocked: boolean;
+    message: string | null;
+    opensAtIST: string | null;
+  };
+  monthlyPools: {
+    lateMarksUsed: number;
+    lateMarksMax: number;
+    shortLeavesUsed: number;
+    shortLeavesMax: number;
+    halfDaysThisMonth: number;
+    paidLeaveRemaining: number;
+  };
 }
 
 /**
@@ -205,24 +248,59 @@ export async function getTodayAttendanceAction(
     const isGeoLocationExempt = await resolveEmployeeGeoExempt(employee);
     const branchGeofence = resolveBranchGeofence(employee.branch);
 
-    const todayDate = getNormalizedDate();
+    const now = new Date();
+    const ist = getIstComponents(now);
+    const todayDate = ist.normalizedDate;
 
-    let attendance = await db.attendance.findUnique({
-      where: {
-        employeeId_date: {
-          employeeId: employee.id,
-          date: todayDate,
+    const [attendance, todayActiveShift, displayShift, monthlyPools] = await Promise.all([
+      db.attendance.findUnique({
+        where: {
+          employeeId_date: {
+            employeeId: employee.id,
+            date: todayDate,
+          },
         },
-      },
-      include: {
-        sessions: {
-          orderBy: { createdAt: "asc" },
+        include: {
+          shift: true,
+          sessions: {
+            orderBy: { createdAt: "asc" },
+          },
+          breaks: {
+            orderBy: { breakNumber: "asc" },
+          },
         },
-        breaks: {
-          orderBy: { breakNumber: "asc" },
-        },
-      },
-    });
+      }),
+      resolveEmployeeActiveShift(employee.id, ist),
+      resolveEmployeeDisplayShift(employee.id, ist),
+      getMonthlyAttendanceQuotaSummary(employee.id, ist),
+    ]);
+
+    const effectiveShift = attendance?.shift || todayActiveShift || displayShift;
+    const serializedShift = effectiveShift
+      ? {
+          id: effectiveShift.id,
+          name: effectiveShift.name,
+          startTimeIST: effectiveShift.startTimeIST,
+          endTimeIST: effectiveShift.endTimeIST,
+          earlyLockStartIST: effectiveShift.earlyLockStartIST,
+          earlyClockInOpenIST: effectiveShift.earlyClockInOpenIST,
+          flexEndIST: effectiveShift.flexEndIST,
+          lateMarkEndIST: effectiveShift.lateMarkEndIST,
+          isDefault: effectiveShift.isDefault,
+        }
+      : null;
+
+    const earlyBlockState =
+      !attendance || !attendance.clockInTime
+        ? evaluateShiftEarlyLock(todayActiveShift, ist)
+        : { isBlocked: false, message: null, opensAtIST: null };
+
+    const baseEndMins = effectiveShift
+      ? parseHHMMToMinutes(effectiveShift.endTimeIST) ?? 1110
+      : null;
+    const baseEndLabel = effectiveShift
+      ? `${formatHHMMToIst12h(effectiveShift.endTimeIST)} IST`
+      : null;
 
     if (!attendance) {
       return {
@@ -260,6 +338,15 @@ export async function getTodayAttendanceAction(
           isHalfDay: false,
           lateReason: null,
           lopDays: 0,
+          serverNowIso: now.toISOString(),
+          activeShift: serializedShift,
+          arrivalCategory: null,
+          compensationMinutesRequired: 0,
+          requiredShiftEndIST: baseEndLabel,
+          requiredShiftEndMinutesIST: baseEndMins,
+          leaveDeductedAmount: 0,
+          earlyBlockState,
+          monthlyPools,
         },
       };
     }
@@ -348,6 +435,18 @@ export async function getTodayAttendanceAction(
         isHalfDay: attendance.isHalfDay,
         lateReason: attendance.lateReason || null,
         lopDays: attendance.lopDays || 0,
+        serverNowIso: now.toISOString(),
+        activeShift: serializedShift,
+        arrivalCategory: attendance.arrivalCategory || null,
+        compensationMinutesRequired: attendance.compensationMinutesRequired || 0,
+        requiredShiftEndIST: attendance.requiredShiftEndIST || baseEndLabel,
+        requiredShiftEndMinutesIST:
+          baseEndMins !== null
+            ? baseEndMins + (attendance.compensationMinutesRequired || 0)
+            : null,
+        leaveDeductedAmount: attendance.leaveDeductedAmount || 0,
+        earlyBlockState,
+        monthlyPools,
       },
     };
   } catch (error) {
@@ -443,14 +542,26 @@ export async function clockInAction(
       geoCheck.punchMethod === "ADMIN_EXEMPT" ? "[Punch Method: ADMIN_EXEMPT]" : null;
 
     if (!attendance) {
-      // Evaluate Morning Late-Coming & Half-Day rule on first clock-in of the day
+      // Evaluate Morning Shift, Early Block, Flex Compensation, Late Mark, Short Leave & Half-Day rule
       const morningEval = await evaluateMorningClockInRule({
         employeeId: employee.id,
+        employeeName: `${employee.firstName} ${employee.lastName}`.trim(),
+        employeeDepartment: employee.department,
         employeeWorkEmail: employee.workEmail,
         employeeBranch: employee.branch,
+        teamLeaderId: employee.teamLeaderId,
+        alreadyLeaveDeductionApplied: false,
         now,
         ist,
       });
+
+      if (morningEval.blocked) {
+        return {
+          success: false,
+          statusCode: 400,
+          error: morningEval.blockError || "Clock-in is not yet open for your shift.",
+        };
+      }
 
       const initialRemarks = [morningEval.lateReason, clockInMethodTag]
         .filter(Boolean)
@@ -459,12 +570,18 @@ export async function clockInAction(
       attendance = await db.attendance.create({
         data: {
           employeeId: employee.id,
+          shiftId: morningEval.shiftId,
           date: todayDate,
           clockInTime: now,
           clockOutTime: null,
           currentStatus: TrackerStatus.ACTIVE,
           totalActiveHours: 0,
           status: morningEval.status,
+          arrivalCategory: morningEval.arrivalCategory,
+          compensationMinutesRequired: morningEval.compensationMinutesRequired,
+          requiredShiftEndIST: morningEval.requiredShiftEndIST,
+          leaveDeductedAmount: morningEval.leaveDeductedAmount,
+          leaveDeductionApplied: morningEval.leaveDeductionApplied,
           isLateComing: morningEval.isLateComing,
           isHalfDay: morningEval.isHalfDay,
           lateReason: morningEval.lateReason,
@@ -484,17 +601,36 @@ export async function clockInAction(
       if (isFirstClockInOfDay) {
         const morningEval = await evaluateMorningClockInRule({
           employeeId: employee.id,
+          employeeName: `${employee.firstName} ${employee.lastName}`.trim(),
+          employeeDepartment: employee.department,
           employeeWorkEmail: employee.workEmail,
           employeeBranch: employee.branch,
+          teamLeaderId: employee.teamLeaderId,
+          alreadyLeaveDeductionApplied: attendance.leaveDeductionApplied,
           now,
           ist,
         });
+
+        if (morningEval.blocked) {
+          return {
+            success: false,
+            statusCode: 400,
+            error: morningEval.blockError || "Clock-in is not yet open for your shift.",
+          };
+        }
+
         const mergedRemarks = [morningEval.lateReason, clockInMethodTag]
           .filter(Boolean)
           .join(" • ");
         extraUpdate = {
           clockInTime: now,
+          shiftId: morningEval.shiftId,
           status: morningEval.status,
+          arrivalCategory: morningEval.arrivalCategory,
+          compensationMinutesRequired: morningEval.compensationMinutesRequired,
+          requiredShiftEndIST: morningEval.requiredShiftEndIST,
+          leaveDeductedAmount: morningEval.leaveDeductedAmount,
+          leaveDeductionApplied: morningEval.leaveDeductionApplied,
           isLateComing: morningEval.isLateComing,
           isHalfDay: morningEval.isHalfDay,
           lateReason: morningEval.lateReason,
@@ -563,6 +699,8 @@ export async function clockInAction(
 
     revalidatePath("/hrms");
     revalidatePath("/hrms/attendance");
+    revalidatePath("/hrms/leave");
+    revalidatePath("/hrms/shifts");
     revalidatePath("/admin");
 
     return await getTodayAttendanceAction(employee.id);
@@ -1561,6 +1699,7 @@ export interface AttendanceRecordRow {
   employeeName: string;
   department: string;
   designation: string;
+  branch: string;
   workEmail: string;
   date: string;
   clockInTime: string | null;
@@ -1575,6 +1714,10 @@ export interface AttendanceRecordRow {
   sessionsCount: number;
   totalBreakMinutes: number;
   totalStoppedMinutes: number;
+  shiftName?: string | null;
+  arrivalCategory?: string | null;
+  requiredShiftEndIST?: string | null;
+  compensationMinutesRequired?: number;
 }
 
 /**
@@ -1620,69 +1763,15 @@ export async function getAttendanceReportAction(
       pageSize = 10,
     } = params;
 
-    // Build Prisma where clause
-    const where: Record<string, unknown> = {};
-
-    // Enforce Hierarchy Scoping
-    if (!scope.canViewAll && scope.allowedEmployeeIds) {
-      where.employeeId = { in: scope.allowedEmployeeIds };
-    }
-
-    // Date range filter
-    if (startDate && endDate) {
-      const start = new Date(startDate);
-      start.setUTCHours(0, 0, 0, 0);
-      const end = new Date(endDate);
-      end.setUTCHours(23, 59, 59, 999);
-      where.date = {
-        gte: start,
-        lte: end,
-      };
-    } else if (startDate) {
-      const start = new Date(startDate);
-      start.setUTCHours(0, 0, 0, 0);
-      where.date = { gte: start };
-    }
-
-    // Status filter
-    if (status && status !== "ALL") {
-      where.currentStatus = status as TrackerStatus;
-    }
-
-    // Employee filters (department & search)
-    const employeeWhere: Record<string, unknown> = {};
-
-    if (department && department !== "ALL") {
-      if (department === "Other") {
-        employeeWhere.NOT = [
-          { department: { contains: "Sales", mode: "insensitive" } },
-          { department: { contains: "Account", mode: "insensitive" } },
-          { department: { contains: "Legal", mode: "insensitive" } },
-          { department: { contains: "Operation", mode: "insensitive" } },
-          { department: { contains: "Quality", mode: "insensitive" } },
-          { department: { contains: "IT", mode: "insensitive" } },
-          { department: { contains: "HR", mode: "insensitive" } },
-          { department: { contains: "Executive Management", mode: "insensitive" } },
-        ];
-      } else {
-        employeeWhere.department = { contains: department, mode: "insensitive" };
-      }
-    }
-
-    if (search.trim()) {
-      const q = search.trim();
-      employeeWhere.OR = [
-        { employeeId: { contains: q, mode: "insensitive" } },
-        { firstName: { contains: q, mode: "insensitive" } },
-        { lastName: { contains: q, mode: "insensitive" } },
-        { workEmail: { contains: q, mode: "insensitive" } },
-        { designation: { contains: q, mode: "insensitive" } },
-      ];
-    }
-
-    if (Object.keys(employeeWhere).length > 0) {
-      where.employee = employeeWhere;
-    }
+    const where = buildAttendanceReportWhere({
+      allowedEmployeeIds: scope.allowedEmployeeIds,
+      canViewAll: scope.canViewAll,
+      startDate,
+      endDate,
+      department,
+      status,
+      search,
+    });
 
     const [total, rawRecords, allTodayRecords, totalStaffCount] = await Promise.all([
       db.attendance.count({ where }),
@@ -1692,6 +1781,9 @@ export async function getAttendanceReportAction(
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {
+          shift: {
+            select: { name: true },
+          },
           employee: {
             select: {
               id: true,
@@ -1700,6 +1792,7 @@ export async function getAttendanceReportAction(
               lastName: true,
               department: true,
               designation: true,
+              branch: true,
               workEmail: true,
             },
           },
@@ -1818,6 +1911,7 @@ export async function getAttendanceReportAction(
         employeeName: `${r.employee.firstName} ${r.employee.lastName}`,
         department: r.employee.department,
         designation: r.employee.designation,
+        branch: r.employee.branch,
         workEmail: r.employee.workEmail,
         date: r.date.toISOString(),
         clockInTime: r.clockInTime ? r.clockInTime.toISOString() : null,
@@ -1832,6 +1926,10 @@ export async function getAttendanceReportAction(
         sessionsCount: r.sessions.length,
         totalBreakMinutes,
         totalStoppedMinutes: durationInfo.stoppedMinutes,
+        shiftName: r.shift?.name || null,
+        arrivalCategory: r.arrivalCategory || null,
+        requiredShiftEndIST: r.requiredShiftEndIST || null,
+        compensationMinutesRequired: r.compensationMinutesRequired || 0,
       };
     });
 
@@ -1909,20 +2007,12 @@ export async function exportAttendanceCSVAction(
     ];
 
     const rows = records.map((r) => {
-      const dateStr = new Date(r.date).toISOString().split("T")[0];
+      const dateStr = formatAttendanceIstDate(r.date);
       const clockIn = r.clockInTime
-        ? new Date(r.clockInTime).toLocaleTimeString("en-US", {
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: true,
-          })
+        ? formatAttendanceIstTime(r.clockInTime, { includeSeconds: true })
         : "N/A";
       const clockOut = r.clockOutTime
-        ? new Date(r.clockOutTime).toLocaleTimeString("en-US", {
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: true,
-          })
+        ? formatAttendanceIstTime(r.clockOutTime, { includeSeconds: true })
         : r.currentStatus !== "CLOCKED_OUT"
         ? "Ongoing"
         : "N/A";

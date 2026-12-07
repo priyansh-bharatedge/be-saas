@@ -600,6 +600,22 @@ export async function sendQuotationToClientAction(
       terms: quotation.terms,
     });
 
+    // Keep Cloudflare R2 cached PDF synchronized with fresh bank-free template
+    let refreshedPdfUrl = quotation.pdfUrl;
+    let refreshedPdfKey = quotation.pdfKey;
+    try {
+      const uploadResult = await uploadToR2({
+        fileBuffer: pdfBuffer,
+        fileName: `${quotation.quotationNumber}.pdf`,
+        contentType: "application/pdf",
+        folder: "quotations",
+      });
+      refreshedPdfUrl = uploadResult.url;
+      refreshedPdfKey = uploadResult.key;
+    } catch (r2Err) {
+      console.warn("[Send Quotation R2 Refresh Warning]:", r2Err);
+    }
+
     // Send via Nodemailer
     const emailRes = await sendQuotationEmail({
       toEmail: quotation.clientEmail,
@@ -607,7 +623,7 @@ export async function sendQuotationToClientAction(
       quotationNumber: quotation.quotationNumber,
       grandTotal: Number(quotation.grandTotal),
       pdfBuffer,
-      pdfUrl: quotation.pdfUrl,
+      pdfUrl: refreshedPdfUrl,
     });
 
     if (!emailRes.success) {
@@ -623,6 +639,8 @@ export async function sendQuotationToClientAction(
       data: {
         status: QuotationStatus.SENT,
         emailSentAt: new Date(),
+        pdfUrl: refreshedPdfUrl,
+        pdfKey: refreshedPdfKey,
       },
     });
 

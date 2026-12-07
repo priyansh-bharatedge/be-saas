@@ -8,7 +8,9 @@ import OperationsView from "@/components/crm/OperationsView";
 import {
   getOperationsAction,
   getOperationMasterDataAction,
+  getMyOperationsViewConfigAction,
 } from "@/lib/actions/operations";
+import { DEFAULT_OPERATIONS_VIEW_CONFIG } from "@/lib/validations/operation";
 
 export const dynamic = "force-dynamic";
 
@@ -39,13 +41,14 @@ export default async function OperationsPage({ searchParams }: PageProps) {
 
   const resolvedParams = await searchParams;
 
-  const [opsRes, masterRes] = await Promise.all([
+  const [opsRes, masterRes, viewRes] = await Promise.all([
     getOperationsAction({
       tab: resolvedParams.tab,
       teamType: resolvedParams.teamType,
       search: resolvedParams.search,
     }),
     getOperationMasterDataAction(),
+    getMyOperationsViewConfigAction(),
   ]);
 
   const operations = opsRes.success && opsRes.data ? opsRes.data.operations : [];
@@ -53,6 +56,9 @@ export default async function OperationsPage({ searchParams }: PageProps) {
   const isOperationTl = opsRes.success && opsRes.data ? opsRes.data.isOperationTl : false;
   const isQualityUser = opsRes.success && opsRes.data ? opsRes.data.isQualityUser : false;
   const canManageAll = opsRes.success && opsRes.data ? opsRes.data.canManageAll : false;
+  const canAssignStaff = opsRes.success && opsRes.data ? opsRes.data.canAssignStaff : false;
+  const initialViewConfig =
+    viewRes.success && viewRes.data ? viewRes.data : DEFAULT_OPERATIONS_VIEW_CONFIG;
 
   const masterData =
     masterRes.success && masterRes.data
@@ -70,10 +76,13 @@ export default async function OperationsPage({ searchParams }: PageProps) {
       <OperationsView
         initialOperations={operations}
         masterData={masterData}
+        currentUserId={user.id}
+        initialViewConfig={initialViewConfig}
         isOperationHod={isOperationHod}
         isOperationTl={isOperationTl}
         isQualityUser={isQualityUser}
         canManageAll={canManageAll}
+        canAssignStaff={canAssignStaff}
       />
     </PageTransition>
   );

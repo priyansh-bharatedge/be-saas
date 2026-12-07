@@ -20,6 +20,8 @@ interface BulkExportMenuProps {
   totalCount?: number;
   filters?: Record<string, any>;
   searchQuery?: string;
+  selectedColumns?: string[];
+  exportEndpoint?: string;
   className?: string;
 }
 
@@ -29,6 +31,8 @@ export default function BulkExportMenu({
   totalCount = 0,
   filters = {},
   searchQuery = "",
+  selectedColumns,
+  exportEndpoint,
   className = "",
 }: BulkExportMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -70,7 +74,7 @@ export default function BulkExportMenu({
     setIsOpen(false);
 
     try {
-      const response = await fetch(`/api/export/${moduleKey}`, {
+      const response = await fetch(exportEndpoint || `/api/export/${moduleKey}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -79,6 +83,7 @@ export default function BulkExportMenu({
           format,
           search: searchQuery,
           filters,
+          ...(selectedColumns && selectedColumns.length > 0 ? { selectedColumns } : {}),
         }),
       });
 

@@ -1,27 +1,24 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   GitBranch,
   Search,
   Filter,
-  CheckCircle2,
   Clock,
   Award,
   UploadCloud,
   Edit2,
-  AlertCircle,
   Building2,
-  User,
-  Users,
-  Calendar,
   RotateCcw,
   Loader2,
-  ArrowRight,
-  ShieldCheck,
-  CheckCheck,
   Eye,
+  SlidersHorizontal,
+  ArrowUp,
+  ArrowDown,
+  Check,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -30,7 +27,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 import OperationFormModal from "@/components/crm/OperationFormModal";
 import OperationDetailModal from "@/components/crm/OperationDetailModal";
-import QualityAuditModal from "@/components/crm/QualityAuditModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
@@ -42,36 +38,53 @@ import {
   SerializedOperation,
   OperationMasterData,
   OperationFormData,
-  QualityAuditFormData,
-  bulkOperationSchema,
   TEAM_TYPES,
-  OPERATION_STAGES,
+  ALL_OPERATION_STAGES,
+  getStagesForTeamType,
   normalizeTeamType,
+  OPERATION_TABLE_COLUMNS,
+  OperationsViewConfig,
+  OperationColumnKey,
+  DEFAULT_OPERATIONS_VIEW_CONFIG,
+  normalizeOperationsViewConfig,
 } from "@/lib/validations/operation";
 import {
+  assignOperationStaffAction,
   updateOperationWorkflowAction,
   sendOperationToQualityAction,
-  qualityAuditOperationAction,
-  bulkUploadOperationsAction,
+  saveMyOperationsViewConfigAction,
 } from "@/lib/actions/operations";
 import { OperationStage } from "@prisma/client";
 
 interface OperationsViewProps {
   initialOperations: SerializedOperation[];
   masterData: OperationMasterData;
+  currentUserId: string;
+  initialViewConfig?: OperationsViewConfig;
   isOperationHod: boolean;
   isOperationTl: boolean;
   isQualityUser: boolean;
   canManageAll: boolean;
+  canAssignStaff?: boolean;
 }
+
+const COLUMN_LABEL_MAP: Record<OperationColumnKey, string> = OPERATION_TABLE_COLUMNS.reduce(
+  (acc, col) => {
+    acc[col.key] = col.label;
+    return acc;
+  },
+  {} as Record<OperationColumnKey, string>
+);
 
 export default function OperationsView({
   initialOperations,
   masterData,
+  currentUserId,
+  initialViewConfig = DEFAULT_OPERATIONS_VIEW_CONFIG,
   isOperationHod,
   isOperationTl,
-  isQualityUser,
   canManageAll,
+  canAssignStaff = false,
 }: OperationsViewProps) {
   const [operations, setOperations] = useState<SerializedOperation[]>(initialOperations);
   const [activeTab, setActiveTab] = useState<"ALL" | "COMPLETED" | "PENDING">("ALL");
@@ -90,10 +103,20 @@ export default function OperationsView({
   const [viewOperation, setViewOperation] = useState<SerializedOperation | null>(null);
   const [isSubmittingWorkflow, setIsSubmittingWorkflow] = useState(false);
 
-  // Quality Audit Modal
-  const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
-  const [auditTarget, setAuditTarget] = useState<SerializedOperation | null>(null);
-  const [isSubmittingAudit, setIsSubmittingAudit] = useState(false);
+  // Per-User Manage View Column Customizer
+  const localStorageKey = `ops_manage_view_${currentUserId}`;
+  const [viewConfig, setViewConfig] = useState<OperationsViewConfig>(() =>
+    normalizeOperationsViewConfig(initialViewConfig)
+  );
+  const [draftConfig, setDraftConfig] = useState<OperationsViewConfig>(() =>
+    normalizeOperationsViewConfig(initialViewConfig)
+  );
+  const [isManageViewOpen, setIsManageViewOpen] = useState(false);
+  const [isSavingView, setIsSavingView] = useState(false);
+  const manageViewRef = useRef<HTMLDivElement | null>(null);
+
+  // Inline TL / TM assignment busy state
+  const [assigningOpId, setAssigningOpId] = useState<string | null>(null);
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
@@ -102,8 +125,10 @@ export default function OperationsView({
   const canDeleteOperation = can("CRM", "operations", "canDelete");
   const canImportOperation = can("CRM", "operations", "canImport");
   const canExportOperation = can("CRM", "operations", "canExport");
-  const canApproveOperation = can("CRM", "operations", "canApprove");
   const canBulkDeleteOperation = isSuperAdmin && canDeleteOperation;
+  const allowInlineAssign =
+    canAssignStaff || canManageAll || isSuperAdmin || isOperationHod || isOperationTl;
+
   // Bulk Upload Modal
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
@@ -119,6 +144,89 @@ export default function OperationsView({
   // Quick Action Pending
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
 
+  // Hydrate user-scoped localStorage cache only when DB still has defaults
+  useEffect(() => {
+    try {
+      const hasCustomDbView =
+        JSON.stringify(normalizeOperationsViewConfig(initialViewConfig)) !==
+        JSON.stringify(DEFAULT_OPERATIONS_VIEW_CONFIG);
+      if (hasCustomDbView) {
+        localStorage.setItem(localStorageKey, JSON.stringify(initialViewConfig));
+        return;
+      }
+      const cached = localStorage.getItem(localStorageKey);
+      if (cached) {
+        const parsed = normalizeOperationsViewConfig(JSON.parse(cached));
+        setViewConfig(parsed);
+        setDraftConfig(parsed);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [initialViewConfig, localStorageKey]);
+
+  // Close Manage View popover on click outside / Escape
+  useEffect(() => {
+    if (!isManageViewOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (manageViewRef.current && !manageViewRef.current.contains(e.target as Node)) {
+        setIsManageViewOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsManageViewOpen(false);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [isManageViewOpen]);
+
+  // Dependent stages available in top filter bar
+  const filterStageOptions = useMemo(() => {
+    const base =
+      selectedTeamType !== "ALL"
+        ? getStagesForTeamType(selectedTeamType)
+        : ALL_OPERATION_STAGES;
+    const existingStagesInData = operations
+      .filter(
+        (op) =>
+          selectedTeamType === "ALL" ||
+          normalizeTeamType(op.teamType) === normalizeTeamType(selectedTeamType)
+      )
+      .map((op) => op.internalStage)
+      .filter(Boolean);
+    return Array.from(new Set([...base, ...existingStagesInData]));
+  }, [selectedTeamType, operations]);
+
+  // Active columns ordered & filtered strictly by logged-in user's Manage View config
+  const activeColumns = useMemo(() => {
+    const visibleSet = new Set(viewConfig.visibleColumns);
+    return viewConfig.columnOrder.filter((k) => visibleSet.has(k));
+  }, [viewConfig]);
+
+  // TL & TM options with allEmployees fallback if role-filtered list is empty
+  const inlineTlOptions = useMemo(() => {
+    if (masterData.teamLeaders.length > 0) return masterData.teamLeaders;
+    return masterData.allEmployees.map((e) => ({
+      id: e.id,
+      name: e.name,
+      department: e.department,
+    }));
+  }, [masterData.teamLeaders, masterData.allEmployees]);
+
+  const inlineTmOptions = useMemo(() => {
+    if (masterData.teamMembers.length > 0) return masterData.teamMembers;
+    return masterData.allEmployees.map((e) => ({
+      id: e.id,
+      name: e.name,
+      department: e.department,
+      reportingManagerId: null,
+    }));
+  }, [masterData.teamMembers, masterData.allEmployees]);
+
   // Metrics
   const totalCount = operations.length;
   const pendingOperationsCount = operations.filter(
@@ -127,7 +235,6 @@ export default function OperationsView({
   const qualityReviewCount = operations.filter(
     (op) => op.stage === OperationStage.QUALITY || op.internalStage === "Closed Won"
   ).length;
-  const completedApprovedCount = operations.filter((op) => op.status === "COMPLETED" || op.status === "Approved").length;
 
   const isAnyFilterActive =
     activeTab !== "ALL" ||
@@ -154,33 +261,37 @@ export default function OperationsView({
 
   // Filtered List
   const filteredOperations = operations.filter((op) => {
-    // 1. 3 Dynamic Tabs
-    if (activeTab === "COMPLETED" && op.stage !== OperationStage.QUALITY && op.internalStage !== "Closed Won") return false;
-    if (activeTab === "PENDING" && (op.stage === OperationStage.QUALITY || op.internalStage === "Closed Won")) return false;
+    if (
+      activeTab === "COMPLETED" &&
+      op.stage !== OperationStage.QUALITY &&
+      op.internalStage !== "Closed Won"
+    )
+      return false;
+    if (
+      activeTab === "PENDING" &&
+      (op.stage === OperationStage.QUALITY || op.internalStage === "Closed Won")
+    )
+      return false;
 
-    // 2. Team Type Filter
-    if (selectedTeamType !== "ALL" && normalizeTeamType(op.teamType) !== normalizeTeamType(selectedTeamType)) return false;
+    if (
+      selectedTeamType !== "ALL" &&
+      normalizeTeamType(op.teamType) !== normalizeTeamType(selectedTeamType)
+    )
+      return false;
 
-    // 3. Stage Dropdown Filter
     if (selectedStage !== "ALL" && op.internalStage !== selectedStage) return false;
 
-    // 4. Company Type Filter
     if (selectedCompanyType !== "ALL") {
       const cType = (op.companyType || (op.workflowData as any)?.companyType || "").toLowerCase();
       if (!cType.includes(selectedCompanyType.toLowerCase())) return false;
     }
 
-    // 5. Assigned TL Filter
     if (selectedTlId !== "ALL" && op.assignedTlId !== selectedTlId) return false;
-
-    // 6. Assigned TM Filter
     if (selectedTmId !== "ALL" && op.assignedTmId !== selectedTmId) return false;
 
-    // 7. Date Range Filter
     if (dateFrom && new Date(op.createdAt) < new Date(dateFrom)) return false;
     if (dateTo && new Date(op.createdAt) > new Date(dateTo + "T23:59:59")) return false;
 
-    // 8. Search Query
     if (search.trim()) {
       const q = search.toLowerCase().trim();
       const match =
@@ -204,6 +315,87 @@ export default function OperationsView({
     return true;
   });
 
+  // Inline TL / TM Assignment Handler
+  const handleInlineAssign = async (
+    op: SerializedOperation,
+    field: "assignedTlId" | "assignedTmId",
+    newId: string
+  ) => {
+    const cleanId = newId || null;
+    const prevTlId = op.assignedTlId;
+    const prevTlName = op.assignedTlName;
+    const prevTmId = op.assignedTmId;
+    const prevTmName = op.assignedTmName;
+
+    const resolvedName =
+      field === "assignedTlId"
+        ? inlineTlOptions.find((e) => e.id === cleanId)?.name ||
+        masterData.allEmployees.find((e) => e.id === cleanId)?.name ||
+        null
+        : inlineTmOptions.find((e) => e.id === cleanId)?.name ||
+        masterData.allEmployees.find((e) => e.id === cleanId)?.name ||
+        null;
+
+    // Optimistic update
+    setOperations((prev) =>
+      prev.map((row) =>
+        row.id === op.id
+          ? {
+            ...row,
+            ...(field === "assignedTlId"
+              ? { assignedTlId: cleanId, assignedTlName: cleanId ? resolvedName : null }
+              : { assignedTmId: cleanId, assignedTmName: cleanId ? resolvedName : null }),
+          }
+          : row
+      )
+    );
+
+    setAssigningOpId(op.id);
+    try {
+      const res = await assignOperationStaffAction(op.id, {
+        [field]: cleanId,
+      });
+      if (!res.success) {
+        // Revert optimistic update
+        setOperations((prev) =>
+          prev.map((row) =>
+            row.id === op.id
+              ? {
+                ...row,
+                assignedTlId: prevTlId,
+                assignedTlName: prevTlName,
+                assignedTmId: prevTmId,
+                assignedTmName: prevTmName,
+              }
+              : row
+          )
+        );
+        toast.error(res.error || "Failed to update assignment.");
+      } else {
+        toast.success(
+          `${field === "assignedTlId" ? "TL" : "TM"} updated for ${op.operationNumber}`
+        );
+      }
+    } catch (err: any) {
+      setOperations((prev) =>
+        prev.map((row) =>
+          row.id === op.id
+            ? {
+              ...row,
+              assignedTlId: prevTlId,
+              assignedTlName: prevTlName,
+              assignedTmId: prevTmId,
+              assignedTmName: prevTmName,
+            }
+            : row
+        )
+      );
+      toast.error(err?.message || "Failed to update assignment.");
+    } finally {
+      setAssigningOpId(null);
+    }
+  };
+
   // Handle Workflow Save
   const handleWorkflowSubmit = async (data: OperationFormData) => {
     if (!selectedOperation) return;
@@ -211,23 +403,39 @@ export default function OperationsView({
     try {
       const res = await updateOperationWorkflowAction(selectedOperation.id, data);
       if (res.success) {
+        const nextTeamType = data.teamType
+          ? normalizeTeamType(data.teamType)
+          : selectedOperation.teamType;
         setOperations((prev) =>
           prev.map((op) =>
             op.id === selectedOperation.id
               ? {
                 ...op,
+                teamType: nextTeamType,
                 assignedTlId: data.assignedTlId || null,
-                assignedTlName:
-                  masterData.teamLeaders.find((tl) => tl.id === data.assignedTlId)?.name ||
-                  op.assignedTlName,
+                assignedTlName: data.assignedTlId
+                  ? masterData.teamLeaders.find((tl) => tl.id === data.assignedTlId)?.name ||
+                  masterData.allEmployees.find((e) => e.id === data.assignedTlId)?.name ||
+                  op.assignedTlName
+                  : null,
                 assignedTmId: data.assignedTmId || null,
-                assignedTmName:
-                  masterData.teamMembers.find((tm) => tm.id === data.assignedTmId)?.name ||
-                  op.assignedTmName,
+                assignedTmName: data.assignedTmId
+                  ? masterData.teamMembers.find((tm) => tm.id === data.assignedTmId)?.name ||
+                  masterData.allEmployees.find((e) => e.id === data.assignedTmId)?.name ||
+                  op.assignedTmName
+                  : null,
+                caCs1Id: data.caCs1Id || null,
+                caCs1Name: data.caCs1Id
+                  ? masterData.caCsList.find((c) => c.id === data.caCs1Id)?.name ||
+                  op.caCs1Name
+                  : null,
+                caCs2Id: data.caCs2Id || null,
+                caCs2Name: data.caCs2Id
+                  ? masterData.caCsList.find((c) => c.id === data.caCs2Id)?.name ||
+                  op.caCs2Name
+                  : null,
                 internalStage: data.internalStage,
                 status: data.status,
-                dueDate: data.dueDate || null,
-                completionDate: data.completionDate || null,
                 projectAssignDate: data.projectAssignDate || null,
                 applicationId: data.applicationId?.trim() || null,
                 applicationPassword: data.applicationPassword || null,
@@ -262,7 +470,8 @@ export default function OperationsView({
               ? {
                 ...op,
                 stage: OperationStage.QUALITY,
-                internalStage: "Completed — Ready for Quality Audit",
+                internalStage: "Closed Won",
+                status: "Approved",
               }
               : op
           )
@@ -286,55 +495,478 @@ export default function OperationsView({
     }
   };
 
-  // Handle Quality Audit
-  const handleQualityAuditSubmit = async (data: QualityAuditFormData) => {
-    if (!auditTarget) return;
-    setIsSubmittingAudit(true);
+  // Manage View Draft Helpers (Strictly Per-User)
+  const toggleDraftColumn = (key: OperationColumnKey) => {
+    setDraftConfig((prev) => {
+      const exists = prev.visibleColumns.includes(key);
+      if (exists && prev.visibleColumns.length <= 1) {
+        toast.info("At least one column must remain visible.");
+        return prev;
+      }
+      const visibleColumns = exists
+        ? prev.visibleColumns.filter((k) => k !== key)
+        : [...prev.visibleColumns, key];
+      return { ...prev, visibleColumns };
+    });
+  };
+
+  const moveDraftColumn = (key: OperationColumnKey, dir: -1 | 1) => {
+    setDraftConfig((prev) => {
+      const idx = prev.columnOrder.indexOf(key);
+      if (idx === -1) return prev;
+      const target = idx + dir;
+      if (target < 0 || target >= prev.columnOrder.length) return prev;
+      const nextOrder = [...prev.columnOrder];
+      const [item] = nextOrder.splice(idx, 1);
+      nextOrder.splice(target, 0, item);
+      return { ...prev, columnOrder: nextOrder };
+    });
+  };
+
+  const handleSaveMyView = async () => {
+    setIsSavingView(true);
+    const normalized = normalizeOperationsViewConfig(draftConfig);
     try {
-      const res = await qualityAuditOperationAction(auditTarget.id, data);
-      if (res.success) {
-        if (data.decision === "APPROVE") {
-          setOperations((prev) =>
-            prev.map((op) =>
-              op.id === auditTarget.id
-                ? {
-                  ...op,
-                  qualityScore: data.qualityScore,
-                  qualityFeedback: data.qualityFeedback,
-                  status: "COMPLETED",
-                }
-                : op
-            )
-          );
-          toast.success(`Quality Audit Passed (Score: ${data.qualityScore}/100) for ${auditTarget.operationNumber}!`);
-        } else {
-          setOperations((prev) =>
-            prev.map((op) =>
-              op.id === auditTarget.id
-                ? {
-                  ...op,
-                  stage: OperationStage.OPERATION,
-                  internalStage: "Correction / Revision Required",
-                  status: "REJECTED",
-                  qualityScore: data.qualityScore,
-                  qualityFeedback: data.qualityFeedback,
-                }
-                : op
-            )
-          );
-          toast.warning(
-            `Operation ${auditTarget.operationNumber} returned to Operations TM for revisions.`
-          );
+      const res = await saveMyOperationsViewConfigAction(normalized);
+      if (res.success && res.data) {
+        setViewConfig(res.data);
+        setDraftConfig(res.data);
+        try {
+          localStorage.setItem(localStorageKey, JSON.stringify(res.data));
+        } catch {
+          // ignore
         }
-        setIsAuditModalOpen(false);
-        setAuditTarget(null);
+        toast.success("Your personal Operations table view has been saved.");
+        setIsManageViewOpen(false);
       } else {
-        toast.error(res.error || "Failed to record quality audit.");
+        toast.error(res.error || "Failed to save view preference.");
       }
     } catch (err: any) {
-      toast.error(err.message || "An error occurred.");
+      toast.error(err?.message || "Failed to save view preference.");
     } finally {
-      setIsSubmittingAudit(false);
+      setIsSavingView(false);
+    }
+  };
+
+  const handleResetDefaultView = async () => {
+    setIsSavingView(true);
+    try {
+      const res = await saveMyOperationsViewConfigAction(null);
+      const resetCfg = res.success && res.data ? res.data : DEFAULT_OPERATIONS_VIEW_CONFIG;
+      setViewConfig(resetCfg);
+      setDraftConfig(resetCfg);
+      try {
+        localStorage.removeItem(localStorageKey);
+      } catch {
+        // ignore
+      }
+      toast.success("View reset to default columns.");
+      setIsManageViewOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to reset view.");
+    } finally {
+      setIsSavingView(false);
+    }
+  };
+
+  const renderHeaderCell = (colKey: OperationColumnKey) => {
+    switch (colKey) {
+      case "operationNumber":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[140px] whitespace-nowrap">
+            Operation #
+          </th>
+        );
+      case "parentDealCompany":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[220px] whitespace-nowrap">
+            Parent Deal &amp; Company
+          </th>
+        );
+      case "serviceTeamType":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[180px] whitespace-nowrap">
+            Service &amp; Team Type
+          </th>
+        );
+      case "incubatorAssign":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[165px] whitespace-nowrap">
+            Incubator &amp; Assign Date
+          </th>
+        );
+      case "stage":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[130px] whitespace-nowrap">
+            Stage
+          </th>
+        );
+      case "operationStage":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[190px] whitespace-nowrap">
+            Operation Stage
+          </th>
+        );
+      case "assignedStaff":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[220px] whitespace-nowrap">
+            Assigned TL &amp; TM
+          </th>
+        );
+      case "statusScore":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[130px] whitespace-nowrap">
+            Status &amp; Score
+          </th>
+        );
+      case "dealValue":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[120px] whitespace-nowrap">
+            Deal Value
+          </th>
+        );
+      case "contactInfo":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[185px] whitespace-nowrap">
+            Contact Phone / Email
+          </th>
+        );
+      case "applicationId":
+        return (
+          <th key={colKey} className="py-3 px-4 min-w-[140px] whitespace-nowrap">
+            Application ID
+          </th>
+        );
+      case "actions":
+        return (
+          <th
+            key={colKey}
+            className="py-3 px-4 min-w-[195px] text-right whitespace-nowrap sticky right-0 z-20 bg-slate-50/95 backdrop-blur-xs shadow-[-8px_0_14px_-10px_rgba(15,23,42,0.12)]"
+          >
+            Actions
+          </th>
+        );
+    }
+  };
+
+  const renderBodyCell = (op: SerializedOperation, colKey: OperationColumnKey) => {
+    const isPendingAction = actionPendingId === op.id;
+    const isAssigningThis = assigningOpId === op.id;
+
+    switch (colKey) {
+      case "operationNumber":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[140px] whitespace-nowrap align-top">
+            <div className="font-mono font-bold text-slate-900 flex items-center gap-1.5 whitespace-nowrap">
+              <GitBranch className="h-3.5 w-3.5 text-[#F0944D] shrink-0" />
+              <span>{op.operationNumber}</span>
+            </div>
+            <span className="text-[10px] text-slate-400 block mt-0.5">
+              {new Date(op.createdAt).toLocaleDateString("en-IN")}
+            </span>
+          </td>
+        );
+
+      case "parentDealCompany":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[220px] align-top">
+            <div className="font-semibold text-slate-900 flex items-center gap-1">
+              <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <span className="truncate max-w-[185px]" title={op.companyName || "N/A"}>
+                {op.companyName || "N/A"}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-500 font-mono whitespace-nowrap mt-0.5">
+              Deal: {op.dealNumber}
+            </div>
+            <div className="text-[10px] text-slate-400 truncate max-w-[195px]">
+              {op.clientName} ({op.clientPhone})
+            </div>
+            {op.dealValue ? (
+              <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                ₹{op.dealValue.toLocaleString("en-IN")}
+              </div>
+            ) : null}
+          </td>
+        );
+
+      case "serviceTeamType":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[180px] align-top">
+            <div className="font-semibold text-slate-900 truncate max-w-[175px]" title={op.serviceName}>
+              {op.serviceName}
+            </div>
+            <Badge
+              variant="outline"
+              className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] font-bold mt-1 whitespace-nowrap"
+            >
+              {normalizeTeamType(op.teamType)}
+            </Badge>
+          </td>
+        );
+
+      case "incubatorAssign":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[165px] align-top">
+            <div
+              className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[155px]"
+              title={op.incubatorName || ""}
+            >
+              {op.incubatorName || "—"}
+            </div>
+            <div className="text-[10px] text-slate-500 mt-0.5 whitespace-nowrap">
+              Assign:{" "}
+              {op.projectAssignDate
+                ? new Date(op.projectAssignDate).toLocaleDateString("en-IN")
+                : "—"}
+            </div>
+            {op.applicationId && (
+              <div
+                className="text-[10px] font-mono text-[#588594] truncate max-w-[155px]"
+                title={op.applicationId}
+              >
+                ID: {op.applicationId}
+              </div>
+            )}
+          </td>
+        );
+
+      case "stage":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[130px] whitespace-nowrap align-top">
+            {op.stage === OperationStage.QUALITY ? (
+              <Badge
+                variant="outline"
+                className="bg-purple-50 text-purple-800 border-purple-300 text-[10px] font-bold flex items-center gap-1 w-fit whitespace-nowrap"
+              >
+                <Award className="h-3 w-3 shrink-0" />
+                Quality Stage
+              </Badge>
+            ) : (
+              <Badge
+                variant="outline"
+                className="bg-sky-50 text-sky-800 border-sky-300 text-[10px] font-bold flex items-center gap-1 w-fit whitespace-nowrap"
+              >
+                <Clock className="h-3 w-3 shrink-0" />
+                Operation Stage
+              </Badge>
+            )}
+          </td>
+        );
+
+      case "operationStage":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[190px] align-top">
+            <span
+              className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100/90 border border-slate-200/80 text-[11px] font-semibold text-slate-800 max-w-[200px] truncate"
+              title={op.internalStage}
+            >
+              {op.internalStage}
+            </span>
+          </td>
+        );
+
+      case "assignedStaff":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[220px] align-top">
+            {allowInlineAssign ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-slate-400 w-5 shrink-0">TL:</span>
+                  <select
+                    aria-label={`Assign Team Leader for ${op.operationNumber}`}
+                    disabled={isAssigningThis}
+                    value={op.assignedTlId || ""}
+                    onChange={(e) => handleInlineAssign(op, "assignedTlId", e.target.value)}
+                    className="h-7 flex-1 min-w-[140px] max-w-[175px] rounded-md border border-slate-200 bg-white px-1.5 text-[11px] font-medium text-slate-800 focus:outline-none focus:border-[#F0944D] cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="">Unassigned</option>
+                    {op.assignedTlId &&
+                      !inlineTlOptions.some((t) => t.id === op.assignedTlId) && (
+                        <option value={op.assignedTlId}>
+                          {op.assignedTlName || "Assigned TL"}
+                        </option>
+                      )}
+                    {inlineTlOptions.map((tl) => (
+                      <option key={tl.id} value={tl.id}>
+                        {tl.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-slate-400 w-5 shrink-0">TM:</span>
+                  <select
+                    aria-label={`Assign Team Member for ${op.operationNumber}`}
+                    disabled={isAssigningThis}
+                    value={op.assignedTmId || ""}
+                    onChange={(e) => handleInlineAssign(op, "assignedTmId", e.target.value)}
+                    className="h-7 flex-1 min-w-[140px] max-w-[175px] rounded-md border border-slate-200 bg-white px-1.5 text-[11px] font-medium text-slate-800 focus:outline-none focus:border-[#F0944D] cursor-pointer disabled:opacity-60"
+                  >
+                    <option value="">Unassigned</option>
+                    {op.assignedTmId &&
+                      !inlineTmOptions.some((t) => t.id === op.assignedTmId) && (
+                        <option value={op.assignedTmId}>
+                          {op.assignedTmName || "Assigned TM"}
+                        </option>
+                      )}
+                    {inlineTmOptions.map((tm) => (
+                      <option key={tm.id} value={tm.id}>
+                        {tm.name}
+                      </option>
+                    ))}
+                  </select>
+                  {isAssigningThis && (
+                    <Loader2 className="h-3 w-3 animate-spin text-[#F0944D] shrink-0" />
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div className="text-[11px] text-slate-700 flex items-center gap-1">
+                  <span className="text-slate-400 font-medium">TL:</span>
+                  <span className="font-semibold">{op.assignedTlName || "Unassigned"}</span>
+                </div>
+                <div className="text-[11px] text-slate-700 flex items-center gap-1 mt-0.5">
+                  <span className="text-slate-400 font-medium">TM:</span>
+                  <span className="font-semibold">{op.assignedTmName || "Unassigned"}</span>
+                </div>
+              </div>
+            )}
+
+            {(op.caCs1Name || op.caCs2Name) && (
+              <div className="text-[10px] text-indigo-700 bg-indigo-50/70 border border-indigo-200/60 rounded px-1.5 py-0.5 mt-1 flex flex-col gap-0.5">
+                {op.caCs1Name && (
+                  <div className="truncate max-w-[160px]">
+                    <span className="font-medium text-slate-400">CA 1:</span> {op.caCs1Name}
+                  </div>
+                )}
+                {op.caCs2Name && (
+                  <div className="truncate max-w-[160px]">
+                    <span className="font-medium text-slate-400">CA 2:</span> {op.caCs2Name}
+                  </div>
+                )}
+              </div>
+            )}
+          </td>
+        );
+
+      case "statusScore":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[130px] whitespace-nowrap align-top">
+            <div>
+              {op.status === "COMPLETED" ? (
+                <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-300">
+                  Completed
+                </Badge>
+              ) : op.status === "REJECTED" ? (
+                <Badge variant="outline" className="bg-rose-50 text-rose-800 border-rose-300">
+                  Revision Needed
+                </Badge>
+              ) : op.status === "ON_HOLD" ? (
+                <Badge variant="outline" className="bg-slate-100 text-slate-700 border-slate-300">
+                  On Hold
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="bg-sky-50 text-sky-800 border-sky-300">
+                  In Progress
+                </Badge>
+              )}
+            </div>
+
+            {op.qualityScore !== null && (
+              <div className="text-[10px] font-bold text-purple-700 mt-1 flex items-center gap-1">
+                <Award className="h-3 w-3" />
+                Score: {op.qualityScore}/100
+              </div>
+            )}
+          </td>
+        );
+
+      case "dealValue":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[120px] whitespace-nowrap align-top">
+            <span className="font-bold text-emerald-700">
+              {op.dealValue ? `₹${op.dealValue.toLocaleString("en-IN")}` : "—"}
+            </span>
+          </td>
+        );
+
+      case "contactInfo":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[185px] align-top">
+            <div className="font-medium text-slate-800">{op.clientPhone || "—"}</div>
+            {op.clientEmail && (
+              <div className="text-[10px] text-slate-500 truncate max-w-[175px]" title={op.clientEmail}>
+                {op.clientEmail}
+              </div>
+            )}
+          </td>
+        );
+
+      case "applicationId":
+        return (
+          <td key={colKey} className="py-3 px-4 min-w-[140px] font-mono text-[11px] text-slate-700 align-top">
+            {op.applicationId || "—"}
+          </td>
+        );
+
+      case "actions":
+        return (
+          <td
+            key={colKey}
+            className="py-3 px-4 min-w-[195px] text-right whitespace-nowrap align-top sticky right-0 z-10 bg-white/95 group-hover:bg-slate-50/95 backdrop-blur-xs shadow-[-8px_0_14px_-10px_rgba(15,23,42,0.12)]"
+          >
+            <div className="flex items-center justify-end gap-1.5">
+              {/* TM / TL Action: Send to Quality */}
+              {canEditOperation && op.stage === OperationStage.OPERATION && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isPendingAction}
+                  onClick={() => handleSendToQuality(op.id)}
+                  className="h-7 text-[11px] font-semibold text-purple-700 border-purple-300 hover:bg-purple-50 gap-1 shadow-2xs shrink-0"
+                  title="Submit Operation File to Quality Audit"
+                >
+                  {isPendingAction ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Award className="h-3 w-3" />
+                  )}
+                  Send to Quality
+                </Button>
+              )}
+
+              {/* View Operation Details */}
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setViewOperation(op)}
+                className="h-7 w-7 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors shrink-0"
+                title="View Operation Details"
+              >
+                <Eye className="h-3.5 w-3.5" />
+              </Button>
+
+              {/* Edit / Manage Workflow Modal */}
+              {canEditOperation && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => {
+                    setSelectedOperation(op);
+                    setIsFormOpen(true);
+                  }}
+                  className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100 shrink-0"
+                  title="Edit Assignment & Stage"
+                >
+                  <Edit2 className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+          </td>
+        );
     }
   };
 
@@ -342,7 +974,7 @@ export default function OperationsView({
     <PermissionGuard product="CRM" moduleKey="operations">
       <div className="space-y-6">
         {/* 1. METRICS CARDS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
             <CardContent className="p-4 flex items-center justify-between">
               <div>
@@ -387,31 +1019,15 @@ export default function OperationsView({
               </div>
             </CardContent>
           </Card>
-
-          <Card className="bg-white/70 backdrop-blur-md border-slate-200/80 shadow-xs">
-            <CardContent className="p-4 flex items-center justify-between">
-              <div>
-                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                  Audit Completed
-                </p>
-                <h3 className="text-2xl font-bold text-emerald-600 mt-1">{completedApprovedCount}</h3>
-                <p className="text-[11px] text-emerald-600 font-medium mt-0.5">Verified & certified files</p>
-              </div>
-              <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
-                <CheckCircle2 className="h-5 w-5" />
-              </div>
-            </CardContent>
-          </Card>
         </div>
 
-      {/* 2. DYNAMIC WORKFLOW TABS */}
-      <div className="relative z-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 pb-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab("ALL")}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === "ALL"
+        {/* 2. DYNAMIC WORKFLOW TABS & TOOLBAR */}
+        <div className="relative z-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 pb-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab("ALL")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${activeTab === "ALL"
                 ? "bg-slate-900 text-white shadow-2xs"
                 : "text-slate-600 hover:bg-slate-100"
                 }`}
@@ -422,7 +1038,7 @@ export default function OperationsView({
             <button
               type="button"
               onClick={() => setActiveTab("COMPLETED")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${activeTab === "COMPLETED"
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${activeTab === "COMPLETED"
                 ? "bg-purple-100 text-purple-900 border border-purple-300 shadow-2xs"
                 : "text-slate-600 hover:bg-slate-100"
                 }`}
@@ -433,7 +1049,7 @@ export default function OperationsView({
             <button
               type="button"
               onClick={() => setActiveTab("PENDING")}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${activeTab === "PENDING"
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${activeTab === "PENDING"
                 ? "bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs"
                 : "text-slate-600 hover:bg-slate-100"
                 }`}
@@ -442,8 +1058,8 @@ export default function OperationsView({
             </button>
           </div>
 
-          {/* Export & Import Action Buttons */}
-          <div className="flex items-center gap-2">
+          {/* Export, Import & Per-User Manage View Buttons */}
+          <div className="flex items-center gap-2 flex-wrap">
             {canBulkDeleteOperation && selectedOperationIds.length > 0 && (
               <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
                 <span>{selectedOperationIds.length} selected</span>
@@ -456,6 +1072,140 @@ export default function OperationsView({
                 </button>
               </div>
             )}
+
+            {/* Per-User Manage View Button & Column Customizer Popover */}
+            <div className="relative" ref={manageViewRef}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setDraftConfig(viewConfig);
+                  setIsManageViewOpen((prev) => !prev);
+                }}
+                className="h-8 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 gap-1.5 shrink-0"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#588594]" />
+                <span>Manage View</span>
+                <span className="ml-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-600">
+                  {viewConfig.visibleColumns.length}/{OPERATION_TABLE_COLUMNS.length}
+                </span>
+              </Button>
+
+              {isManageViewOpen && (
+                <div className="absolute right-0 mt-2 w-80 z-50 rounded-2xl border border-slate-200 bg-white/98 backdrop-blur-xl shadow-2xl p-4 space-y-3 text-xs">
+                  <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+                    <div>
+                      <h4 className="font-bold text-slate-900 text-xs">Customize Columns</h4>
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        Saved strictly to your personal user view
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsManageViewOpen(false)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px] pb-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftConfig((prev) => ({
+                          ...prev,
+                          visibleColumns: OPERATION_TABLE_COLUMNS.map((c) => c.key),
+                        }))
+                      }
+                      className="font-semibold text-[#588594] hover:underline cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetDefaultView}
+                      disabled={isSavingView}
+                      className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                    >
+                      Reset Default
+                    </button>
+                  </div>
+
+                  <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
+                    {draftConfig.columnOrder.map((colKey, idx) => {
+                      const isChecked = draftConfig.visibleColumns.includes(colKey);
+                      return (
+                        <div
+                          key={colKey}
+                          className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 border border-transparent hover:border-slate-200/70"
+                        >
+                          <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleDraftColumn(colKey)}
+                              className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                            />
+                            <span className="font-medium text-slate-800 truncate">
+                              {COLUMN_LABEL_MAP[colKey] || colKey}
+                            </span>
+                          </label>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveDraftColumn(colKey, -1)}
+                              title="Move column left / up"
+                              className="p-1 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === draftConfig.columnOrder.length - 1}
+                              onClick={() => moveDraftColumn(colKey, 1)}
+                              title="Move column right / down"
+                              className="p-1 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setIsManageViewOpen(false)}
+                      className="h-8 text-xs"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isSavingView}
+                      onClick={handleSaveMyView}
+                      className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white gap-1.5"
+                    >
+                      {isSavingView ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Check className="h-3 w-3" />
+                      )}
+                      Save My View
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {canExportOperation && (
               <BulkExportMenu
@@ -480,28 +1230,38 @@ export default function OperationsView({
           </div>
         </div>
 
-      {/* 3. DYNAMIC FILTERS & SEARCH BAR */}
-      <div className="relative z-30 bg-white/70 backdrop-blur-md p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
-        {/* Row 1: Search, Team Department, Stage, Company Type */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search op #, deal, company, App ID, Incubator..."
-              className="pl-9 h-9 text-xs bg-white/90"
-            />
-          </div>
+        {/* 3. DYNAMIC FILTERS & SEARCH BAR */}
+        <div className="relative z-30 bg-white/70 backdrop-blur-md p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
+          {/* Row 1: Search, Team Type, Operation Stage (Dependent), Company Type */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search op #, deal, company, App ID, Incubator..."
+                className="pl-9 h-9 text-xs bg-white/90"
+              />
+            </div>
 
             <div className="flex items-center gap-1.5">
               <Filter className="h-3.5 w-3.5 text-slate-400 shrink-0" />
               <select
                 value={selectedTeamType}
-                onChange={(e) => setSelectedTeamType(e.target.value)}
+                onChange={(e) => {
+                  const nextTeam = e.target.value;
+                  setSelectedTeamType(nextTeam);
+                  if (
+                    nextTeam !== "ALL" &&
+                    selectedStage !== "ALL" &&
+                    !getStagesForTeamType(nextTeam).includes(selectedStage)
+                  ) {
+                    setSelectedStage("ALL");
+                  }
+                }}
                 className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/50 focus:border-[#F0944D]"
               >
-                <option value="ALL">All Departments</option>
+                <option value="ALL">All Team Types</option>
                 {TEAM_TYPES.map((t) => (
                   <option key={t} value={t}>
                     {t}
@@ -517,7 +1277,7 @@ export default function OperationsView({
                 className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/50 focus:border-[#F0944D]"
               >
                 <option value="ALL">All Stages (Workflow)</option>
-                {OPERATION_STAGES.map((s) => (
+                {filterStageOptions.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -552,7 +1312,7 @@ export default function OperationsView({
                 className="w-full h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/50"
               >
                 <option value="ALL">All Team Leaders</option>
-                {masterData.teamLeaders.map((tl) => (
+                {inlineTlOptions.map((tl) => (
                   <option key={tl.id} value={tl.id}>
                     TL: {tl.name}
                   </option>
@@ -567,7 +1327,7 @@ export default function OperationsView({
                 className="w-full h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/50"
               >
                 <option value="ALL">All Team Members</option>
-                {masterData.teamMembers.map((tm) => (
+                {inlineTmOptions.map((tm) => (
                   <option key={tm.id} value={tm.id}>
                     TM: {tm.name}
                   </option>
@@ -619,7 +1379,7 @@ export default function OperationsView({
         {/* 4. OPERATIONS DATA TABLE */}
         <div className="bg-white/80 backdrop-blur-md border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[1100px] text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 font-semibold uppercase tracking-wider text-[11px]">
                   {canBulkDeleteOperation && (
@@ -627,32 +1387,31 @@ export default function OperationsView({
                       <input
                         ref={(el) => {
                           if (el) {
-                            el.indeterminate = getOperationSelectionState(filteredOperations.map((o) => o.id)).isIndeterminate;
+                            el.indeterminate = getOperationSelectionState(
+                              filteredOperations.map((o) => o.id)
+                            ).isIndeterminate;
                           }
                         }}
                         type="checkbox"
-                        checked={getOperationSelectionState(filteredOperations.map((o) => o.id)).isAllPageSelected}
+                        checked={
+                          getOperationSelectionState(filteredOperations.map((o) => o.id))
+                            .isAllPageSelected
+                        }
                         onChange={() => toggleOperationAll(filteredOperations.map((o) => o.id))}
                         className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
                       />
                     </th>
                   )}
-                  <th className="py-3 px-4">Operation #</th>
-                  <th className="py-3 px-4">Parent Deal & Company</th>
-                  <th className="py-3 px-4">Service & Team Type</th>
-                  <th className="py-3 px-4">Incubator & Assign Date</th>
-                  <th className="py-3 px-4">Stage</th>
-                  <th className="py-3 px-4">Internal Stage</th>
-                  <th className="py-3 px-4">Assigned TL & TM</th>
-                  <th className="py-3 px-4">Status & Score</th>
-                  <th className="py-3 px-4">Due Date</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  {activeColumns.map((colKey) => renderHeaderCell(colKey))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredOperations.length === 0 ? (
                   <tr>
-                    <td colSpan={canBulkDeleteOperation ? 11 : 10} className="py-12 text-center text-slate-400">
+                    <td
+                      colSpan={(canBulkDeleteOperation ? 1 : 0) + activeColumns.length}
+                      className="py-12 text-center text-slate-400"
+                    >
                       <div className="flex flex-col items-center justify-center space-y-2">
                         <GitBranch className="h-8 w-8 text-slate-300" />
                         <p className="font-semibold text-slate-600">No operations found</p>
@@ -665,243 +1424,21 @@ export default function OperationsView({
                     </td>
                   </tr>
                 ) : (
-                  filteredOperations.map((op) => {
-                    const isPendingAction = actionPendingId === op.id;
-
-                    return (
-                      <tr
-                        key={op.id}
-                        className="hover:bg-slate-50/60 transition-colors group"
-                      >
-                        {canBulkDeleteOperation && (
-                          <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
-                            <input
-                              type="checkbox"
-                              checked={selectedOperationIds.includes(op.id)}
-                              onChange={() => toggleOperationOne(op.id)}
-                              className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                            />
-                          </td>
-                        )}
-                        {/* Operation Number */}
-                        <td className="py-3 px-4">
-                          <div className="font-mono font-bold text-slate-900 flex items-center gap-1.5">
-                            <GitBranch className="h-3.5 w-3.5 text-[#F0944D]" />
-                            {op.operationNumber}
-                          </div>
-                          <span className="text-[10px] text-slate-400">
-                            {new Date(op.createdAt).toLocaleDateString("en-IN")}
-                          </span>
+                  filteredOperations.map((op) => (
+                    <tr key={op.id} className="hover:bg-slate-50/60 transition-colors group">
+                      {canBulkDeleteOperation && (
+                        <td className="py-3 px-3 text-center align-top" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedOperationIds.includes(op.id)}
+                            onChange={() => toggleOperationOne(op.id)}
+                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                          />
                         </td>
-
-                        {/* Parent Deal & Company */}
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900 flex items-center gap-1">
-                            <Building2 className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                            <span className="truncate max-w-[150px]">{op.companyName || "N/A"}</span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-mono">
-                            Deal: {op.dealNumber}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate max-w-[150px]">
-                            {op.clientName} ({op.clientPhone})
-                          </div>
-                          {op.dealValue ? (
-                            <div className="text-[10px] font-bold text-emerald-700 mt-0.5">
-                              ₹{op.dealValue.toLocaleString("en-IN")}
-                            </div>
-                          ) : null}
-                        </td>
-
-                        {/* Service & Team Type */}
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900 truncate max-w-[180px]">
-                            {op.serviceName}
-                          </div>
-                          <Badge
-                            variant="outline"
-                            className="bg-amber-50 text-amber-800 border-amber-300 text-[10px] font-bold mt-1"
-                          >
-                            {op.teamType}
-                          </Badge>
-                        </td>
-
-                        {/* Incubator Name & Project Assign Date */}
-                        <td className="py-3 px-4">
-                          <div className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[140px]" title={op.incubatorName || ""}>
-                            {op.incubatorName || "—"}
-                          </div>
-                          <div className="text-[10px] text-slate-500 mt-0.5">
-                            Assign:{" "}
-                            {op.projectAssignDate
-                              ? new Date(op.projectAssignDate).toLocaleDateString("en-IN")
-                              : "—"}
-                          </div>
-                          {op.applicationId && (
-                            <div className="text-[10px] font-mono text-[#588594] truncate max-w-[140px]" title={op.applicationId}>
-                              ID: {op.applicationId}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Stage (OPERATION vs QUALITY) */}
-                        <td className="py-3 px-4">
-                          {op.stage === OperationStage.QUALITY ? (
-                            <Badge
-                              variant="outline"
-                              className="bg-purple-50 text-purple-800 border-purple-300 text-[10px] font-bold flex items-center gap-1 w-fit"
-                            >
-                              <Award className="h-3 w-3" />
-                              Quality Stage
-                            </Badge>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="bg-sky-50 text-sky-800 border-sky-300 text-[10px] font-bold flex items-center gap-1 w-fit"
-                            >
-                              <Clock className="h-3 w-3" />
-                              Operation Stage
-                            </Badge>
-                          )}
-                        </td>
-
-                        {/* Internal Sub-Stage */}
-                        <td className="py-3 px-4">
-                          <div className="font-medium text-slate-700 max-w-[160px] truncate" title={op.internalStage}>
-                            {op.internalStage}
-                          </div>
-                        </td>
-
-                        {/* Assigned TL, TM & CA/CS */}
-                        <td className="py-3 px-4">
-                          <div className="text-[11px] text-slate-700 flex items-center gap-1">
-                            <span className="text-slate-400 font-medium">TL:</span>
-                            <span className="font-semibold">{op.assignedTlName || "Unassigned"}</span>
-                          </div>
-                          <div className="text-[11px] text-slate-700 flex items-center gap-1 mt-0.5">
-                            <span className="text-slate-400 font-medium">TM:</span>
-                            <span className="font-semibold">{op.assignedTmName || "Unassigned"}</span>
-                          </div>
-                          {(op.caCs1Name || op.caCs2Name) && (
-                            <div className="text-[10px] text-indigo-700 bg-indigo-50/70 border border-indigo-200/60 rounded px-1.5 py-0.5 mt-1 flex flex-col gap-0.5">
-                              {op.caCs1Name && (
-                                <div className="truncate max-w-[120px]">
-                                  <span className="font-medium text-slate-400">CA 1:</span> {op.caCs1Name}
-                                </div>
-                              )}
-                              {op.caCs2Name && (
-                                <div className="truncate max-w-[120px]">
-                                  <span className="font-medium text-slate-400">CA 2:</span> {op.caCs2Name}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Status & Score */}
-                        <td className="py-3 px-4">
-                          <div>
-                            {op.status === "COMPLETED" ? (
-                              <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-300">
-                                Completed
-                              </Badge>
-                            ) : op.status === "REJECTED" ? (
-                              <Badge variant="outline" className="bg-rose-50 text-rose-800 border-rose-300">
-                                Revision Needed
-                              </Badge>
-                            ) : op.status === "ON_HOLD" ? (
-                              <Badge variant="outline" className="bg-slate-100 text-slate-700 border-slate-300">
-                                On Hold
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline" className="bg-sky-50 text-sky-800 border-sky-300">
-                                In Progress
-                              </Badge>
-                            )}
-                          </div>
-
-                          {op.qualityScore !== null && (
-                            <div className="text-[10px] font-bold text-purple-700 mt-1 flex items-center gap-1">
-                              <Award className="h-3 w-3" />
-                              Score: {op.qualityScore}/100
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Due Date */}
-                        <td className="py-3 px-4 text-slate-600 text-[11px]">
-                          {op.dueDate ? new Date(op.dueDate).toLocaleDateString("en-IN") : "—"}
-                        </td>
-
-                        {/* Actions */}
-                        <td className="py-3 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* TM / TL Action: Send to Quality */}
-                            {canEditOperation && op.stage === OperationStage.OPERATION && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={isPendingAction}
-                                onClick={() => handleSendToQuality(op.id)}
-                                className="h-7 text-[11px] font-semibold text-purple-700 border-purple-300 hover:bg-purple-50 gap-1 shadow-2xs"
-                                title="Submit Operation File to Quality Audit"
-                              >
-                                {isPendingAction ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <Award className="h-3 w-3" />
-                                )}
-                                Send to Quality
-                              </Button>
-                            )}
-
-                            {/* Quality Department Action: Quality Audit / Grade */}
-                            {(isQualityUser || canManageAll) && (canApproveOperation || canEditOperation) && (
-                              <Button
-                                size="sm"
-                                onClick={() => {
-                                  setAuditTarget(op);
-                                  setIsAuditModalOpen(true);
-                                }}
-                                className="h-7 text-[11px] font-semibold bg-purple-600 hover:bg-purple-700 text-white gap-1 shadow-xs"
-                                title="Audit compliance and score operation file"
-                              >
-                                <ShieldCheck className="h-3 w-3" />
-                                Audit File
-                              </Button>
-                            )}
-
-                            {/* View Operation Details */}
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setViewOperation(op)}
-                              className="h-7 w-7 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
-                              title="View Operation Details"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </Button>
-
-                            {/* Edit / Manage Workflow Modal */}
-                            {canEditOperation && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => {
-                                  setSelectedOperation(op);
-                                  setIsFormOpen(true);
-                                }}
-                                className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                                title="Edit Assignment & Stage"
-                              >
-                                <Edit2 className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
+                      )}
+                      {activeColumns.map((colKey) => renderBodyCell(op, colKey))}
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
@@ -930,14 +1467,6 @@ export default function OperationsView({
           onSubmit={handleWorkflowSubmit}
           onSendToQuality={handleSendToQuality}
           isSubmitting={isSubmittingWorkflow}
-        />
-
-        <QualityAuditModal
-          open={isAuditModalOpen}
-          onOpenChange={setIsAuditModalOpen}
-          operation={auditTarget}
-          onAuditSubmit={handleQualityAuditSubmit}
-          isSubmitting={isSubmittingAudit}
         />
 
         {canImportOperation && (

@@ -29,9 +29,7 @@ export default async function HRMSSocialWallPage() {
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
               Social Wall &amp; Announcements
             </h1>
-            <span className="text-[10px] uppercase font-mono px-2.5 py-0.5 rounded-full bg-orange-50 text-[#C66318] border border-[#F0944D]/35 font-semibold">
-              Organization Feed
-            </span>
+
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium">
             Celebrate wins, stay updated on HR announcements, react with your team, and share appreciation.

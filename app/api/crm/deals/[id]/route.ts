@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import { updateDealAction } from "@/lib/actions/deals";
+import { normalizePaymentScreenshots } from "@/lib/validations/payment";
 
 export const dynamic = "force-dynamic";
 
@@ -113,7 +114,16 @@ export async function GET(
       );
     }
 
-    return NextResponse.json({ success: true, deal });
+    return NextResponse.json({
+      success: true,
+      deal: {
+        ...deal,
+        paymentScreenshotUrls: normalizePaymentScreenshots(
+          deal.paymentScreenshotUrls,
+          deal.paymentScreenshotUrl
+        ),
+      },
+    });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, error: error.message || "Internal server error." },

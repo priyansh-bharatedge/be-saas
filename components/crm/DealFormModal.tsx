@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useForm, useFieldArray, useWatch } from "react-hook-form";
+import { useEffect, useMemo, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Dialog,
@@ -36,16 +36,50 @@ import {
   Scale,
   Cog,
   Layers,
+  X,
 } from "lucide-react";
 import {
   dealFormSchema,
   DealFormData,
+  DealServiceLineDraft,
   SerializedDeal,
   DealMasterData,
+  computeServiceLineBreakdown,
+  computeDealCommercialSummary,
 } from "@/lib/validations/deal";
+import { normalizePaymentScreenshots } from "@/lib/validations/payment";
 import { DealStage, LegalStatus } from "@prisma/client";
 import { toast } from "sonner";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
+
+let serviceUidSeq = 1;
+function nextServiceUid(): string {
+  serviceUidSeq += 1;
+  return `svc-${Date.now()}-${serviceUidSeq}`;
+}
+
+function createEmptyDealService(): DealServiceLineDraft {
+  return {
+    uid: nextServiceUid(),
+    serviceId: "",
+    serviceName: "",
+    minimumPrice: 0,
+    outsourceCost: 0,
+    totalAmount: 0,
+    withoutGstAmount: 0,
+    gstAmount: 0,
+    amountReceived: 0,
+    receivedWithoutGst: 0,
+    receivedGst: 0,
+    amountPending: 0,
+    remarks: "",
+    teamType: "Incorporation",
+    legalStatus: LegalStatus.PENDING,
+    legalDocType: "Service Agreement",
+    agreementTerms: "",
+    legalRemarks: "",
+  };
+}
 
 interface DealFormModalProps {
   open: boolean;
@@ -89,9 +123,11 @@ export default function DealFormModal({
   const [docType, setDocType] = useState("CLIENT_KYC");
   const [uploadProgressText, setUploadProgressText] = useState<string | null>(null);
 
-  // Screenshot upload state
+  // Multi-screenshot upload state
   const [isUploadingScreenshot, setIsUploadingScreenshot] = useState(false);
-  const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null);
+  const [uploadedScreenshots, setUploadedScreenshots] = useState<
+    Array<{ url: string; key?: string; name: string }>
+  >([]);
 
   // Transition actions
   const [isSendingToAccounts, setIsSendingToAccounts] = useState(false);
@@ -131,37 +167,18 @@ export default function DealFormModal({
       companyIncorporatedDate: "",
       companyAddress: "",
 
-      services: [
-        {
-          serviceId: "",
-          serviceName: "Private Limited Incorporation",
-          minimumPrice: 10000,
-          outsourceCost: 3500,
-          totalAmount: 11800,
-          withoutGstAmount: 10000,
-          gstAmount: 1800,
-          amountReceived: 11800,
-          receivedWithoutGst: 10000,
-          receivedGst: 1800,
-          amountPending: 0,
-          remarks: "SPICe+ filing, 2 DIN, PAN, TAN & Bank A/C",
-          teamType: "Team Incorporation",
-          legalStatus: LegalStatus.PENDING,
-          legalDocType: "Service Agreement",
-          agreementTerms: "",
-          legalRemarks: "",
-        },
-      ],
+      services: [{ ...createEmptyDealService(), totalAmount: 0, amountReceived: 0 }],
 
-      subTotal: 10000,
+      subTotal: 0,
       gstRate: 18,
-      gstAmount: 1800,
-      totalValue: 11800,
-      amountReceived: 11800,
+      gstAmount: 0,
+      totalValue: 0,
+      amountReceived: 0,
       amountPending: 0,
 
       paymentScreenshotUrl: "",
       paymentScreenshotKey: "",
+      paymentScreenshotUrls: [],
       documents: [],
       agreementTerms: "",
       legalRemarks: "",
@@ -176,45 +193,51 @@ export default function DealFormModal({
     },
   });
 
-  const { fields, append, remove } = useFieldArray({
-    control,
-    name: "services",
-  });
-
-  const watchedServices = useWatch({ control, name: "services" });
+  const [serviceLines, setServiceLines] = useState<DealServiceLineDraft[]>(() => [
+    createEmptyDealService(),
+  ]);
   const watchedPartnerBdmId = useWatch({ control, name: "partnerBdmId" });
   const watchedDocuments = watch("documents") || [];
 
-  // Live Financial Calculation
-  useEffect(() => {
-    if (!watchedServices || watchedServices.length === 0) return;
+  // Section 8 Commercial Summary derived synchronously from serviceLines (zero stale closure)
+  const commercialSummary = useMemo(
+    () => computeDealCommercialSummary(serviceLines),
+    [serviceLines]
+  );
 
-    let sub = 0;
-    let gst = 0;
-    let totVal = 0;
-    let recVal = 0;
-
-    watchedServices.forEach((s) => {
-      const tot = Number(s?.totalAmount) || 0;
-      const wGst = Number(s?.withoutGstAmount) || Math.round((tot / 1.18) * 100) / 100;
-      const g = Number(s?.gstAmount) || Math.round((tot - wGst) * 100) / 100;
-
-      const rec = Number(s?.amountReceived) || 0;
-
-      sub += wGst;
-      gst += g;
-      totVal += tot;
-      recVal += rec;
-    });
-
-    const pendVal = Math.max(0, totVal - recVal);
-
-    setValue("subTotal", Math.round(sub * 100) / 100);
-    setValue("gstAmount", Math.round(gst * 100) / 100);
-    setValue("totalValue", Math.round(totVal * 100) / 100);
-    setValue("amountReceived", Math.round(recVal * 100) / 100);
-    setValue("amountPending", Math.round(pendVal * 100) / 100);
-  }, [watchedServices, setValue]);
+  const commitServiceLines = (nextLines: DealServiceLineDraft[]) => {
+    setServiceLines(nextLines);
+    const summary = computeDealCommercialSummary(nextLines);
+    setValue(
+      "services",
+      nextLines.map((l) => ({
+        id: l.id,
+        serviceId: l.serviceId,
+        serviceName: l.serviceName,
+        minimumPrice: l.minimumPrice,
+        outsourceCost: l.outsourceCost,
+        totalAmount: Number(l.totalAmount) || 0,
+        withoutGstAmount: l.withoutGstAmount,
+        gstAmount: l.gstAmount,
+        amountReceived: Number(l.amountReceived) || 0,
+        receivedWithoutGst: l.receivedWithoutGst,
+        receivedGst: l.receivedGst,
+        amountPending: l.amountPending,
+        remarks: l.remarks,
+        teamType: l.teamType,
+        legalStatus: l.legalStatus,
+        legalDocType: l.legalDocType,
+        agreementTerms: l.agreementTerms,
+        legalRemarks: l.legalRemarks,
+      })),
+      { shouldDirty: true }
+    );
+    setValue("subTotal", summary.subTotal);
+    setValue("gstAmount", summary.gstAmount);
+    setValue("totalValue", summary.totalValue);
+    setValue("amountReceived", summary.amountReceived);
+    setValue("amountPending", summary.amountPending);
+  };
 
   // Populate form
   useEffect(() => {
@@ -295,6 +318,10 @@ export default function DealFormModal({
 
         paymentScreenshotUrl: deal.paymentScreenshotUrl || "",
         paymentScreenshotKey: deal.paymentScreenshotKey || "",
+        paymentScreenshotUrls: normalizePaymentScreenshots(
+          deal.paymentScreenshotUrls,
+          deal.paymentScreenshotUrl
+        ),
         documents: deal.documents.map((d) => ({
           id: d.id,
           title: d.title,
@@ -314,7 +341,44 @@ export default function DealFormModal({
         notes: deal.notes || "",
       });
 
-      setScreenshotPreview(deal.paymentScreenshotUrl || null);
+      const mappedLines: DealServiceLineDraft[] = deal.services.length
+        ? deal.services.map((s) => ({
+            uid: s.id || nextServiceUid(),
+            id: s.id,
+            serviceId: s.serviceId || "",
+            serviceName: s.serviceName,
+            minimumPrice: s.minimumPrice,
+            outsourceCost: s.outsourceCost,
+            totalAmount: s.totalPrice,
+            withoutGstAmount: s.withoutGstAmount,
+            gstAmount: s.gstAmount,
+            amountReceived: s.amountReceived,
+            receivedWithoutGst: s.receivedWithoutGst,
+            receivedGst: s.receivedGst,
+            amountPending: s.amountPending,
+            remarks: s.remarks || "",
+            teamType: s.teamType || "Incorporation",
+            legalStatus: s.legalStatus || LegalStatus.PENDING,
+            legalDocType: s.legalDocType || "Service Agreement",
+            agreementTerms: s.agreementTerms || "",
+            legalRemarks: s.legalRemarks || "",
+          }))
+        : [createEmptyDealService()];
+      setServiceLines(mappedLines);
+
+      const existingProofs = normalizePaymentScreenshots(
+        deal.paymentScreenshotUrls,
+        deal.paymentScreenshotUrl
+      );
+      setUploadedScreenshots(
+        existingProofs.map((url, idx) => ({
+          url,
+          key: idx === 0 ? deal.paymentScreenshotKey || undefined : undefined,
+          name:
+            decodeURIComponent(url.split("/").pop()?.split("?")[0] || "") ||
+            `Payment Slip #${idx + 1}`,
+        }))
+      );
     } else {
       const defaultEmployee = masterData.employees[0]?.id || "";
       reset({
@@ -341,37 +405,18 @@ export default function DealFormModal({
         companyIncorporatedDate: "",
         companyAddress: "",
 
-        services: [
-          {
-            serviceId: "",
-            serviceName: "Private Limited Company Incorporation",
-            minimumPrice: 10000,
-            outsourceCost: 3500,
-            totalAmount: 11800,
-            withoutGstAmount: 10000,
-            gstAmount: 1800,
-            amountReceived: 11800,
-            receivedWithoutGst: 10000,
-            receivedGst: 1800,
-            amountPending: 0,
-            remarks: "SPICe+ filing, 2 DIN, PAN, TAN & Bank A/C",
-            teamType: "Team Incorporation",
-            legalStatus: LegalStatus.PENDING,
-            legalDocType: "Service Agreement",
-            agreementTerms: "",
-            legalRemarks: "",
-          },
-        ],
+        services: [{ ...createEmptyDealService(), totalAmount: 0, amountReceived: 0 }],
 
-        subTotal: 10000,
+        subTotal: 0,
         gstRate: 18,
-        gstAmount: 1800,
-        totalValue: 11800,
-        amountReceived: 11800,
+        gstAmount: 0,
+        totalValue: 0,
+        amountReceived: 0,
         amountPending: 0,
 
         paymentScreenshotUrl: "",
         paymentScreenshotKey: "",
+        paymentScreenshotUrls: [],
         documents: [],
         agreementTerms: "",
         legalRemarks: "",
@@ -385,7 +430,8 @@ export default function DealFormModal({
         notes: "",
       });
 
-      setScreenshotPreview(null);
+      setServiceLines([createEmptyDealService()]);
+      setUploadedScreenshots([]);
     }
   }, [deal, open, reset, masterData.employees]);
 
@@ -432,84 +478,164 @@ export default function DealFormModal({
     const s = masterData.services.find((item) => item.id === serviceId);
     if (!s) return;
 
-    const minPrice = s.minimumPrice || 10000;
-    const outsource = s.outsourceCost ?? s.outsourcePrice ?? ((s.govtFee || 0) + (s.profFee || 0));
-    const gstRate = 0.18;
-    const gstAmt = Math.round(minPrice * gstRate * 100) / 100;
-    const totAmt = Math.round((minPrice + gstAmt) * 100) / 100;
+    const basePrice = Math.max(0, Number(s.minimumPrice) || 0);
+    const outsource =
+      s.outsourceCost ?? s.outsourcePrice ?? ((s.govtFee || 0) + (s.profFee || 0));
+    const gstRatePct = Number(s.defaultGstRate ?? 18) / 100;
+    const gstAmt = Math.round(basePrice * gstRatePct * 100) / 100;
+    const totAmt = Math.round((basePrice + gstAmt) * 100) / 100;
+    const exclGst =
+      totAmt > 0 ? Math.round((totAmt / (1 + gstRatePct)) * 100) / 100 : 0;
     const displayName = s.remarks ? `${s.name} — ${s.remarks}` : s.name;
 
-    setValue(`services.${index}.serviceId`, s.id);
-    setValue(`services.${index}.serviceName`, displayName);
-    setValue(`services.${index}.minimumPrice`, minPrice);
-    setValue(`services.${index}.outsourceCost`, outsource);
-    setValue(`services.${index}.totalAmount`, totAmt);
-    setValue(`services.${index}.withoutGstAmount`, minPrice);
-    setValue(`services.${index}.gstAmount`, gstAmt);
-    setValue(`services.${index}.amountReceived`, totAmt);
-    setValue(`services.${index}.receivedWithoutGst`, minPrice);
-    setValue(`services.${index}.receivedGst`, gstAmt);
-    setValue(`services.${index}.amountPending`, 0);
+    const nextLines = serviceLines.map((line, i) =>
+      i !== index
+        ? line
+        : {
+            ...line,
+            serviceId: s.id,
+            serviceName: displayName,
+            minimumPrice: basePrice,
+            outsourceCost: outsource,
+            totalAmount: totAmt,
+            withoutGstAmount: exclGst,
+            gstAmount: Math.round((totAmt - exclGst) * 100) / 100,
+            amountReceived: 0,
+            receivedWithoutGst: 0,
+            receivedGst: 0,
+            amountPending: totAmt,
+          }
+    );
+    commitServiceLines(nextLines);
   };
 
-  const handleServiceTotalChange = (index: number, newTotal: number) => {
-    const tot = Math.max(0, newTotal);
-    const wGst = Math.round((tot / 1.18) * 100) / 100;
-    const gst = Math.round((tot - wGst) * 100) / 100;
+  const handleServiceTotalChange = (index: number, rawValue: string) => {
+    const isEmpty = rawValue.trim() === "";
+    const parsedVal: number | "" = isEmpty ? "" : Math.max(0, Number(rawValue) || 0);
 
-    const currentRec = watch(`services.${index}.amountReceived`) || 0;
-    const rec = Math.min(tot, currentRec);
-    const recWGst = Math.round((rec / 1.18) * 100) / 100;
-    const recGst = Math.round((rec - recWGst) * 100) / 100;
-    const pend = Math.max(0, tot - rec);
-
-    setValue(`services.${index}.totalAmount`, tot);
-    setValue(`services.${index}.withoutGstAmount`, wGst);
-    setValue(`services.${index}.gstAmount`, gst);
-    setValue(`services.${index}.amountReceived`, rec);
-    setValue(`services.${index}.receivedWithoutGst`, recWGst);
-    setValue(`services.${index}.receivedGst`, recGst);
-    setValue(`services.${index}.amountPending`, pend);
+    const nextLines = serviceLines.map((line, i) => {
+      if (i !== index) return line;
+      const calc = computeServiceLineBreakdown({
+        totalAmount: parsedVal,
+        amountReceived: line.amountReceived,
+      });
+      return {
+        ...line,
+        totalAmount: parsedVal,
+        withoutGstAmount: calc.withoutGst,
+        gstAmount: calc.gst,
+        receivedWithoutGst: calc.receivedWithoutGst,
+        receivedGst: calc.receivedGst,
+        amountPending: calc.pending,
+      };
+    });
+    commitServiceLines(nextLines);
   };
 
-  const handleServiceReceivedChange = (index: number, newReceived: number) => {
-    const rec = Math.max(0, newReceived);
-    const tot = watch(`services.${index}.totalAmount`) || 0;
-    const recWGst = Math.round((rec / 1.18) * 100) / 100;
-    const recGst = Math.round((rec - recWGst) * 100) / 100;
-    const pend = Math.max(0, tot - rec);
+  const handleServiceReceivedChange = (index: number, rawValue: string) => {
+    const isEmpty = rawValue.trim() === "";
+    const parsedRec: number | "" = isEmpty ? "" : Math.max(0, Number(rawValue) || 0);
 
-    setValue(`services.${index}.amountReceived`, rec);
-    setValue(`services.${index}.receivedWithoutGst`, recWGst);
-    setValue(`services.${index}.receivedGst`, recGst);
-    setValue(`services.${index}.amountPending`, pend);
+    const nextLines = serviceLines.map((line, i) => {
+      if (i !== index) return line;
+      const calc = computeServiceLineBreakdown({
+        totalAmount: line.totalAmount,
+        amountReceived: parsedRec,
+      });
+      return {
+        ...line,
+        amountReceived: parsedRec,
+        receivedWithoutGst: calc.receivedWithoutGst,
+        receivedGst: calc.receivedGst,
+        amountPending: calc.pending,
+      };
+    });
+    commitServiceLines(nextLines);
+  };
+
+  const handleServiceFieldChange = <K extends keyof DealServiceLineDraft>(
+    index: number,
+    field: K,
+    value: DealServiceLineDraft[K]
+  ) => {
+    const nextLines = serviceLines.map((line, i) =>
+      i === index ? { ...line, [field]: value } : line
+    );
+    commitServiceLines(nextLines);
+  };
+
+  const handleAddServiceLine = () => {
+    commitServiceLines([...serviceLines, createEmptyDealService()]);
+  };
+
+  const handleRemoveServiceLine = (index: number) => {
+    if (serviceLines.length <= 1) return;
+    commitServiceLines(serviceLines.filter((_, i) => i !== index));
   };
 
   const handleScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) return;
 
     setIsUploadingScreenshot(true);
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("folder", "deals");
+      const uploaded = await Promise.all(
+        files.map(async (file) => {
+          const formData = new FormData();
+          formData.append("file", file);
+          formData.append("folder", "deals");
 
-      const res = await fetch("/api/upload", { method: "POST", body: formData });
-      const data = await res.json();
-      if (data.success && data.url) {
-        setValue("paymentScreenshotUrl", data.url);
-        setValue("paymentScreenshotKey", data.key || "");
-        setScreenshotPreview(data.url);
-        toast.success("Payment proof screenshot uploaded!");
+          const res = await fetch("/api/upload", { method: "POST", body: formData });
+          const data = await res.json();
+          if (res.ok && data.success && data.url) {
+            return {
+              url: data.url as string,
+              key: (data.key as string | undefined) || undefined,
+              name: file.name,
+            };
+          }
+          return null;
+        })
+      );
+
+      const validUploads = uploaded.filter(
+        (item): item is NonNullable<typeof item> => item !== null
+      );
+
+      if (validUploads.length > 0) {
+        setUploadedScreenshots((prev) => {
+          const seen = new Set(prev.map((p) => p.url));
+          const merged = [
+            ...prev,
+            ...validUploads.filter((u) => !seen.has(u.url)),
+          ];
+          setValue("paymentScreenshotUrls", merged.map((m) => m.url));
+          setValue("paymentScreenshotUrl", merged[0]?.url || "");
+          setValue("paymentScreenshotKey", merged[0]?.key || "");
+          return merged;
+        });
+        toast.success(
+          `${validUploads.length} payment proof screenshot${validUploads.length > 1 ? "s" : ""} uploaded to Cloudflare R2!`
+        );
       } else {
-        toast.error(data.error || "Upload failed.");
+        toast.error("Failed to upload selected screenshot(s).");
       }
     } catch {
       toast.error("Network error during file upload.");
     } finally {
       setIsUploadingScreenshot(false);
+      e.target.value = "";
     }
+  };
+
+  const handleRemoveScreenshot = (idxToRemove: number) => {
+    setUploadedScreenshots((prev) => {
+      const updated = prev.filter((_, idx) => idx !== idxToRemove);
+      setValue("paymentScreenshotUrls", updated.map((m) => m.url));
+      setValue("paymentScreenshotUrl", updated[0]?.url || "");
+      setValue("paymentScreenshotKey", updated[0]?.key || "");
+      return updated;
+    });
   };
 
   const handleDocumentUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -571,16 +697,13 @@ export default function DealFormModal({
   const clientNameVal = watch("clientName");
   const clientPhoneVal = watch("clientPhone");
   const companyNameVal = watch("companyName");
-  const totalValueVal = watch("totalValue");
-  const servicesVal = watch("services");
-
   const isGatekeepingComplete =
     Boolean(isEditing && deal?.id) &&
     Boolean(clientNameVal?.trim()) &&
     Boolean(clientPhoneVal?.trim()) &&
     Boolean(companyNameVal?.trim()) &&
-    Boolean(servicesVal && servicesVal.length > 0) &&
-    Number(totalValueVal || 0) > 0;
+    serviceLines.length > 0 &&
+    commercialSummary.totalValue > 0;
 
   const handleSendToAccountsClick = async () => {
     if (!deal?.id || !onSendToAccounts) return;
@@ -615,7 +738,21 @@ export default function DealFormModal({
     const entries = Object.entries(validationErrors);
     if (entries.length > 0) {
       const [field, errObj]: [string, any] = entries[0];
-      const msg = errObj?.message || `Please check the "${field}" field.`;
+      let nestedMsg: string | undefined = errObj?.message;
+      if (!nestedMsg && Array.isArray(errObj)) {
+        for (const item of errObj) {
+          if (item && typeof item === "object") {
+            const firstNested = Object.values(item).find(
+              (v: any) => v && typeof v.message === "string"
+            ) as { message?: string } | undefined;
+            if (firstNested?.message) {
+              nestedMsg = firstNested.message;
+              break;
+            }
+          }
+        }
+      }
+      const msg = nestedMsg || `Please check the "${field}" field.`;
       toast.error(`Validation Error: ${msg}`);
     } else {
       toast.error("Please check the form for invalid inputs.");
@@ -845,7 +982,11 @@ export default function DealFormModal({
                 <div className="md:col-span-3 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200/70 text-xs text-amber-800 flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
                   <span>
-                    <strong>50%–50% Revenue Split Active:</strong> Sales achievement and target progress for this deal will be split equally between Primary BDM and Partner BDM.
+                    <strong>50%–50% Revenue Split Active:</strong> Sales achievement (Excl. GST) splits equally —{" "}
+                    <strong>
+                      ₹{(commercialSummary.subTotal / 2).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                    </strong>{" "}
+                    each between Primary BDM and Partner BDM.
                   </span>
                 </div>
               )}
@@ -938,7 +1079,7 @@ export default function DealFormModal({
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-[#F0944D]" />
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                  4. Scope of Services & Collections Breakdown ({fields.length})
+                  4. Scope of Services & Collections Breakdown ({serviceLines.length})
                 </h4>
               </div>
 
@@ -946,27 +1087,7 @@ export default function DealFormModal({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  append({
-                    serviceId: "",
-                    serviceName: "",
-                    minimumPrice: 5000,
-                    outsourceCost: 0,
-                    totalAmount: 5900,
-                    withoutGstAmount: 5000,
-                    gstAmount: 900,
-                    amountReceived: 5900,
-                    receivedWithoutGst: 5000,
-                    receivedGst: 900,
-                    amountPending: 0,
-                    remarks: "",
-                    teamType: "Team Incorporation",
-                    legalStatus: LegalStatus.PENDING,
-                    legalDocType: "Service Agreement",
-                    agreementTerms: "",
-                    legalRemarks: "",
-                  })
-                }
+                onClick={handleAddServiceLine}
                 className="h-8 text-xs gap-1.5 border-[#F0944D]/30 text-[#F0944D] hover:bg-[#F0944D]/10"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -974,105 +1095,120 @@ export default function DealFormModal({
               </Button>
             </div>
 
-            {fields.map((field, index) => (
+            {serviceLines.map((line, index) => (
               <div
-                key={field.id}
+                key={line.uid || line.id || index}
                 className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-3 relative group"
               >
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                  {/* Service selector */}
-                  <div className="md:col-span-4 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-[11px] font-semibold text-slate-700">
-                        Service #{index + 1} *
-                      </Label>
-                      {masterData.services.length > 0 && (
-                        <select
-                          className="text-[10px] text-slate-500 bg-transparent border-0 underline hover:text-[#F0944D] cursor-pointer focus:outline-none"
-                          onChange={(e) => handleSelectService(index, e.target.value)}
-                          defaultValue=""
-                        >
-                          <option value="" disabled>
-                            Auto-pick service...
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(220px,2.3fr)_minmax(100px,1fr)_minmax(100px,1fr)_minmax(100px,1fr)_minmax(96px,0.95fr)_36px] gap-2.5 items-start">
+                  {/* Service selector + editable name (no overlapping underlined text above) */}
+                  <div className="space-y-1.5 min-w-0">
+                    <Label className="text-[11px] font-semibold text-slate-700 h-4 flex items-center whitespace-nowrap">
+                      Service #{index + 1} *
+                    </Label>
+                    {masterData.services.length > 0 && (
+                      <select
+                        className="w-full h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#F0944D]/25 truncate"
+                        onChange={(e) => handleSelectService(index, e.target.value)}
+                        value={line.serviceId || ""}
+                      >
+                        <option value="" disabled>
+                          Select service from catalog...
+                        </option>
+                        {masterData.services.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.remarks ? `${s.name} — ${s.remarks}` : s.name} (Min: ₹{s.minimumPrice})
                           </option>
-                          {masterData.services.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.remarks ? `${s.name} — ${s.remarks}` : s.name} (Min: ₹{s.minimumPrice})
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
+                        ))}
+                      </select>
+                    )}
                     <Input
-                      {...register(`services.${index}.serviceName` as const)}
-                      placeholder="Service title"
+                      value={line.serviceName}
+                      onChange={(e) =>
+                        handleServiceFieldChange(index, "serviceName", e.target.value)
+                      }
+                      placeholder="Select or type a service..."
                       className="text-xs h-8"
                     />
+                    {errors.services?.[index]?.serviceName && (
+                      <p className="text-[10px] font-medium text-rose-500">
+                        {errors.services[index]?.serviceName?.message}
+                      </p>
+                    )}
                   </div>
 
                   {/* Total Amount */}
-                  <div className="md:col-span-2 space-y-1">
-                    <Label className="text-[11px] font-semibold text-slate-700">Total (₹) *</Label>
+                  <div className="space-y-1.5 min-w-0">
+                    <Label className="text-[11px] font-semibold text-slate-700 h-4 flex items-center whitespace-nowrap">
+                      Total (₹) *
+                    </Label>
                     <Input
                       type="number"
                       step="any"
-                      {...register(`services.${index}.totalAmount` as const, {
-                        valueAsNumber: true,
-                        onChange: (e) => handleServiceTotalChange(index, Number(e.target.value)),
-                      })}
+                      min="0"
+                      placeholder="0"
+                      value={line.totalAmount}
+                      onChange={(e) => handleServiceTotalChange(index, e.target.value)}
                       className="text-xs h-8 font-semibold text-slate-900"
                     />
+                    {errors.services?.[index]?.totalAmount && (
+                      <p className="text-[10px] font-medium text-rose-500">
+                        {errors.services[index]?.totalAmount?.message}
+                      </p>
+                    )}
                   </div>
 
                   {/* Without GST Amount */}
-                  <div className="md:col-span-2 space-y-1">
-                    <Label className="text-[11px] font-semibold text-slate-500">Excl. GST (₹)</Label>
+                  <div className="space-y-1.5 min-w-0">
+                    <Label className="text-[11px] font-semibold text-slate-500 h-4 flex items-center whitespace-nowrap">
+                      Excl. GST (₹)
+                    </Label>
                     <Input
                       type="number"
                       step="any"
                       readOnly
-                      {...register(`services.${index}.withoutGstAmount` as const, {
-                        valueAsNumber: true,
-                      })}
+                      value={line.withoutGstAmount}
                       className="text-xs h-8 bg-slate-50 text-slate-600"
                     />
                   </div>
 
                   {/* Received Amount */}
-                  <div className="md:col-span-2 space-y-1">
-                    <Label className="text-[11px] font-semibold text-emerald-700">Received (₹)</Label>
+                  <div className="space-y-1.5 min-w-0">
+                    <Label className="text-[11px] font-semibold text-emerald-700 h-4 flex items-center whitespace-nowrap">
+                      Received (₹)
+                    </Label>
                     <Input
                       type="number"
                       step="any"
-                      {...register(`services.${index}.amountReceived` as const, {
-                        valueAsNumber: true,
-                        onChange: (e) => handleServiceReceivedChange(index, Number(e.target.value)),
-                      })}
+                      min="0"
+                      placeholder="0"
+                      value={line.amountReceived}
+                      onChange={(e) => handleServiceReceivedChange(index, e.target.value)}
                       className="text-xs h-8 font-semibold text-emerald-800 bg-emerald-50/50"
                     />
                   </div>
 
                   {/* Pending Amount */}
-                  <div className="md:col-span-1 space-y-1">
-                    <Label className="text-[11px] font-semibold text-amber-700">Pending</Label>
+                  <div className="space-y-1.5 min-w-[96px]">
+                    <Label className="text-[11px] font-semibold text-amber-700 h-4 flex items-center whitespace-nowrap">
+                      Pending
+                    </Label>
                     <Input
                       type="number"
                       readOnly
-                      {...register(`services.${index}.amountPending` as const, {
-                        valueAsNumber: true,
-                      })}
-                      className="text-xs h-8 bg-amber-50/60 font-semibold text-amber-800"
+                      value={line.amountPending}
+                      className="text-xs h-8 w-full min-w-[96px] bg-amber-50/60 font-semibold text-amber-800"
                     />
                   </div>
 
                   {/* Remove Button */}
-                  <div className="md:col-span-1 flex items-end justify-center pb-0.5">
-                    {fields.length > 1 && (
+                  <div className="flex items-start justify-center pt-5">
+                    {serviceLines.length > 1 && (
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        onClick={() => remove(index)}
+                        onClick={() => handleRemoveServiceLine(index)}
                         className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
                         title="Remove service"
                       >
@@ -1080,96 +1216,118 @@ export default function DealFormModal({
                       </Button>
                     )}
                   </div>
-
-                  {/* Remarks */}
-                  <div className="md:col-span-12">
-                    <Input
-                      {...register(`services.${index}.remarks` as const)}
-                      placeholder="Service deliverables, filing steps, or internal instructions"
-                      className="text-[11px] h-7 bg-slate-50/70 border-dashed"
-                    />
-                  </div>
-
-                  {/* Legal Configuration Per Service Row (Hidden for Sales, Read-Only for non-Legal, Editable for Legal & Super Admin) */}
-                  {canViewLegal && (
-                    <div className="md:col-span-12 p-3 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 text-xs shadow-2xs">
-                      <div>
-                        <Label className="text-[10px] font-semibold text-slate-700">Internal Team Type</Label>
-                        <select
-                          {...register(`services.${index}.teamType` as const)}
-                          disabled={!canEditLegal}
-                          className={`w-full mt-1 h-8 rounded-lg border border-slate-200 px-2 text-[11px] font-medium ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
-                            }`}
-                        >
-                          <option value="Incorporation">Incorporation</option>
-                          <option value="Compliance">Compliance</option>
-                          <option value="Funding">Funding</option>
-                          <option value="Certification">Certification</option>
-                          <option value="Digital Marketing">Digital Marketing</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <Label className="text-[10px] font-semibold text-slate-700">Internal Legal Status</Label>
-                        <select
-                          {...register(`services.${index}.legalStatus` as const)}
-                          disabled={!canEditLegal}
-                          className={`w-full mt-1 h-8 rounded-lg border border-slate-200 px-2 text-[11px] font-medium ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
-                            }`}
-                        >
-                          <option value={LegalStatus.PENDING}>Pending</option>
-                          <option value={LegalStatus.IN_PROGRESS}>In-Progress</option>
-                          <option value={LegalStatus.UNDER_REVIEW}>Under Review</option>
-                          <option value={LegalStatus.DRAFTED}>Drafted</option>
-                          <option value={LegalStatus.SENT}>Sent</option>
-                          <option value={LegalStatus.RECEIVED}>Received</option>
-                          <option value={LegalStatus.EXECUTED}>Executed</option>
-                          <option value={LegalStatus.REJECTED}>Rejected</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <Label className="text-[10px] font-semibold text-slate-700">Types of Legal Documents</Label>
-                        <select
-                          {...register(`services.${index}.legalDocType` as const)}
-                          disabled={!canEditLegal}
-                          className={`w-full mt-1 h-8 rounded-lg border border-slate-200 px-2 text-[11px] font-medium ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
-                            }`}
-                        >
-                          <option value="Service Agreement">Service Agreement</option>
-                          <option value="Non-Disclosure Agreement (NDA)">NDA</option>
-                          <option value="Undertaking (UT)">Undertaking (UT)</option>
-                          <option value="Memorandum of Understanding (MOU)">MOU</option>
-                          <option value="Power of Attorney (POA)">Power of Attorney (POA)</option>
-                          <option value="Retainership Agreement">Retainership Agreement</option>
-                          <option value="Board Resolution">Board Resolution</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <Label className="text-[10px] font-semibold text-slate-700">Agreement Terms</Label>
-                        <Input
-                          {...register(`services.${index}.agreementTerms` as const)}
-                          placeholder="Agreement terms or milestones"
-                          disabled={!canEditLegal}
-                          className={`text-[11px] h-8 mt-1 ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
-                            }`}
-                        />
-                      </div>
-
-                      <div>
-                        <Label className="text-[10px] font-semibold text-slate-700">Legal Remarks</Label>
-                        <Input
-                          {...register(`services.${index}.legalRemarks` as const)}
-                          placeholder="Client signature, queries, notes"
-                          disabled={!canEditLegal}
-                          className={`text-[11px] h-8 mt-1 ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
-                            }`}
-                        />
-                      </div>
-                    </div>
-                  )}
                 </div>
+
+                {/* Remarks */}
+                <div>
+                  <Input
+                    value={line.remarks}
+                    onChange={(e) =>
+                      handleServiceFieldChange(index, "remarks", e.target.value)
+                    }
+                    placeholder="Service deliverables, filing steps, or internal instructions"
+                    className="text-[11px] h-7 bg-slate-50/70 border-dashed"
+                  />
+                </div>
+
+                {/* Legal Configuration Per Service Row (Hidden for Sales, Read-Only for non-Legal, Editable for Legal & Super Admin) */}
+                {canViewLegal && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 text-xs shadow-2xs">
+                    <div>
+                      <Label className="text-[10px] font-semibold text-slate-700">Internal Team Type</Label>
+                      <select
+                        value={line.teamType}
+                        onChange={(e) =>
+                          handleServiceFieldChange(index, "teamType", e.target.value)
+                        }
+                        disabled={!canEditLegal}
+                        className={`w-full mt-1 h-8 rounded-lg border border-slate-200 px-2 text-[11px] font-medium ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
+                          }`}
+                      >
+                        <option value="Incorporation">Incorporation</option>
+                        <option value="Compliance">Compliance</option>
+                        <option value="Funding">Funding</option>
+                        <option value="Certification">Certification</option>
+                        <option value="Digital Marketing">Digital Marketing</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <Label className="text-[10px] font-semibold text-slate-700">Internal Legal Status</Label>
+                      <select
+                        value={line.legalStatus}
+                        onChange={(e) =>
+                          handleServiceFieldChange(
+                            index,
+                            "legalStatus",
+                            e.target.value as LegalStatus
+                          )
+                        }
+                        disabled={!canEditLegal}
+                        className={`w-full mt-1 h-8 rounded-lg border border-slate-200 px-2 text-[11px] font-medium ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
+                          }`}
+                      >
+                        <option value={LegalStatus.PENDING}>Pending</option>
+                        <option value={LegalStatus.IN_PROGRESS}>In-Progress</option>
+                        <option value={LegalStatus.UNDER_REVIEW}>Under Review</option>
+                        <option value={LegalStatus.DRAFTED}>Drafted</option>
+                        <option value={LegalStatus.SENT}>Sent</option>
+                        <option value={LegalStatus.RECEIVED}>Received</option>
+                        <option value={LegalStatus.EXECUTED}>Executed</option>
+                        <option value={LegalStatus.REJECTED}>Rejected</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <Label className="text-[10px] font-semibold text-slate-700">Types of Legal Documents</Label>
+                      <select
+                        value={line.legalDocType}
+                        onChange={(e) =>
+                          handleServiceFieldChange(index, "legalDocType", e.target.value)
+                        }
+                        disabled={!canEditLegal}
+                        className={`w-full mt-1 h-8 rounded-lg border border-slate-200 px-2 text-[11px] font-medium ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
+                          }`}
+                      >
+                        <option value="Service Agreement">Service Agreement</option>
+                        <option value="Non-Disclosure Agreement (NDA)">NDA</option>
+                        <option value="Undertaking (UT)">Undertaking (UT)</option>
+                        <option value="Memorandum of Understanding (MOU)">MOU</option>
+                        <option value="Power of Attorney (POA)">Power of Attorney (POA)</option>
+                        <option value="Retainership Agreement">Retainership Agreement</option>
+                        <option value="Board Resolution">Board Resolution</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <Label className="text-[10px] font-semibold text-slate-700">Agreement Terms</Label>
+                      <Input
+                        value={line.agreementTerms}
+                        onChange={(e) =>
+                          handleServiceFieldChange(index, "agreementTerms", e.target.value)
+                        }
+                        placeholder="Agreement terms or milestones"
+                        disabled={!canEditLegal}
+                        className={`text-[11px] h-8 mt-1 ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
+                          }`}
+                      />
+                    </div>
+
+                    <div>
+                      <Label className="text-[10px] font-semibold text-slate-700">Legal Remarks</Label>
+                      <Input
+                        value={line.legalRemarks}
+                        onChange={(e) =>
+                          handleServiceFieldChange(index, "legalRemarks", e.target.value)
+                        }
+                        placeholder="Client signature, queries, notes"
+                        disabled={!canEditLegal}
+                        className={`text-[11px] h-8 mt-1 ${!canEditLegal ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white"
+                          }`}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -1295,34 +1453,24 @@ export default function DealFormModal({
               </h4>
             </div>
 
-            {/* Payment Proof Screenshot */}
-            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between">
+            {/* Payment Proofs / Screenshots (Multi-file Cloudflare R2) */}
+            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                 <Label className="text-xs font-semibold text-slate-700">
-                  Payment Proof / Screenshot
+                  Payment Proofs / Screenshots (Multi-file supported)
                 </Label>
-                {screenshotPreview && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openDocumentPreview(
-                        screenshotPreview,
-                        "Uploaded Payment Proof",
-                        "image"
-                      )
-                    }
-                    className="text-[11px] text-[#F0944D] hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    <Eye className="h-3 w-3" />
-                    View Proof
-                  </button>
+                {uploadedScreenshots.length > 0 && (
+                  <span className="text-[11px] font-semibold text-[#F0944D]">
+                    {uploadedScreenshots.length} screenshot{uploadedScreenshots.length !== 1 ? "s" : ""} attached
+                  </span>
                 )}
               </div>
 
               <div className="flex items-center gap-3">
                 <input
                   type="file"
-                  accept="image/*,application/pdf"
+                  multiple
+                  accept="image/*,.pdf"
                   onChange={handleScreenshotUpload}
                   disabled={isUploadingScreenshot}
                   className="block w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 cursor-pointer"
@@ -1331,6 +1479,72 @@ export default function DealFormModal({
                   <Loader2 className="h-4 w-4 animate-spin text-[#F0944D] shrink-0" />
                 )}
               </div>
+
+              {uploadedScreenshots.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
+                  {uploadedScreenshots.map((item, idx) => {
+                    const isPdf = /\.pdf($|\?)/i.test(item.url);
+                    return (
+                      <div
+                        key={`${item.url}-${idx}`}
+                        className="relative group rounded-xl border border-slate-200 bg-slate-50/70 p-2 flex items-center gap-2 shadow-2xs"
+                      >
+                        <div
+                          className="h-11 w-11 rounded-lg bg-white overflow-hidden shrink-0 cursor-pointer flex items-center justify-center border border-slate-200"
+                          onClick={() =>
+                            openDocumentPreview(
+                              item.url,
+                              item.name || `Payment Proof ${idx + 1} of ${uploadedScreenshots.length}`,
+                              isPdf ? "pdf" : "image"
+                            )
+                          }
+                          title="Click to preview screenshot"
+                        >
+                          {isPdf ? (
+                            <FileText className="h-5 w-5 text-red-500" />
+                          ) : (
+                            <img
+                              src={item.url}
+                              alt={item.name || `Slip ${idx + 1}`}
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0 pr-5">
+                          <p
+                            className="text-[11px] font-semibold text-slate-800 truncate"
+                            title={item.name}
+                          >
+                            {item.name || `Slip ${idx + 1}`}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview(
+                                item.url,
+                                item.name || `Payment Proof ${idx + 1} of ${uploadedScreenshots.length}`,
+                                isPdf ? "pdf" : "image"
+                              )
+                            }
+                            className="text-[10px] text-[#F0944D] hover:underline flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="h-2.5 w-2.5" />
+                            Slip {idx + 1} of {uploadedScreenshots.length}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveScreenshot(idx)}
+                          className="absolute top-1.5 right-1.5 h-5 w-5 rounded-full bg-white border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
+                          title="Remove screenshot"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Client KYC & Documents Upload (Multi-File Support to Cloudflare R2) */}
@@ -1443,7 +1657,7 @@ export default function DealFormModal({
                   Taxable Subtotal
                 </span>
                 <p className="text-sm font-bold text-slate-800 mt-0.5">
-                  ₹{Number(watch("subTotal") || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  ₹{commercialSummary.subTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                 </p>
               </div>
 
@@ -1452,7 +1666,7 @@ export default function DealFormModal({
                   GST 18% Total
                 </span>
                 <p className="text-sm font-bold text-slate-800 mt-0.5">
-                  ₹{Number(watch("gstAmount") || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  ₹{commercialSummary.gstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                 </p>
               </div>
 
@@ -1461,7 +1675,7 @@ export default function DealFormModal({
                   Amount Received
                 </span>
                 <p className="text-sm font-bold text-emerald-700 mt-0.5">
-                  ₹{Number(watch("amountReceived") || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  ₹{commercialSummary.amountReceived.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                 </p>
               </div>
 
@@ -1470,7 +1684,7 @@ export default function DealFormModal({
                   Pending Balance
                 </span>
                 <p className="text-sm font-bold text-amber-700 mt-0.5">
-                  ₹{Number(watch("amountPending") || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  ₹{commercialSummary.amountPending.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                 </p>
               </div>
             </div>

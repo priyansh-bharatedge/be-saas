@@ -85,6 +85,7 @@ export default function DealsView({
   const router = useRouter();
   const searchParams = useSearchParams();
   const openDealId = searchParams.get("openDealId");
+  const focusDealId = searchParams.get("dealId");
 
   const [deals, setDeals] = useState<SerializedDeal[]>(initialDeals);
   const [activeTab, setActiveTab] = useState<string>(isLegalUser && !canManageAll ? "LEGAL_ALL" : "ALL");
@@ -122,8 +123,10 @@ export default function DealsView({
   const [viewDeal, setViewDeal] = useState<SerializedDeal | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Track already-handled openDealId from query params to prevent auto-reopening loops
+  // Track already-handled openDealId / focusDealId from query params to prevent auto-reopening loops
   const handledDealIdRef = useRef<string | null>(null);
+  const handledFocusDealIdRef = useRef<string | null>(null);
+  const [highlightedDealId, setHighlightedDealId] = useState<string | null>(null);
 
   // Delete modal state
   const [deleteTarget, setDeleteTarget] = useState<SerializedDeal | null>(null);
@@ -147,6 +150,22 @@ export default function DealsView({
       }
     }
   }, [openDealId, deals]);
+
+  // Check URL query param (?dealId=...) from Operations / internal links to view & highlight deal
+  useEffect(() => {
+    if (!focusDealId) {
+      handledFocusDealIdRef.current = null;
+      return;
+    }
+    if (handledFocusDealIdRef.current !== focusDealId) {
+      const match = deals.find((d) => d.id === focusDealId || d.dealNumber === focusDealId);
+      if (match) {
+        handledFocusDealIdRef.current = focusDealId;
+        setHighlightedDealId(match.id);
+        setViewDeal(match);
+      }
+    }
+  }, [focusDealId, deals]);
 
   // Clean close modal handler that purges query parameters
   const handleCloseModal = (open: boolean) => {
@@ -698,27 +717,24 @@ export default function DealsView({
           <button
             type="button"
             onClick={() => setLegalSubTab("ALL")}
-            className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
-              legalSubTab === "ALL" ? "bg-sky-600 text-white" : "text-sky-700 hover:bg-sky-100"
-            }`}
+            className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${legalSubTab === "ALL" ? "bg-sky-600 text-white" : "text-sky-700 hover:bg-sky-100"
+              }`}
           >
             All Legal ({deals.filter((d) => d.accountsStatus === "SENT_TO_LEGAL").length})
           </button>
           <button
             type="button"
             onClick={() => setLegalSubTab("IN_PROGRESS")}
-            className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
-              legalSubTab === "IN_PROGRESS" ? "bg-sky-600 text-white" : "text-sky-700 hover:bg-sky-100"
-            }`}
+            className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${legalSubTab === "IN_PROGRESS" ? "bg-sky-600 text-white" : "text-sky-700 hover:bg-sky-100"
+              }`}
           >
             In Progress ({deals.filter((d) => d.accountsStatus === "SENT_TO_LEGAL" && d.internalLegalStatus !== LegalStatus.EXECUTED && d.internalLegalStatus !== LegalStatus.RECEIVED).length})
           </button>
           <button
             type="button"
             onClick={() => setLegalSubTab("COMPLETED")}
-            className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
-              legalSubTab === "COMPLETED" ? "bg-sky-600 text-white" : "text-sky-700 hover:bg-sky-100"
-            }`}
+            className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${legalSubTab === "COMPLETED" ? "bg-sky-600 text-white" : "text-sky-700 hover:bg-sky-100"
+              }`}
           >
             Completed ({deals.filter((d) => d.accountsStatus === "SENT_TO_LEGAL" && (d.internalLegalStatus === LegalStatus.EXECUTED || d.internalLegalStatus === LegalStatus.RECEIVED)).length})
           </button>
@@ -726,206 +742,213 @@ export default function DealsView({
       )}
 
       {/* 3. DYNAMIC FILTER & ACTION TOOLBAR */}
-      <div className="relative z-50 p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="relative">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <Input
-                placeholder="Search deal #, title, client, PAN, company, service..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="pl-9 text-xs bg-white/90 border-slate-200/80 h-9"
-              />
-            </div>
-
-            <div>
-              <select
-                value={stageFilter}
-                onChange={(e) => setStageFilter(e.target.value)}
-                className="w-full h-9 rounded-md border border-slate-200 bg-white/90 px-3 text-xs text-slate-700 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/20"
-              >
-                <option value="ALL">All Stages</option>
-                <option value={DealStage.LEAD}>Lead</option>
-                <option value={DealStage.QUALIFIED}>Qualified</option>
-                <option value={DealStage.PROPOSAL}>Proposal</option>
-                <option value={DealStage.NEGOTIATION}>Negotiation</option>
-                <option value={DealStage.CLOSED_WON}>Closed Won</option>
-                <option value={DealStage.CLOSED_LOST}>Closed Lost</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <Filter className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-              <select
-                value={teamTypeFilter}
-                onChange={(e) => setTeamTypeFilter(e.target.value)}
-                className="w-full h-9 rounded-md border border-slate-200 bg-white/90 px-2.5 text-xs text-slate-700 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/20"
-              >
-                <option value="ALL">All Team Types</option>
-                {TEAM_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <select
-                value={serviceFilter}
-                onChange={(e) => setServiceFilter(e.target.value)}
-                className="w-full h-9 rounded-md border border-slate-200 bg-white/90 px-2.5 text-xs text-slate-700 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/20"
-              >
-                <option value="ALL">All Services</option>
-                {uniqueServices.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Row 2: Date From, Date To, Reset & Create Button */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100 items-center">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-semibold text-slate-400 shrink-0">From:</span>
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-semibold text-slate-400 shrink-0">To:</span>
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700"
-              />
-            </div>
-
-            <div>
-              {isAnyFilterActive && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={resetFilters}
-                  className="h-8 text-xs font-semibold text-[#F0944D] hover:bg-orange-50 gap-1 w-full justify-center"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Reset Filters
-                </Button>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2">
-              {canBulkDeleteDeal && selectedDealIds.length > 0 && (
-                <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
-                  <span>{selectedDealIds.length} selected</span>
-                  <button
-                    type="button"
-                    onClick={clearDealSelection}
-                    className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                </div>
-              )}
-
-              {canExportDeal && (
-                <BulkExportMenu
-                  moduleKey="deals"
-                  selectedIds={selectedDealIds}
-                  totalCount={filteredDeals.length}
-                  searchQuery={search}
+      <div className="relative z-20 p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="relative">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <Input
+                  placeholder="Search deal #, title, client, PAN, company, service..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="pl-9 text-xs bg-white/90 border-slate-200/80 h-9"
                 />
-              )}
+              </div>
 
-              {canImportDeal && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsImportOpen(true)}
-                  className="h-8 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
+              <div>
+                <select
+                  value={stageFilter}
+                  onChange={(e) => setStageFilter(e.target.value)}
+                  className="w-full h-9 rounded-md border border-slate-200 bg-white/90 px-3 text-xs text-slate-700 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/20"
                 >
-                  <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-                  Import Deals
-                </Button>
-              )}
+                  <option value="ALL">All Stages</option>
+                  <option value={DealStage.LEAD}>Lead</option>
+                  <option value={DealStage.QUALIFIED}>Qualified</option>
+                  <option value={DealStage.PROPOSAL}>Proposal</option>
+                  <option value={DealStage.NEGOTIATION}>Negotiation</option>
+                  <option value={DealStage.CLOSED_WON}>Closed Won</option>
+                  <option value={DealStage.CLOSED_LOST}>Closed Lost</option>
+                </select>
+              </div>
 
-              {canCreateDeal && (
-                <Button
-                  onClick={() => {
-                    setSelectedDeal(null);
-                    setIsFormOpen(true);
-                  }}
-                  className="h-8 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95 w-full sm:w-auto"
+              <div className="flex items-center gap-1.5">
+                <Filter className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                <select
+                  value={teamTypeFilter}
+                  onChange={(e) => setTeamTypeFilter(e.target.value)}
+                  className="w-full h-9 rounded-md border border-slate-200 bg-white/90 px-2.5 text-xs text-slate-700 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/20"
                 >
-                  <Plus className="h-3.5 w-3.5 mr-1.5" />
-                  New Deal
-                </Button>
-              )}
+                  <option value="ALL">All Team Types</option>
+                  {TEAM_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <select
+                  value={serviceFilter}
+                  onChange={(e) => setServiceFilter(e.target.value)}
+                  className="w-full h-9 rounded-md border border-slate-200 bg-white/90 px-2.5 text-xs text-slate-700 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/20"
+                >
+                  <option value="ALL">All Services</option>
+                  {uniqueServices.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Row 2: Date From, Date To, Reset & Create Button */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100 items-center">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-semibold text-slate-400 shrink-0">From:</span>
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-semibold text-slate-400 shrink-0">To:</span>
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700"
+                />
+              </div>
+
+              <div>
+                {isAnyFilterActive && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={resetFilters}
+                    className="h-8 text-xs font-semibold text-[#F0944D] hover:bg-orange-50 gap-1 w-full justify-center"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset Filters
+                  </Button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                {canBulkDeleteDeal && selectedDealIds.length > 0 && (
+                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
+                    <span>{selectedDealIds.length} selected</span>
+                    <button
+                      type="button"
+                      onClick={clearDealSelection}
+                      className="text-[10px] underline hover:text-orange-700 ml-1 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+
+                {canExportDeal && (
+                  <BulkExportMenu
+                    moduleKey="deals"
+                    selectedIds={selectedDealIds}
+                    totalCount={filteredDeals.length}
+                    searchQuery={search}
+                  />
+                )}
+
+                {canImportDeal && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsImportOpen(true)}
+                    className="h-8 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
+                  >
+                    <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+                    Import Deals
+                  </Button>
+                )}
+
+                {canCreateDeal && (
+                  <Button
+                    onClick={() => {
+                      setSelectedDeal(null);
+                      setIsFormOpen(true);
+                    }}
+                    className="h-8 text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 shadow-xs hover:opacity-95 w-full sm:w-auto"
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1.5" />
+                    New Deal
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* 4. DEALS DATA TABLE */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-600">
-              <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
-                <tr>
-                  {canBulkDeleteDeal && (
-                    <th className="py-3 px-3 w-10 text-center">
-                      <input
-                        ref={(el) => {
-                          if (el) {
-                            el.indeterminate = getDealSelectionState(filteredDeals.map((d) => d.id)).isIndeterminate;
-                          }
-                        }}
-                        type="checkbox"
-                        checked={getDealSelectionState(filteredDeals.map((d) => d.id)).isAllPageSelected}
-                        onChange={() => toggleDealAll(filteredDeals.map((d) => d.id))}
-                        className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                      />
-                    </th>
-                  )}
-                  <th className="px-4 py-3.5">Deal Number</th>
-                  <th className="px-4 py-3.5">Client & Company</th>
-                  <th className="px-4 py-3.5">BDM & Partner</th>
-                  <th className="px-4 py-3.5">Total Value</th>
-                  <th className="px-4 py-3.5">Collections Status</th>
-                  <th className="px-4 py-3.5">Stage</th>
-                  <th className="px-4 py-3.5">Accounts Status</th>
-                  <th className="px-4 py-3.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredDeals.length === 0 ? (
+          {/* 4. DEALS DATA TABLE */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
                   <tr>
-                    <td colSpan={canBulkDeleteDeal ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
-                      <Briefcase className="h-8 w-8 mx-auto mb-2 text-slate-300" />
-                      <p className="font-medium text-slate-600">No deals found</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        Convert a First Payment or create a new deal to initiate engagement.
-                      </p>
-                    </td>
+                    {canBulkDeleteDeal && (
+                      <th className="py-3 px-3 w-10 text-center">
+                        <input
+                          ref={(el) => {
+                            if (el) {
+                              el.indeterminate = getDealSelectionState(filteredDeals.map((d) => d.id)).isIndeterminate;
+                            }
+                          }}
+                          type="checkbox"
+                          checked={getDealSelectionState(filteredDeals.map((d) => d.id)).isAllPageSelected}
+                          onChange={() => toggleDealAll(filteredDeals.map((d) => d.id))}
+                          className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                        />
+                      </th>
+                    )}
+                    <th className="px-4 py-3.5">Deal Number</th>
+                    <th className="px-4 py-3.5">Client & Company</th>
+                    <th className="px-4 py-3.5">BDM & Partner</th>
+                    <th className="px-4 py-3.5">Total Value</th>
+                    <th className="px-4 py-3.5">Collections Status</th>
+                    <th className="px-4 py-3.5">Stage</th>
+                    <th className="px-4 py-3.5">Accounts Status</th>
+                    <th className="px-4 py-3.5 text-right">Actions</th>
                   </tr>
-                ) : (
-                  filteredDeals.map((d) => {
-                    const percentReceived =
-                      d.totalValue > 0
-                        ? Math.min(100, Math.round((d.amountReceived / d.totalValue) * 100))
-                        : 0;
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredDeals.length === 0 ? (
+                    <tr>
+                      <td colSpan={canBulkDeleteDeal ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
+                        <Briefcase className="h-8 w-8 mx-auto mb-2 text-slate-300" />
+                        <p className="font-medium text-slate-600">No deals found</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Convert a First Payment or create a new deal to initiate engagement.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredDeals.map((d) => {
+                      const percentReceived =
+                        d.totalValue > 0
+                          ? Math.min(100, Math.round((d.amountReceived / d.totalValue) * 100))
+                          : 0;
 
                     return (
-                      <tr key={d.id} className="hover:bg-slate-50/70 transition-colors group">
+                      <tr
+                        key={d.id}
+                        className={`transition-colors group ${
+                          highlightedDealId === d.id
+                            ? "bg-orange-50/75 ring-1 ring-inset ring-[#F0944D]/60 hover:bg-orange-50/90"
+                            : "hover:bg-slate-50/70"
+                        }`}
+                      >
                         {canBulkDeleteDeal && (
                           <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                             <input
@@ -964,219 +987,226 @@ export default function DealsView({
                           </div>
                         </td>
 
-                        {/* Client & Company */}
-                        <td className="px-4 py-3.5">
-                          <div className="flex flex-col">
-                            <span className="font-medium text-slate-900 flex items-center gap-1">
-                              <User className="h-3 w-3 text-slate-400" />
-                              {d.clientName}
-                            </span>
-                            <span className="text-[11px] text-slate-600 flex items-center gap-1 mt-0.5">
-                              <Building2 className="h-3 w-3 text-slate-400" />
-                              {d.companyName}
-                            </span>
-                            {d.panNumber && (
-                              <span className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                PAN: {d.panNumber}
+                          {/* Client & Company */}
+                          <td className="px-4 py-3.5">
+                            <div className="flex flex-col">
+                              <span className="font-medium text-slate-900 flex items-center gap-1">
+                                <User className="h-3 w-3 text-slate-400" />
+                                {d.clientName}
                               </span>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* BDM & Partner BDM */}
-                        <td className="px-4 py-3.5">
-                          <div className="flex flex-col space-y-1">
-                            <span className="font-medium text-slate-800">
-                              {d.assignedEmployeeName || "Sales TM"}
-                            </span>
-                            {d.partnerBdmName ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 w-fit">
-                                <Sparkles className="h-2.5 w-2.5" />
-                                50% Partner: {d.partnerBdmName}
+                              <span className="text-[11px] text-slate-600 flex items-center gap-1 mt-0.5">
+                                <Building2 className="h-3 w-3 text-slate-400" />
+                                {d.companyName}
                               </span>
-                            ) : (
-                              <span className="text-[10px] text-slate-400">100% Owner</span>
-                            )}
-                          </div>
-                        </td>
+                              {d.panNumber && (
+                                <span className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                  PAN: {d.panNumber}
+                                </span>
+                              )}
+                            </div>
+                          </td>
 
-                        {/* Total Value */}
-                        <td className="px-4 py-3.5 font-bold text-slate-900 text-sm">
-                          ₹{d.totalValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                        </td>
-
-                        {/* Collections Status & Progress */}
-                        <td className="px-4 py-3.5 min-w-[140px]">
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px]">
-                              <span className="text-emerald-700 font-semibold">
-                                Rec: ₹{d.amountReceived.toLocaleString("en-IN")}
+                          {/* BDM & Partner BDM */}
+                          <td className="px-4 py-3.5">
+                            <div className="flex flex-col space-y-1">
+                              <span className="font-medium text-slate-800">
+                                {d.assignedEmployeeName || "Sales TM"}
                               </span>
-                              <span className="text-amber-700 font-medium">
-                                Pend: ₹{d.amountPending.toLocaleString("en-IN")}
+                              {d.partnerBdmName ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 w-fit">
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                  50% Partner: {d.partnerBdmName}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-slate-400">100% Owner</span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Total Value */}
+                          <td className="px-4 py-3.5 font-bold text-slate-900 text-sm">
+                            ₹{d.totalValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </td>
+
+                          {/* Collections Status & Progress */}
+                          <td className="px-4 py-3.5 min-w-[140px]">
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-emerald-700 font-semibold">
+                                  Rec: ₹{d.amountReceived.toLocaleString("en-IN")}
+                                </span>
+                                <span className="text-amber-700 font-medium">
+                                  Pend: ₹{d.amountPending.toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                              <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
+                                <div
+                                  className="bg-emerald-500 h-1.5 rounded-full transition-all"
+                                  style={{ width: `${percentReceived}%` }}
+                                />
+                              </div>
+                              <span className="text-[10px] text-slate-400 block text-right">
+                                {percentReceived}% collected
                               </span>
                             </div>
-                            <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
-                              <div
-                                className="bg-emerald-500 h-1.5 rounded-full transition-all"
-                                style={{ width: `${percentReceived}%` }}
-                              />
-                            </div>
-                            <span className="text-[10px] text-slate-400 block text-right">
-                              {percentReceived}% collected
-                            </span>
-                          </div>
-                        </td>
+                          </td>
 
-                        {/* Stage */}
-                        <td className="px-4 py-3.5">
-                          <Badge variant="outline" className="text-[10px]">
-                            {d.stage.replace("_", " ")}
-                          </Badge>
-                        </td>
+                          {/* Stage */}
+                          <td className="px-4 py-3.5">
+                            <Badge variant="outline" className="text-[10px]">
+                              {d.stage.replace("_", " ")}
+                            </Badge>
+                          </td>
 
-                        {/* Accounts & Legal Status */}
-                        <td className="px-4 py-3.5">
-                          {getAccountsBadge(d.accountsStatus)}
-                          {d.internalLegalStatus && (
-                            <div className="mt-1">
-                              <Badge variant="outline" className="text-[10px] bg-sky-50 text-sky-800 border-sky-300">
-                                Legal: {d.internalLegalStatus}
-                              </Badge>
-                            </div>
-                          )}
-                        </td>
-
-                        {/* Actions */}
-                        <td className="px-4 py-3.5 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {/* BDM: Send to Accounts for Verification */}
-                            {d.accountsStatus === "DRAFT" && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={actionPendingId === d.id}
-                                onClick={() => handleSendToAccounts(d.id)}
-                                className="h-7 text-[11px] font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50 gap-1"
-                                title="Submit Deal to Accounts for Verification"
-                              >
-                                {actionPendingId === d.id ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <Send className="h-3 w-3" />
-                                )}
-                                Send to Accounts
-                              </Button>
+                          {/* Accounts & Legal Status */}
+                          <td className="px-4 py-3.5">
+                            {getAccountsBadge(d.accountsStatus)}
+                            {d.internalLegalStatus && (
+                              <div className="mt-1">
+                                <Badge variant="outline" className="text-[10px] bg-sky-50 text-sky-800 border-sky-300">
+                                  Legal: {d.internalLegalStatus}
+                                </Badge>
+                              </div>
                             )}
+                          </td>
 
-                            {/* Accounts: Verify Deal Button */}
-                            {isAccountsUser && canApproveDeal && d.accountsStatus === "PENDING_ACCOUNTS" && (
-                              <Button
-                                size="sm"
-                                disabled={actionPendingId === d.id}
-                                onClick={() => handleVerifyDeal(d.id)}
-                                className="h-7 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
-                                title="Confirm verified payments match deal"
-                              >
-                                {actionPendingId === d.id ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <ShieldCheck className="h-3 w-3" />
-                                )}
-                                Verify Deal
-                              </Button>
-                            )}
+                          {/* Actions */}
+                          <td className="px-4 py-3.5 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {/* BDM: Send to Accounts for Verification */}
+                              {d.accountsStatus === "DRAFT" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={actionPendingId === d.id}
+                                  onClick={() => handleSendToAccounts(d.id)}
+                                  className="h-7 text-[11px] font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50 gap-1"
+                                  title="Submit Deal to Accounts for Verification"
+                                >
+                                  {actionPendingId === d.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Send className="h-3 w-3" />
+                                  )}
+                                  Send to Accounts
+                                </Button>
+                              )}
 
-                            {/* Accounts: Send to Legal Button */}
-                            {isAccountsUser && (canApproveDeal || canEditDeal) && d.accountsStatus === "ACCOUNTS_VERIFIED" && (
-                              <Button
-                                size="sm"
-                                disabled={actionPendingId === d.id}
-                                onClick={() => handleSendToLegal(d.id)}
-                                className="h-7 text-[11px] font-semibold bg-sky-600 hover:bg-sky-700 text-white gap-1 shadow-xs"
-                                title="Advance Deal to Legal Department"
-                              >
-                                {actionPendingId === d.id ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <ArrowRight className="h-3 w-3" />
-                                )}
-                                Send to Legal
-                              </Button>
-                            )}
+                              {/* Accounts: Verify Deal Button */}
+                              {isAccountsUser && canApproveDeal && d.accountsStatus === "PENDING_ACCOUNTS" && (
+                                <Button
+                                  size="sm"
+                                  disabled={actionPendingId === d.id}
+                                  onClick={() => handleVerifyDeal(d.id)}
+                                  className="h-7 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
+                                  title="Confirm verified payments match deal"
+                                >
+                                  {actionPendingId === d.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <ShieldCheck className="h-3 w-3" />
+                                  )}
+                                  Verify Deal
+                                </Button>
+                              )}
 
-                            {/* Legal / Admin: Send to Operation Button */}
-                            {(isLegalUser || canManageAll) && (canApproveDeal || canEditDeal) && (d.accountsStatus === "SENT_TO_LEGAL" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
-                              <Button
-                                size="sm"
-                                disabled={actionPendingId === d.id}
-                                onClick={() => handleSendToOperation(d.id)}
-                                className="h-7 text-[11px] font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1 shadow-xs"
-                                title="Hand over Deal to Operations & Auto-Spawn Child Records"
-                              >
-                                {actionPendingId === d.id ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <GitBranch className="h-3 w-3" />
-                                )}
-                                Send to Operation
-                              </Button>
-                            )}
+                              {/* Accounts: Send to Legal Button */}
+                              {isAccountsUser && (canApproveDeal || canEditDeal) && d.accountsStatus === "ACCOUNTS_VERIFIED" && (
+                                <Button
+                                  size="sm"
+                                  disabled={actionPendingId === d.id}
+                                  onClick={() => handleSendToLegal(d.id)}
+                                  className="h-7 text-[11px] font-semibold bg-sky-600 hover:bg-sky-700 text-white gap-1 shadow-xs"
+                                  title="Advance Deal to Legal Department"
+                                >
+                                  {actionPendingId === d.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <ArrowRight className="h-3 w-3" />
+                                  )}
+                                  Send to Legal
+                                </Button>
+                              )}
 
-                            {/* View Deal Details */}
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setViewDeal(d)}
-                              className="h-7 w-7 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
-                              title="View Deal Details"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </Button>
+                              {/* Legal / Admin: Send to Operation Button */}
+                              {(isLegalUser || canManageAll) && (canApproveDeal || canEditDeal) && (d.accountsStatus === "SENT_TO_LEGAL" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
+                                <Button
+                                  size="sm"
+                                  disabled={actionPendingId === d.id}
+                                  onClick={() => handleSendToOperation(d.id)}
+                                  className="h-7 text-[11px] font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1 shadow-xs"
+                                  title="Hand over Deal to Operations & Auto-Spawn Child Records"
+                                >
+                                  {actionPendingId === d.id ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <GitBranch className="h-3 w-3" />
+                                  )}
+                                  Send to Operation
+                                </Button>
+                              )}
 
-                            {/* Edit Deal */}
-                            {canEditDeal && (
+                              {/* View Deal Details */}
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={() => {
-                                  setSelectedDeal(d);
-                                  setIsFormOpen(true);
-                                }}
-                                className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                                title="Edit Deal"
+                                onClick={() => setViewDeal(d)}
+                                className="h-7 w-7 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
+                                title="View Deal Details"
                               >
-                                <Edit2 className="h-3.5 w-3.5" />
+                                <Eye className="h-3.5 w-3.5" />
                               </Button>
-                            )}
 
-                            {/* Delete Deal */}
-                            {canDeleteDeal && (canManageAll || d.accountsStatus === "DRAFT") && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setDeleteTarget(d)}
-                                className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
-                                title="Delete Deal"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                              {/* Edit Deal */}
+                              {canEditDeal && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => {
+                                    setSelectedDeal(d);
+                                    setIsFormOpen(true);
+                                  }}
+                                  className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                                  title="Edit Deal"
+                                >
+                                  <Edit2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+
+                              {/* Delete Deal */}
+                              {canDeleteDeal && (canManageAll || d.accountsStatus === "DRAFT") && (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => setDeleteTarget(d)}
+                                  className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                                  title="Delete Deal"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
 
         {/* 5. MODALS */}
         <DealDetailModal
           open={Boolean(viewDeal)}
-          onOpenChange={(open) => !open && setViewDeal(null)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setViewDeal(null);
+              if (searchParams.get("dealId")) {
+                router.replace("/crm/deals", { scroll: false });
+              }
+            }
+          }}
           deal={viewDeal}
           onEdit={() => {
             if (viewDeal && canEditDeal) {
@@ -1188,58 +1218,58 @@ export default function DealsView({
           isSalesUser={isSalesUser}
         />
 
-        <DealFormModal
-          open={isFormOpen}
-          onOpenChange={handleCloseModal}
-          deal={selectedDeal}
-          masterData={masterData}
-          onSubmit={handleDealSubmit}
-          onSendToAccounts={handleSendToAccounts}
-          onSendToOperation={handleSendToOperation}
-          isSubmitting={isSubmitting}
-          isSalesUser={isSalesUser}
-          isLegalUser={isLegalUser}
-          canManageAll={canManageAll}
-        />
-
-        <ConfirmationModal
-          open={Boolean(deleteTarget)}
-          onOpenChange={(open) => !open && setDeleteTarget(null)}
-          title="Delete Commercial Deal"
-          description={`Are you sure you want to delete deal ${deleteTarget?.dealNumber} (${deleteTarget?.title})? This cannot be undone.`}
-          confirmLabel="Delete Deal"
-          isDestructive={true}
-          onConfirm={handleDeleteConfirm}
-          isPending={isDeleting}
-        />
-
-        {/* Bulk Import Wizard Modal */}
-        {canImportDeal && (
-          <BulkImportWizard
-            open={isImportOpen}
-            onOpenChange={setIsImportOpen}
-            moduleKey="deals"
-            onSuccess={() => window.location.reload()}
+          <DealFormModal
+            open={isFormOpen}
+            onOpenChange={handleCloseModal}
+            deal={selectedDeal}
+            masterData={masterData}
+            onSubmit={handleDealSubmit}
+            onSendToAccounts={handleSendToAccounts}
+            onSendToOperation={handleSendToOperation}
+            isSubmitting={isSubmitting}
+            isSalesUser={isSalesUser}
+            isLegalUser={isLegalUser}
+            canManageAll={canManageAll}
           />
-        )}
 
-        <SuperAdminBulkActionBar
-          isSuperAdmin={canBulkDeleteDeal}
-          selectedCount={selectedDealIds.length}
-          moduleName="Deals"
-          onClear={clearDealSelection}
-          isDeleting={isBulkDeleting}
-          onConfirmDelete={() =>
-            runDealBulkDelete({
-              moduleKey: "deals",
-              onDeleted: (deletedIds) => {
-                setDeals((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
-                router.refresh();
-              },
-            })
-          }
-        />
-      </div>
+          <ConfirmationModal
+            open={Boolean(deleteTarget)}
+            onOpenChange={(open) => !open && setDeleteTarget(null)}
+            title="Delete Commercial Deal"
+            description={`Are you sure you want to delete deal ${deleteTarget?.dealNumber} (${deleteTarget?.title})? This cannot be undone.`}
+            confirmLabel="Delete Deal"
+            isDestructive={true}
+            onConfirm={handleDeleteConfirm}
+            isPending={isDeleting}
+          />
+
+          {/* Bulk Import Wizard Modal */}
+          {canImportDeal && (
+            <BulkImportWizard
+              open={isImportOpen}
+              onOpenChange={setIsImportOpen}
+              moduleKey="deals"
+              onSuccess={() => window.location.reload()}
+            />
+          )}
+
+          <SuperAdminBulkActionBar
+            isSuperAdmin={canBulkDeleteDeal}
+            selectedCount={selectedDealIds.length}
+            moduleName="Deals"
+            onClear={clearDealSelection}
+            isDeleting={isBulkDeleting}
+            onConfirmDelete={() =>
+              runDealBulkDelete({
+                moduleKey: "deals",
+                onDeleted: (deletedIds) => {
+                  setDeals((prev) => prev.filter((item) => !deletedIds.includes(item.id)));
+                  router.refresh();
+                },
+              })
+            }
+          />
+        </div>
     </PermissionGuard>
   );
 }

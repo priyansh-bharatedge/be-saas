@@ -740,7 +740,7 @@ export default function QuotationFormModal({
                 <div className="rounded-lg bg-amber-50/70 border border-amber-200/60 p-2.5 text-[11px] text-amber-800 flex items-start gap-2">
                   <Sparkles className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
                   <span>
-                    Saving automatically generates a BharatEdge-formatted PDF quote with official bank account remittance details and uploads it to Cloudflare R2 storage.
+                    Saving automatically generates a BharatEdge-formatted PDF quote and uploads it to Cloudflare R2 storage.
                   </span>
                 </div>
               </div>

@@ -1073,64 +1073,10 @@ export async function generateQuotationPdf(data: QuotationPdfData): Promise<Buff
     borderWidth: 1,
   });
 
-  curY -= 16;
+  curY -= 18;
 
   // =========================================================================
-  // 4. OFFICIAL BANK PAYMENT INSTRUCTIONS CARD (Matching Soft-Peach Theme)
-  // =========================================================================
-  const bankCardH = 58;
-  if (curY - bankCardH < 135) {
-    curY = addNewPage();
-  }
-
-  drawRoundedRect(page, {
-    x: CONTENT_X,
-    y: curY - bankCardH,
-    width: CONTENT_W,
-    height: bankCardH,
-    radii: [6, 6, 6, 6],
-    fillColor: COLOR_CREAM_FILL,
-    borderColor: COLOR_PEACH_ACCENT,
-    borderWidth: 0.8,
-  });
-
-  safeDrawText(page, "OFFICIAL BANK PAYMENT INSTRUCTIONS", {
-    x: CONTENT_X + 12,
-    y: curY - 14,
-    size: 8,
-    font: fontBold,
-    color: COLOR_ORANGE_DARK,
-  });
-  safeDrawText(page, "A/C Name: BSPL", {
-    x: CONTENT_X + 12,
-    y: curY - 26,
-    size: 8.2,
-    font: fontBold,
-    color: COLOR_SLATE_DARK,
-  });
-  safeDrawText(
-    page,
-    "Bank: HDFC Bank Ltd  |  A/C No: 50100000000001  |  IFSC Code: HDFC0000006  |  Branch: Bodakdev, Ahmedabad",
-    {
-      x: CONTENT_X + 12,
-      y: curY - 38,
-      size: 7.8,
-      font,
-      color: COLOR_SLATE_BODY,
-    }
-  );
-  safeDrawText(page, "Alternate Entity: BSAPL", {
-    x: CONTENT_X + 12,
-    y: curY - 49,
-    size: 7.6,
-    font,
-    color: COLOR_SLATE_MUTED,
-  });
-
-  curY -= bankCardH + 18;
-
-  // =========================================================================
-  // 5. BULLETED TERMS AND CONDITIONS (Properly Wrapped — Zero Clipping)
+  // 4. BULLETED TERMS AND CONDITIONS (Properly Wrapped — Zero Clipping)
   // =========================================================================
   if (curY < 150) {
     curY = addNewPage();

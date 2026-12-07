@@ -51,6 +51,7 @@ export const PERMISSION_CATALOG: PermissionCatalogModule[] = [
   { product: "HRMS", moduleKey: "dashboard", label: "HRMS Overview", description: "Workforce summary or personal employee hub.", href: "/hrms" },
   { product: "HRMS", moduleKey: "employees", label: "Employee Directory", description: "Workforce profiles, onboarding, and directory export.", href: "/hrms/directory" },
   { product: "HRMS", moduleKey: "attendance", label: "Attendance & Shifts", description: "Clock-in/out geofence logs and attendance reports.", href: "/hrms/attendance" },
+  { product: "HRMS", moduleKey: "shifts", label: "Shifts & Rosters", description: "Office shift schedules, IST clock-in rules, and employee shift assignments.", href: "/hrms/shifts" },
   {
     product: "HRMS",
     moduleKey: "geo_location_exempt",
@@ -400,7 +401,7 @@ export function getDefaultModulePermission(
           dataScope: PermissionDataScope.OWN,
         };
       }
-      if (["payroll", "policies", "calendar"].includes(moduleKey)) {
+      if (["payroll", "policies", "calendar", "shifts"].includes(moduleKey)) {
         return { ...VIEW_ONLY_OWN };
       }
       return { ...SELF_SERVICE_WRITE };
@@ -450,7 +451,7 @@ export function getDefaultModulePermission(
             dataScope: PermissionDataScope.OWN,
           };
         }
-        if (moduleKey === "employees" || ["payroll", "policies", "calendar", "performance", "social_wall", "surveys"].includes(moduleKey)) {
+        if (moduleKey === "employees" || ["payroll", "policies", "calendar", "shifts", "performance", "social_wall", "surveys"].includes(moduleKey)) {
           return {
             ...VIEW_ONLY_OWN,
             canCreate: moduleKey === "social_wall" || moduleKey === "surveys",
@@ -537,7 +538,7 @@ export function getDefaultModulePermission(
           dataScope: PermissionDataScope.OWN,
         };
       }
-      if (["payroll", "policies", "calendar"].includes(moduleKey)) {
+      if (["payroll", "policies", "calendar", "shifts"].includes(moduleKey)) {
         return { ...VIEW_ONLY_OWN };
       }
       return { ...SELF_SERVICE_WRITE };
@@ -585,7 +586,7 @@ export function getDefaultModulePermission(
             dataScope: PermissionDataScope.OWN,
           };
         }
-        if (moduleKey === "employees" || ["payroll", "policies", "calendar", "performance", "social_wall", "surveys"].includes(moduleKey)) {
+        if (moduleKey === "employees" || ["payroll", "policies", "calendar", "shifts", "performance", "social_wall", "surveys"].includes(moduleKey)) {
           return {
             ...VIEW_ONLY_OWN,
             canCreate: moduleKey === "social_wall" || moduleKey === "surveys",
@@ -672,7 +673,7 @@ export function getDefaultModulePermission(
           dataScope: PermissionDataScope.OWN,
         };
       }
-      if (["payroll", "policies", "calendar"].includes(moduleKey)) {
+      if (["payroll", "policies", "calendar", "shifts"].includes(moduleKey)) {
         return { ...VIEW_ONLY_OWN };
       }
       return { ...SELF_SERVICE_WRITE };
@@ -719,7 +720,7 @@ export function getDefaultModulePermission(
           dataScope: PermissionDataScope.OWN,
         };
       }
-      if (moduleKey === "employees" || ["payroll", "policies", "calendar", "performance", "social_wall", "surveys"].includes(moduleKey)) {
+      if (moduleKey === "employees" || ["payroll", "policies", "calendar", "shifts", "performance", "social_wall", "surveys"].includes(moduleKey)) {
         return {
           ...VIEW_ONLY_OWN,
           canCreate: moduleKey === "social_wall" || moduleKey === "surveys",
@@ -777,7 +778,7 @@ export function getDefaultModulePermission(
       // Can view own card & update own personal phone/address via self-service
       return { ...VIEW_ONLY_OWN };
     }
-    if (["payroll", "policies", "calendar", "performance", "social_wall", "surveys"].includes(moduleKey)) {
+    if (["payroll", "policies", "calendar", "shifts", "performance", "social_wall", "surveys"].includes(moduleKey)) {
       return {
         ...VIEW_ONLY_OWN,
         canCreate: moduleKey === "social_wall" || moduleKey === "surveys",

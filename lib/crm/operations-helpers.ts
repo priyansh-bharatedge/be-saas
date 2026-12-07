@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import type { AuthUser } from "@/lib/auth/session";
 import { normalizeTeamType, SerializedOperation } from "@/lib/validations/operation";
+import { normalizePaymentScreenshots } from "@/lib/validations/payment";
 
 export const OPERATION_FULL_INCLUDE = {
   deal: {
@@ -15,6 +16,8 @@ export const OPERATION_FULL_INCLUDE = {
       bookingDate: true,
       totalValue: true,
       value: true,
+      paymentScreenshotUrl: true,
+      paymentScreenshotUrls: true,
       createdAt: true,
     },
   },
@@ -40,6 +43,7 @@ export interface OperationRbacFlags {
   isOperationTl: boolean;
   canReadAll: boolean;
   canManageAll: boolean;
+  canAssignStaff: boolean;
 }
 
 export function getOperationRbacFlags(user: AuthUser): OperationRbacFlags {
@@ -54,8 +58,14 @@ export function getOperationRbacFlags(user: AuthUser): OperationRbacFlags {
   const isOperationHod =
     (userDept.includes("operation") && user.systemRole === "HOD") || isSuperAdmin;
   const isOperationTl =
-    userDept.includes("operation") &&
-    (user.systemRole === "TEAM_LEADER" || user.systemRole === "HOD");
+    (userDept.includes("operation") &&
+      (user.systemRole === "TEAM_LEADER" || user.systemRole === "HOD")) ||
+    user.systemRole === "TEAM_LEADER";
+  const canAssignStaff =
+    isSuperAdmin ||
+    isOperationHod ||
+    (userDept.includes("operation") && user.systemRole !== "TEAM_MEMBER") ||
+    user.systemRole === "TEAM_LEADER";
 
   return {
     userId: user.id,
@@ -67,6 +77,7 @@ export function getOperationRbacFlags(user: AuthUser): OperationRbacFlags {
     isOperationTl,
     canReadAll: isSuperAdmin || isOperationHod || isQualityUser || isLegalUser,
     canManageAll: isSuperAdmin || isOperationHod,
+    canAssignStaff,
   };
 }
 
@@ -138,7 +149,10 @@ export function extractEmployeeIdsFromWorkflow(
     for (const key of Object.keys(obj)) {
       const val = obj[key];
       if (
-        (key === "employeeId" || key === "assignedEmployeeId" || key === "nameEmployeeId") &&
+        (key === "employeeId" ||
+          key === "assigneeId" ||
+          key === "assignedEmployeeId" ||
+          key === "nameEmployeeId") &&
         typeof val === "string" &&
         val.trim()
       ) {
@@ -173,6 +187,10 @@ export function serializeOperationRecord(r: OperationWithRelations): SerializedO
       ? r.deal.bookingDate.toISOString().split("T")[0]
       : r.deal.createdAt.toISOString().split("T")[0],
     dealValue: dealVal,
+    dealPaymentScreenshotUrls: normalizePaymentScreenshots(
+      r.deal.paymentScreenshotUrls,
+      r.deal.paymentScreenshotUrl
+    ),
 
     dealServiceId: r.dealServiceId,
     serviceId: r.serviceId,

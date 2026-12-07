@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -42,7 +42,8 @@ import {
   OperationMasterData,
   STANDARD_STATUSES,
   RESUBMISSION_STATUSES,
-  OPERATION_STAGES,
+  TEAM_TYPES,
+  getStagesForTeamType,
   normalizeTeamType,
   FileAttachment,
 } from "@/lib/validations/operation";
@@ -88,14 +89,13 @@ export default function OperationFormModal({
   } = useForm<OperationFormData>({
     resolver: zodResolver(operationFormSchema) as any,
     defaultValues: {
+      teamType: "Incorporation",
       assignedTlId: "",
       assignedTmId: "",
       caCs1Id: "",
       caCs2Id: "",
-      internalStage: "Doc Collection",
+      internalStage: "Document pending from client",
       status: "In-process",
-      dueDate: "",
-      completionDate: "",
       projectAssignDate: "",
       applicationId: "",
       applicationPassword: "",
@@ -106,10 +106,60 @@ export default function OperationFormModal({
   });
 
   const workflowData = watch("workflowData") || {};
-  const teamType = normalizeTeamType(operation?.teamType);
+  const teamType = normalizeTeamType(watch("teamType") || operation?.teamType);
+  const currentInternalStage = watch("internalStage") || "";
+  const dependentStageOptions = getStagesForTeamType(teamType);
+  const stageSelectOptions =
+    currentInternalStage && !dependentStageOptions.includes(currentInternalStage)
+      ? [currentInternalStage, ...dependentStageOptions]
+      : dependentStageOptions;
+
+  const tlOptions = useMemo(() => {
+    const base = masterData.teamLeaders.map((tl) => ({
+      id: tl.id,
+      name: tl.name,
+      department: tl.department,
+      designation: "Team Leader",
+    }));
+    const existingId = watch("assignedTlId");
+    if (existingId && !base.some((e) => e.id === existingId)) {
+      const match = masterData.allEmployees.find((e) => e.id === existingId);
+      if (match) base.unshift(match);
+    }
+    return base.length > 0 ? base : masterData.allEmployees;
+  }, [masterData.teamLeaders, masterData.allEmployees, watch("assignedTlId")]);
+
+  const tmOptions = useMemo(() => {
+    const base = masterData.teamMembers.map((tm) => ({
+      id: tm.id,
+      name: tm.name,
+      department: tm.department,
+      designation: "Team Member",
+    }));
+    const existingId = watch("assignedTmId");
+    if (existingId && !base.some((e) => e.id === existingId)) {
+      const match = masterData.allEmployees.find((e) => e.id === existingId);
+      if (match) base.unshift(match);
+    }
+    return base.length > 0 ? base : masterData.allEmployees;
+  }, [masterData.teamMembers, masterData.allEmployees, watch("assignedTmId")]);
+
   const companyType =
     workflowData.companyType || operation?.companyType || "PVT LTD";
   const afterAllocation = workflowData.afterAllocation || "No";
+
+  const handleTeamTypeChange = (nextTeamType: string) => {
+    const normalized = normalizeTeamType(nextTeamType);
+    setValue("teamType", normalized, { shouldDirty: true, shouldTouch: true });
+    const nextStages = getStagesForTeamType(normalized);
+    const currStage = watch("internalStage") || "";
+    if (!nextStages.includes(currStage)) {
+      setValue("internalStage", nextStages[0] || "Document pending from client", {
+        shouldDirty: true,
+        shouldTouch: true,
+      });
+    }
+  };
 
   // Toggle Accordion section
   const toggleSection = (id: string) => {
@@ -118,7 +168,11 @@ export default function OperationFormModal({
 
   const setWorkflowField = (path: string, val: any) => {
     const keys = path.split(".");
-    const current = { ...(watch("workflowData") || {}) };
+    const base = watch("workflowData") || {};
+    const current =
+      typeof structuredClone === "function"
+        ? structuredClone(base)
+        : JSON.parse(JSON.stringify(base));
     let temp: any = current;
 
     for (let i = 0; i < keys.length - 1; i++) {
@@ -128,8 +182,14 @@ export default function OperationFormModal({
       temp = temp[keys[i]];
     }
 
-    temp[keys[keys.length - 1]] = val;
-    setValue("workflowData", current, { shouldDirty: true });
+    const leaf = keys[keys.length - 1];
+    temp[leaf] = val;
+    if (keys.length >= 2 && (leaf === "employeeId" || leaf === "assigneeId")) {
+      temp.employeeId = val;
+      temp.assigneeId = val;
+    }
+
+    setValue("workflowData", current, { shouldDirty: true, shouldTouch: true });
   };
 
   const getWorkflowVal = (path: string, fallback: any = ""): any => {
@@ -142,22 +202,26 @@ export default function OperationFormModal({
     return temp !== undefined && temp !== null ? temp : fallback;
   };
 
+  const getStepAssigneeVal = (prefix: string): string => {
+    const a = getWorkflowVal(`${prefix}.assigneeId`, "");
+    if (a) return String(a);
+    const e = getWorkflowVal(`${prefix}.employeeId`, "");
+    return e ? String(e) : "";
+  };
+
   // Populate form on open/operation change
   useEffect(() => {
     if (operation && open) {
+      const normalizedTeam = normalizeTeamType(operation.teamType);
+      const validStages = getStagesForTeamType(normalizedTeam);
       reset({
+        teamType: normalizedTeam,
         assignedTlId: operation.assignedTlId || "",
         assignedTmId: operation.assignedTmId || "",
         caCs1Id: operation.caCs1Id || "",
         caCs2Id: operation.caCs2Id || "",
-        internalStage: operation.internalStage || "Doc Collection",
+        internalStage: operation.internalStage || validStages[0] || "Document pending from client",
         status: operation.status || "In-process",
-        dueDate: operation.dueDate
-          ? new Date(operation.dueDate).toISOString().split("T")[0]
-          : "",
-        completionDate: operation.completionDate
-          ? new Date(operation.completionDate).toISOString().split("T")[0]
-          : "",
         projectAssignDate: operation.projectAssignDate
           ? new Date(operation.projectAssignDate).toISOString().split("T")[0]
           : "",
@@ -419,35 +483,36 @@ export default function OperationFormModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-              {/* Stage Dropdown */}
+              {/* Team Type (Dependent parent selector) */}
               <div>
                 <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                  Overall Stage Dropdown
+                  Team Type
                 </label>
                 <select
-                  {...register("internalStage")}
+                  value={teamType}
+                  onChange={(e) => handleTeamTypeChange(e.target.value)}
                   className="w-full h-8 px-2 rounded-lg border border-slate-200 text-xs bg-white text-slate-900 focus:outline-none focus:border-[#588594]"
                 >
-                  {OPERATION_STAGES.map((stg) => (
-                    <option key={stg} value={stg}>
-                      {stg}
+                  {TEAM_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* Status */}
+              {/* Dependent Operation Stages Dropdown */}
               <div>
                 <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                  Execution Status
+                  Operation Stages
                 </label>
                 <select
-                  {...register("status")}
+                  {...register("internalStage")}
                   className="w-full h-8 px-2 rounded-lg border border-slate-200 text-xs bg-white text-slate-900 focus:outline-none focus:border-[#588594]"
                 >
-                  {STANDARD_STATUSES.map((st) => (
-                    <option key={st} value={st}>
-                      {st}
+                  {stageSelectOptions.map((stg) => (
+                    <option key={stg} value={stg}>
+                      {stg}
                     </option>
                   ))}
                 </select>
@@ -458,13 +523,8 @@ export default function OperationFormModal({
                 <EmployeeSelector
                   label="Team Leader (TL)"
                   value={watch("assignedTlId")}
-                  onChange={(id) => setValue("assignedTlId", id, { shouldDirty: true })}
-                  employees={masterData.teamLeaders.map((tl) => ({
-                    id: tl.id,
-                    name: tl.name,
-                    department: tl.department,
-                    designation: "Team Leader",
-                  }))}
+                  onChange={(id) => setValue("assignedTlId", id, { shouldDirty: true, shouldTouch: true })}
+                  employees={tlOptions}
                   placeholder="Select Team Leader"
                 />
               </div>
@@ -474,13 +534,8 @@ export default function OperationFormModal({
                 <EmployeeSelector
                   label="Team Member (TM)"
                   value={watch("assignedTmId")}
-                  onChange={(id) => setValue("assignedTmId", id, { shouldDirty: true })}
-                  employees={masterData.teamMembers.map((tm) => ({
-                    id: tm.id,
-                    name: tm.name,
-                    department: tm.department,
-                    designation: "Team Member",
-                  }))}
+                  onChange={(id) => setValue("assignedTmId", id, { shouldDirty: true, shouldTouch: true })}
+                  employees={tmOptions}
                   placeholder="Select Team Member"
                 />
               </div>
@@ -492,7 +547,7 @@ export default function OperationFormModal({
                     <EmployeeSelector
                       label="CA / CS 1 (Chartered / Company Secretary)"
                       value={watch("caCs1Id")}
-                      onChange={(id) => setValue("caCs1Id", id, { shouldDirty: true })}
+                      onChange={(id) => setValue("caCs1Id", id, { shouldDirty: true, shouldTouch: true })}
                       employees={masterData.caCsList}
                       placeholder="Select CA / CS 1"
                     />
@@ -502,33 +557,13 @@ export default function OperationFormModal({
                     <EmployeeSelector
                       label="CA / CS 2 (Second Reviewer)"
                       value={watch("caCs2Id")}
-                      onChange={(id) => setValue("caCs2Id", id, { shouldDirty: true })}
+                      onChange={(id) => setValue("caCs2Id", id, { shouldDirty: true, shouldTouch: true })}
                       employees={masterData.caCsList}
                       placeholder="Select CA / CS 2"
                     />
                   </div>
                 </>
               )}
-
-              {/* Due Date */}
-              <div>
-                <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                  Target Due Date
-                </label>
-                <Input type="date" {...register("dueDate")} className="h-8 text-xs bg-white" />
-              </div>
-
-              {/* Completion Date */}
-              <div>
-                <label className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  Completion Date
-                </label>
-                <Input
-                  type="date"
-                  {...register("completionDate")}
-                  className="h-8 text-xs bg-white dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"
-                />
-              </div>
             </div>
 
             {/* Project Assignment & Incubator Credentials Row */}
@@ -629,7 +664,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <EmployeeSelector
                         label="Assignee (Name)"
-                        value={getWorkflowVal("docCollection.employeeId")}
+                        value={getStepAssigneeVal("docCollection")}
                         onChange={(id) => setWorkflowField("docCollection.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -694,7 +729,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                       <EmployeeSelector
                         label="Assignee (Name)"
-                        value={getWorkflowVal("nameApplication.employeeId")}
+                        value={getStepAssigneeVal("nameApplication")}
                         onChange={(id) => setWorkflowField("nameApplication.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -813,12 +848,12 @@ export default function OperationFormModal({
                               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
                                 <EmployeeSelector
                                   label="Assignee"
-                                  value={resub.employeeId}
+                                  value={resub.assigneeId || resub.employeeId || ""}
                                   onChange={(id) => {
                                     const existing = [
                                       ...getWorkflowVal("nameApplication.resubmissions", []),
                                     ];
-                                    existing[rIdx].employeeId = id;
+                                    existing[rIdx] = { ...existing[rIdx], employeeId: id, assigneeId: id };
                                     setWorkflowField("nameApplication.resubmissions", existing);
                                   }}
                                   employees={masterData.allEmployees}
@@ -900,7 +935,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <EmployeeSelector
                         label="Assignee (Name)"
-                        value={getWorkflowVal("dscCreation.employeeId")}
+                        value={getStepAssigneeVal("dscCreation")}
                         onChange={(id) => setWorkflowField("dscCreation.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -948,7 +983,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <EmployeeSelector
                         label="Assignee (Name)"
-                        value={getWorkflowVal("finalFiling.employeeId")}
+                        value={getStepAssigneeVal("finalFiling")}
                         onChange={(id) => setWorkflowField("finalFiling.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -1049,12 +1084,12 @@ export default function OperationFormModal({
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                                 <EmployeeSelector
                                   label="Assignee"
-                                  value={resub.employeeId}
+                                  value={resub.assigneeId || resub.employeeId || ""}
                                   onChange={(id) => {
                                     const existing = [
                                       ...getWorkflowVal("finalFiling.resubmissions", []),
                                     ];
-                                    existing[rIdx].employeeId = id;
+                                    existing[rIdx] = { ...existing[rIdx], employeeId: id, assigneeId: id };
                                     setWorkflowField("finalFiling.resubmissions", existing);
                                   }}
                                   employees={masterData.allEmployees}
@@ -1146,7 +1181,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("boardResolution.employeeId")}
+                              value={getStepAssigneeVal("boardResolution")}
                               onChange={(id) => setWorkflowField("boardResolution.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -1188,7 +1223,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("shareCertificate.employeeId")}
+                              value={getStepAssigneeVal("shareCertificate")}
                               onChange={(id) => setWorkflowField("shareCertificate.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -1230,7 +1265,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("msmeCertificate.employeeId")}
+                              value={getStepAssigneeVal("msmeCertificate")}
                               onChange={(id) => setWorkflowField("msmeCertificate.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -1272,7 +1307,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("adt1.employeeId")}
+                              value={getStepAssigneeVal("adt1")}
                               onChange={(id) => setWorkflowField("adt1.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -1323,7 +1358,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("inc20a.employeeId")}
+                              value={getStepAssigneeVal("inc20a")}
                               onChange={(id) => setWorkflowField("inc20a.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -1370,7 +1405,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("llpAgreement.employeeId")}
+                              value={getStepAssigneeVal("llpAgreement")}
                               onChange={(id) => setWorkflowField("llpAgreement.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -1412,7 +1447,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("msmeCertificate.employeeId")}
+                              value={getStepAssigneeVal("msmeCertificate")}
                               onChange={(id) => setWorkflowField("msmeCertificate.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -1454,7 +1489,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("form3.employeeId")}
+                              value={getStepAssigneeVal("form3")}
                               onChange={(id) => setWorkflowField("form3.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -1517,7 +1552,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("docCollection.employeeId")}
+                    value={getStepAssigneeVal("docCollection")}
                     onChange={(id) => setWorkflowField("docCollection.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -1570,7 +1605,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("directorItr.employeeId")}
+                    value={getStepAssigneeVal("directorItr")}
                     onChange={(id) => setWorkflowField("directorItr.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -1634,7 +1669,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("accounting.employeeId")}
+                    value={getStepAssigneeVal("accounting")}
                     onChange={(id) => setWorkflowField("accounting.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -1687,7 +1722,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("audit.employeeId")}
+                    value={getStepAssigneeVal("audit")}
                     onChange={(id) => setWorkflowField("audit.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -1741,7 +1776,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("companyItr.employeeId")}
+                    value={getStepAssigneeVal("companyItr")}
                     onChange={(id) => setWorkflowField("companyItr.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -1797,7 +1832,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <EmployeeSelector
                         label="Assignee"
-                        value={getWorkflowVal("dpt3.employeeId")}
+                        value={getStepAssigneeVal("dpt3")}
                         onChange={(id) => setWorkflowField("dpt3.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -1839,7 +1874,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <EmployeeSelector
                         label="Assignee"
-                        value={getWorkflowVal("aoc4.employeeId")}
+                        value={getStepAssigneeVal("aoc4")}
                         onChange={(id) => setWorkflowField("aoc4.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -1881,7 +1916,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <EmployeeSelector
                         label="Assignee"
-                        value={getWorkflowVal("mgt7.employeeId")}
+                        value={getStepAssigneeVal("mgt7")}
                         onChange={(id) => setWorkflowField("mgt7.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -1928,7 +1963,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <EmployeeSelector
                         label="Assignee"
-                        value={getWorkflowVal("form11.employeeId")}
+                        value={getStepAssigneeVal("form11")}
                         onChange={(id) => setWorkflowField("form11.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -1970,7 +2005,7 @@ export default function OperationFormModal({
                     <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                       <EmployeeSelector
                         label="Assignee"
-                        value={getWorkflowVal("form8.employeeId")}
+                        value={getStepAssigneeVal("form8")}
                         onChange={(id) => setWorkflowField("form8.employeeId", id)}
                         employees={masterData.allEmployees}
                       />
@@ -2052,7 +2087,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("adt1.employeeId")}
+                              value={getStepAssigneeVal("adt1")}
                               onChange={(id) => setWorkflowField("adt1.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -2101,7 +2136,7 @@ export default function OperationFormModal({
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <EmployeeSelector
                               label="Assignee"
-                              value={getWorkflowVal("inc20a.employeeId")}
+                              value={getStepAssigneeVal("inc20a")}
                               onChange={(id) => setWorkflowField("inc20a.employeeId", id)}
                               employees={masterData.allEmployees}
                             />
@@ -2143,7 +2178,7 @@ export default function OperationFormModal({
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           <EmployeeSelector
                             label="Assignee"
-                            value={getWorkflowVal("form3.employeeId")}
+                            value={getStepAssigneeVal("form3")}
                             onChange={(id) => setWorkflowField("form3.employeeId", id)}
                             employees={masterData.allEmployees}
                           />
@@ -2200,7 +2235,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("dprPitchDeck.employeeId")}
+                    value={getStepAssigneeVal("dprPitchDeck")}
                     onChange={(id) => setWorkflowField("dprPitchDeck.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -2242,7 +2277,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("finance.employeeId")}
+                    value={getStepAssigneeVal("finance")}
                     onChange={(id) => setWorkflowField("finance.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -2284,7 +2319,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("applicationSubmission.employeeId")}
+                    value={getStepAssigneeVal("applicationSubmission")}
                     onChange={(id) => setWorkflowField("applicationSubmission.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -2389,7 +2424,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("docCollectionDsc.employeeId")}
+                    value={getStepAssigneeVal("docCollectionDsc")}
                     onChange={(id) => setWorkflowField("docCollectionDsc.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -2431,7 +2466,7 @@ export default function OperationFormModal({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("finalApplication.employeeId")}
+                    value={getStepAssigneeVal("finalApplication")}
                     onChange={(id) => setWorkflowField("finalApplication.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -2497,7 +2532,7 @@ export default function OperationFormModal({
                   </div>
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("serviceScope.employeeId")}
+                    value={getStepAssigneeVal("serviceScope")}
                     onChange={(id) => setWorkflowField("serviceScope.employeeId", id)}
                     employees={masterData.allEmployees}
                   />
@@ -2570,7 +2605,7 @@ export default function OperationFormModal({
                   </div>
                   <EmployeeSelector
                     label="Assignee"
-                    value={getWorkflowVal("executionTracker.employeeId")}
+                    value={getStepAssigneeVal("executionTracker")}
                     onChange={(id) => setWorkflowField("executionTracker.employeeId", id)}
                     employees={masterData.allEmployees}
                   />

@@ -16,6 +16,10 @@ import {
   normalizeTeamType,
   parseOptionalOperationDate,
   coerceEmptyToNull,
+  OperationsViewConfig,
+  operationsViewConfigSchema,
+  normalizeOperationsViewConfig,
+  DEFAULT_OPERATIONS_VIEW_CONFIG,
 } from "@/lib/validations/operation";
 import {
   OPERATION_FULL_INCLUDE,
@@ -59,27 +63,26 @@ export async function getOperationsAction(params: {
     isQualityUser: boolean;
     isLegalUser: boolean;
     canManageAll: boolean;
+    canAssignStaff: boolean;
   }>
 > {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const scope = await getCrmUserScope(user, "operations");
+    await getCrmUserScope(user, "operations");
     const perm = await requireDashboardAccess(user, "operations_handover");
     if (!perm.allowed) return { success: false, error: perm.error };
-    const userDept = (user.department || "").toLowerCase().trim();
-    const isSuperAdmin =
-      user.role === "Admin" ||
-      user.systemRole === "SUPER_ADMIN" ||
-      user.systemRole === "ADMIN";
-    const isQualityUser = userDept === "quality" || isSuperAdmin;
-    const isLegalUser = userDept === "legal" || isSuperAdmin;
-    const isOperationHod =
-      (userDept.includes("operation") && user.systemRole === "HOD") || isSuperAdmin;
-    const isOperationTl =
-      userDept.includes("operation") &&
-      (user.systemRole === "TEAM_LEADER" || user.systemRole === "HOD");
+    const flags = getOperationRbacFlags(user);
+    const {
+      isSuperAdmin,
+      isQualityUser,
+      isLegalUser,
+      isOperationHod,
+      isOperationTl,
+      canManageAll,
+      canAssignStaff,
+    } = flags;
 
     const {
       tab = "ALL",
@@ -204,7 +207,8 @@ export async function getOperationsAction(params: {
         isOperationTl,
         isQualityUser,
         isLegalUser,
-        canManageAll: isSuperAdmin || isOperationHod,
+        canManageAll,
+        canAssignStaff,
       },
     };
   } catch (error: any) {
@@ -343,19 +347,29 @@ export async function autoSpawnDealOperationsAction(
 }
 
 /**
- * HOD / TL Action: Assigns TL, TM, and CA/CS 1 & 2 to an operation child record.
- * Automatically sends notifications and updates assignedEmployeeIds.
+ * Inline & Modal Assignment Action: Partial update for TL, TM, or CA/CS 1 & 2.
+ * Preserves unspecified assignees, checks RBAC, recomputes assignedEmployeeIds, and notifies newly assigned staff.
  */
-export async function updateOperationAssignmentAction(
+export async function assignOperationStaffAction(
   operationId: string,
-  assignedTlId?: string,
-  assignedTmId?: string,
-  caCs1Id?: string,
-  caCs2Id?: string
-): Promise<ActionResult> {
+  patch: {
+    assignedTlId?: string | null;
+    assignedTmId?: string | null;
+    caCs1Id?: string | null;
+    caCs2Id?: string | null;
+  }
+): Promise<ActionResult<{ assignedEmployeeIds: string[] }>> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
+
+    const flags = getOperationRbacFlags(user);
+    if (!flags.canAssignStaff) {
+      return {
+        success: false,
+        error: "Forbidden: Only Super Admin or Operations HOD / TL can assign TL or TM.",
+      };
+    }
 
     const operation = await db.internalOperation.findUnique({
       where: { id: operationId },
@@ -364,36 +378,47 @@ export async function updateOperationAssignmentAction(
 
     if (!operation) return { success: false, error: "Operation record not found." };
 
-    // Recompute assignedEmployeeIds
+    const nextTlId =
+      patch.assignedTlId !== undefined
+        ? coerceEmptyToNull(patch.assignedTlId)
+        : operation.assignedTlId;
+    const nextTmId =
+      patch.assignedTmId !== undefined
+        ? coerceEmptyToNull(patch.assignedTmId)
+        : operation.assignedTmId;
+    const nextCaCs1Id =
+      patch.caCs1Id !== undefined ? coerceEmptyToNull(patch.caCs1Id) : operation.caCs1Id;
+    const nextCaCs2Id =
+      patch.caCs2Id !== undefined ? coerceEmptyToNull(patch.caCs2Id) : operation.caCs2Id;
+
     const allAssigned = extractEmployeeIdsFromWorkflow(
-      operation.workflowData as any,
-      [assignedTlId, assignedTmId, caCs1Id, caCs2Id]
+      operation.workflowData as Record<string, any>,
+      [nextTlId, nextTmId, nextCaCs1Id, nextCaCs2Id]
     );
 
     await db.internalOperation.update({
       where: { id: operationId },
       data: {
-        assignedTlId: assignedTlId || null,
-        assignedTmId: assignedTmId || null,
-        caCs1Id: caCs1Id || null,
-        caCs2Id: caCs2Id || null,
+        assignedTlId: nextTlId,
+        assignedTmId: nextTmId,
+        caCs1Id: nextCaCs1Id,
+        caCs2Id: nextCaCs2Id,
         assignedEmployeeIds: allAssigned,
       },
     });
 
-    // Notify newly assigned personnel
     const newAssignments: { id: string; roleName: string }[] = [];
-    if (assignedTlId && assignedTlId !== operation.assignedTlId) {
-      newAssignments.push({ id: assignedTlId, roleName: "Team Leader" });
+    if (nextTlId && nextTlId !== operation.assignedTlId) {
+      newAssignments.push({ id: nextTlId, roleName: "Team Leader" });
     }
-    if (assignedTmId && assignedTmId !== operation.assignedTmId) {
-      newAssignments.push({ id: assignedTmId, roleName: "Team Member" });
+    if (nextTmId && nextTmId !== operation.assignedTmId) {
+      newAssignments.push({ id: nextTmId, roleName: "Team Member" });
     }
-    if (caCs1Id && caCs1Id !== operation.caCs1Id) {
-      newAssignments.push({ id: caCs1Id, roleName: "CA / CS 1" });
+    if (nextCaCs1Id && nextCaCs1Id !== operation.caCs1Id) {
+      newAssignments.push({ id: nextCaCs1Id, roleName: "CA / CS 1" });
     }
-    if (caCs2Id && caCs2Id !== operation.caCs2Id) {
-      newAssignments.push({ id: caCs2Id, roleName: "CA / CS 2" });
+    if (nextCaCs2Id && nextCaCs2Id !== operation.caCs2Id) {
+      newAssignments.push({ id: nextCaCs2Id, roleName: "CA / CS 2" });
     }
 
     for (const a of newAssignments) {
@@ -414,10 +439,29 @@ export async function updateOperationAssignmentAction(
 
     revalidatePath("/crm/operations");
     revalidatePath("/crm/deals");
-    return { success: true };
+    return { success: true, data: { assignedEmployeeIds: allAssigned } };
   } catch (error: any) {
     return { success: false, error: error.message || "Failed to update operation assignment." };
   }
+}
+
+/**
+ * HOD / TL Action: Assigns TL, TM, and CA/CS 1 & 2 to an operation child record.
+ * Automatically sends notifications and updates assignedEmployeeIds.
+ */
+export async function updateOperationAssignmentAction(
+  operationId: string,
+  assignedTlId?: string,
+  assignedTmId?: string,
+  caCs1Id?: string,
+  caCs2Id?: string
+): Promise<ActionResult> {
+  return assignOperationStaffAction(operationId, {
+    assignedTlId: assignedTlId || null,
+    assignedTmId: assignedTmId || null,
+    caCs1Id: caCs1Id || null,
+    caCs2Id: caCs2Id || null,
+  });
 }
 
 /**
@@ -463,6 +507,7 @@ export async function updateOperationWorkflowAction(
     await db.internalOperation.update({
       where: { id: operationId },
       data: {
+        ...(parsed.teamType ? { teamType: normalizeTeamType(parsed.teamType) } : {}),
         assignedTlId: parsed.assignedTlId || null,
         assignedTmId: parsed.assignedTmId || null,
         caCs1Id: parsed.caCs1Id || null,
@@ -470,8 +515,12 @@ export async function updateOperationWorkflowAction(
         assignedEmployeeIds: newAssignedEmployeeIds,
         internalStage: parsed.internalStage,
         status: parsed.status,
-        dueDate: parseOptionalOperationDate(parsed.dueDate),
-        completionDate: parseOptionalOperationDate(parsed.completionDate),
+        ...(parsed.dueDate !== undefined
+          ? { dueDate: parseOptionalOperationDate(parsed.dueDate) }
+          : {}),
+        ...(parsed.completionDate !== undefined
+          ? { completionDate: parseOptionalOperationDate(parsed.completionDate) }
+          : {}),
         projectAssignDate: parseOptionalOperationDate(parsed.projectAssignDate),
         applicationId: coerceEmptyToNull(parsed.applicationId),
         applicationPassword:
@@ -816,26 +865,53 @@ export async function getOperationMasterDataAction(): Promise<
     // If caCsList is small, provide allEmployees as fallback
     const effectiveCaCsList = caCsList.length > 0 ? caCsList : allEmployees;
 
-    const operationStaff = allActiveEmployees.filter(
-      (e) => e.department.toLowerCase().includes("operation")
-    );
+    const sortOpsFirst = <
+      T extends { department: string; firstName: string; lastName: string }
+    >(
+      list: T[]
+    ) =>
+      [...list].sort((a, b) => {
+        const aOps = a.department.toLowerCase().includes("operation") ? 0 : 1;
+        const bOps = b.department.toLowerCase().includes("operation") ? 0 : 1;
+        if (aOps !== bOps) return aOps - bOps;
+        return `${a.firstName} ${a.lastName}`.localeCompare(
+          `${b.firstName} ${b.lastName}`
+        );
+      });
 
-    const teamLeaders = operationStaff
-      .filter((e) => e.systemRole === "TEAM_LEADER" || e.systemRole === "HOD")
-      .map((e) => ({
-        id: e.id,
-        name: `${e.firstName} ${e.lastName}`.trim(),
-        department: e.department,
-      }));
+    const teamLeaders = sortOpsFirst(
+      allActiveEmployees.filter((e) => {
+        const isOps = e.department.toLowerCase().includes("operation");
+        const desig = (e.designation || "").toLowerCase();
+        return (
+          e.systemRole === "TEAM_LEADER" ||
+          e.systemRole === "HOD" ||
+          (isOps && e.systemRole !== "TEAM_MEMBER") ||
+          desig.includes("team leader") ||
+          desig.includes("team lead")
+        );
+      })
+    ).map((e) => ({
+      id: e.id,
+      name: `${e.firstName} ${e.lastName}`.trim(),
+      department: e.department,
+    }));
 
-    const teamMembers = operationStaff
-      .filter((e) => e.systemRole === "TEAM_MEMBER" || e.systemRole === "TEAM_LEADER")
-      .map((e) => ({
-        id: e.id,
-        name: `${e.firstName} ${e.lastName}`.trim(),
-        department: e.department,
-        reportingManagerId: e.reportingManagerId,
-      }));
+    const teamMembers = sortOpsFirst(
+      allActiveEmployees.filter((e) => {
+        const isOps = e.department.toLowerCase().includes("operation");
+        return (
+          e.systemRole === "TEAM_MEMBER" ||
+          e.systemRole === "TEAM_LEADER" ||
+          isOps
+        );
+      })
+    ).map((e) => ({
+      id: e.id,
+      name: `${e.firstName} ${e.lastName}`.trim(),
+      department: e.department,
+      reportingManagerId: e.reportingManagerId,
+    }));
 
     const qualityAuditors = qualityStaff.map((e) => ({
       id: e.id,
@@ -856,5 +932,75 @@ export async function getOperationMasterDataAction(): Promise<
   } catch (error: any) {
     console.error("[getOperationMasterDataAction Error]:", error);
     return { success: false, error: error.message || "Failed to load operations master data." };
+  }
+}
+
+/**
+ * Per-User Manage View: Fetches the logged-in user's own saved Operations table column config.
+ */
+export async function getMyOperationsViewConfigAction(): Promise<
+  ActionResult<OperationsViewConfig>
+> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const emp = await db.employee.findUnique({
+      where: { id: user.id },
+      select: { operationsViewConfig: true },
+    });
+
+    return {
+      success: true,
+      data: normalizeOperationsViewConfig(emp?.operationsViewConfig),
+    };
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error.message || "Failed to load view preferences.",
+    };
+  }
+}
+
+/**
+ * Per-User Manage View: Saves or resets ONLY the logged-in user's own Operations table column config.
+ */
+export async function saveMyOperationsViewConfigAction(
+  config: OperationsViewConfig | null
+): Promise<ActionResult<OperationsViewConfig>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    if (config === null) {
+      await db.employee.update({
+        where: { id: user.id },
+        data: { operationsViewConfig: Prisma.DbNull },
+      });
+      return { success: true, data: DEFAULT_OPERATIONS_VIEW_CONFIG };
+    }
+
+    const parsed = operationsViewConfigSchema.safeParse(config);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid column configuration.",
+      };
+    }
+
+    const normalized = normalizeOperationsViewConfig(parsed.data);
+    await db.employee.update({
+      where: { id: user.id },
+      data: {
+        operationsViewConfig: normalized as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    return { success: true, data: normalized };
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error.message || "Failed to save view preferences.",
+    };
   }
 }

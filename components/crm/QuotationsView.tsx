@@ -557,23 +557,23 @@ export default function QuotationsView({
                             </Button>
                           )}
 
-                          {/* View / Download PDF */}
-                          {q.pdfUrl ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openDocumentPreview(
-                                  q.pdfUrl!,
-                                  `${q.quotationNumber} — Quotation PDF`,
-                                  "pdf"
-                                )
-                              }
-                              className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 transition-colors cursor-pointer"
-                              title="Preview Quotation PDF"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </button>
-                          ) : null}
+                          {/* View / Download Fresh PDF (always reflects latest bank-free template) */}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview(
+                                `/api/crm/quotations/${q.id}/pdf?v=${encodeURIComponent(
+                                  q.updatedAt || q.quotationNumber
+                                )}`,
+                                `${q.quotationNumber} — Quotation PDF`,
+                                "pdf"
+                              )
+                            }
+                            className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50 transition-colors cursor-pointer"
+                            title="Preview Quotation PDF"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </button>
 
                           {/* Edit Quotation */}
                           {canEditQuotation && (

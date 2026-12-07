@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, useTransition, useEffect, useCallback } from "react";
+import { useState, useTransition, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
   Calendar as CalendarIcon,
-  Download,
   Search,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +14,11 @@ import {
   Eye,
   UploadCloud,
   PauseCircle,
+  Columns3,
+  ArrowUp,
+  ArrowDown,
+  RotateCcw,
+  CheckSquare,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -29,11 +33,22 @@ import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
   AttendanceRecordRow,
   getAttendanceReportAction,
-  exportAttendanceCSVAction,
 } from "@/lib/actions/attendance";
 import { DEPARTMENT_FILTER_TABS } from "@/lib/constants/departments";
 import { ATTENDANCE_STATUS_UPDATED_EVENT } from "@/lib/hrms/portal-activity";
 import { formatTrackerDuration } from "@/lib/hrms/attendance-duration";
+import {
+  ALL_ATTENDANCE_COLUMN_KEYS,
+  ATTENDANCE_COLUMN_MAP,
+  AttendanceColumnKey,
+  DEFAULT_ADMIN_ATTENDANCE_COLUMNS,
+  DEFAULT_SELF_ATTENDANCE_COLUMNS,
+  formatAttendanceHoursDisplay,
+  formatAttendanceIstDate,
+  formatAttendanceIstTime,
+  sanitizeAttendanceColumnKeys,
+} from "@/lib/hrms/attendance-columns";
+import { toast } from "sonner";
 
 function getIstDateString(date = new Date()): string {
   return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -107,7 +122,136 @@ export default function AttendanceReportView({
   const [viewRecord, setViewRecord] = useState<AttendanceRecordRow | null>(null);
   const pageSize = 10;
   const [isPending, startTransition] = useTransition();
-  const [isExporting, setIsExporting] = useState(false);
+
+  // Dynamic Manage Columns state (persisted in localStorage)
+  const columnStorageKey = isSelfService
+    ? "bharatedge_attendance_columns_self_v1"
+    : "bharatedge_attendance_columns_admin_v1";
+  const defaultSelectedCols = useMemo(
+    () => (isSelfService ? DEFAULT_SELF_ATTENDANCE_COLUMNS : DEFAULT_ADMIN_ATTENDANCE_COLUMNS),
+    [isSelfService]
+  );
+  const [columnOrder, setColumnOrder] = useState<AttendanceColumnKey[]>(
+    () => [...ALL_ATTENDANCE_COLUMN_KEYS]
+  );
+  const [selectedColumns, setSelectedColumns] = useState<AttendanceColumnKey[]>(
+    () => [...defaultSelectedCols]
+  );
+  const [isColumnsOpen, setIsColumnsOpen] = useState(false);
+  const columnsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(columnStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const sanitized = sanitizeAttendanceColumnKeys(parsed, defaultSelectedCols);
+        setSelectedColumns(sanitized);
+        const remaining = ALL_ATTENDANCE_COLUMN_KEYS.filter((k) => !sanitized.includes(k));
+        setColumnOrder([...sanitized, ...remaining]);
+      } else if (parsed && typeof parsed === "object") {
+        const orderList = sanitizeAttendanceColumnKeys(
+          parsed.order,
+          ALL_ATTENDANCE_COLUMN_KEYS
+        );
+        const fullOrder = [
+          ...orderList,
+          ...ALL_ATTENDANCE_COLUMN_KEYS.filter((k) => !orderList.includes(k)),
+        ];
+        const selList = sanitizeAttendanceColumnKeys(
+          parsed.selected,
+          defaultSelectedCols
+        );
+        setColumnOrder(fullOrder);
+        setSelectedColumns(selList);
+      }
+    } catch {
+      // Ignore corrupt localStorage payload
+    }
+  }, [columnStorageKey, defaultSelectedCols]);
+
+  const persistColumnPreferences = useCallback(
+    (nextOrder: AttendanceColumnKey[], nextSelected: AttendanceColumnKey[]) => {
+      try {
+        window.localStorage.setItem(
+          columnStorageKey,
+          JSON.stringify({ order: nextOrder, selected: nextSelected })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [columnStorageKey]
+  );
+
+  useEffect(() => {
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        columnsMenuRef.current &&
+        !columnsMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsColumnsOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsColumnsOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, []);
+
+  const visibleColumnKeys = useMemo(() => {
+    const selectedSet = new Set(selectedColumns);
+    const ordered = columnOrder.filter((k) => selectedSet.has(k));
+    return ordered.length > 0 ? ordered : defaultSelectedCols;
+  }, [columnOrder, selectedColumns, defaultSelectedCols]);
+
+  const visibleColumnSet = useMemo(
+    () => new Set(visibleColumnKeys),
+    [visibleColumnKeys]
+  );
+
+  const toggleColumnVisibility = (key: AttendanceColumnKey) => {
+    setSelectedColumns((prev) => {
+      const exists = prev.includes(key);
+      if (exists && prev.length <= 1) {
+        toast.warning("Keep at least one column selected.");
+        return prev;
+      }
+      const next = exists ? prev.filter((k) => k !== key) : [...prev, key];
+      persistColumnPreferences(columnOrder, next);
+      return next;
+    });
+  };
+
+  const moveColumnOrder = (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= columnOrder.length) return;
+    const nextOrder = [...columnOrder];
+    const [moved] = nextOrder.splice(index, 1);
+    nextOrder.splice(targetIdx, 0, moved);
+    setColumnOrder(nextOrder);
+    persistColumnPreferences(nextOrder, selectedColumns);
+  };
+
+  const handleSelectAllColumns = () => {
+    const nextSelected = [...columnOrder];
+    setSelectedColumns(nextSelected);
+    persistColumnPreferences(columnOrder, nextSelected);
+  };
+
+  const handleResetDefaultColumns = () => {
+    const nextOrder = [...ALL_ATTENDANCE_COLUMN_KEYS];
+    const nextSelected = [...defaultSelectedCols];
+    setColumnOrder(nextOrder);
+    setSelectedColumns(nextSelected);
+    persistColumnPreferences(nextOrder, nextSelected);
+  };
 
   // Fetch filtered data
   const refetchData = useCallback(
@@ -186,68 +330,14 @@ export default function AttendanceReportView({
     refetchData(1, selectedDept, selectedStatus, search, start, end);
   };
 
-  // CSV Export handler
-  const handleExportCSV = async () => {
-    try {
-      setIsExporting(true);
-      const res = await exportAttendanceCSVAction({
-        department: selectedDept,
-        status: selectedStatus,
-        search,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-      });
-
-      if (res.success && res.data) {
-        const { csvContent, filename } = res.data;
-        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.setAttribute("download", filename);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-      }
-    } catch (e) {
-      console.error("Export error:", e);
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  // Time format helper
+  // Time format helper explicitly anchored to Asia/Kolkata (IST)
   const formatTime = (isoString?: string | null) => {
     if (!isoString) return "--:--";
-    const d = new Date(isoString);
-    return d.toLocaleTimeString("en-US", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    });
+    return formatAttendanceIstTime(isoString, { includeSeconds: false });
   };
 
-  // Format hours & minutes
-  const formatHoursDisplay = (hoursDecimal: number) => {
-    const totalMinutes = Math.round(hoursDecimal * 60);
-    const h = Math.floor(totalMinutes / 60);
-    const m = totalMinutes % 60;
-    return `${h}h ${m}m (${hoursDecimal.toFixed(1)} hrs)`;
-  };
-
-  const formatDate = (dateStr: string) => {
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleDateString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-      });
-    } catch {
-      return dateStr;
-    }
-  };
+  const formatHoursDisplay = formatAttendanceHoursDisplay;
+  const formatDate = formatAttendanceIstDate;
 
   const totalPages = Math.ceil(total / pageSize) || 1;
 
@@ -505,13 +595,135 @@ export default function AttendanceReportView({
               </div>
             )}
 
+            {/* Dynamic Manage Columns Picker */}
+            <div className="relative inline-block text-left z-50" ref={columnsMenuRef}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsColumnsOpen((prev) => !prev)}
+                className="rounded-full text-xs gap-1.5 h-9 border-slate-200 bg-white/90 hover:bg-white text-slate-700 hover:text-slate-900 shadow-2xs font-medium cursor-pointer"
+              >
+                <Columns3 className="h-3.5 w-3.5 text-[#588594]" />
+                <span>Manage Columns</span>
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#EBF3F6] text-[#3D6472] border border-[#ACCAD5]/60">
+                  {visibleColumnKeys.length}/{columnOrder.length}
+                </span>
+              </Button>
+
+              {isColumnsOpen && (
+                <div className="absolute top-full right-0 mt-2 w-80 sm:w-96 rounded-xl bg-white/95 backdrop-blur-xl border border-slate-200/90 shadow-xl z-50 overflow-hidden text-xs">
+                  <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
+                    <div>
+                      <p className="font-bold text-slate-800 text-xs">Manage Attendance Columns</p>
+                      <p className="text-[10px] text-slate-500">
+                        {visibleColumnKeys.length} of {columnOrder.length} selected • synced with Export
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllColumns}
+                        className="px-2 py-1 rounded-lg text-[10px] font-semibold text-[#3D6472] hover:bg-[#EBF3F6] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <CheckSquare className="h-3 w-3" />
+                        Select All
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetDefaultColumns}
+                        className="px-2 py-1 rounded-lg text-[10px] font-semibold text-slate-600 hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Reset Default
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {columnOrder.map((key, idx) => {
+                      const def = ATTENDANCE_COLUMN_MAP.get(key);
+                      if (!def) return null;
+                      const isChecked = selectedColumns.includes(key);
+                      return (
+                        <div
+                          key={key}
+                          className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-50/80 transition-colors"
+                        >
+                          <label className="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleColumnVisibility(key)}
+                              className="mt-0.5 rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800 truncate">
+                                {def.label}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {def.description}
+                              </div>
+                            </div>
+                          </label>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveColumnOrder(idx, -1)}
+                              title="Move Up"
+                              className="h-6 w-6 rounded-md inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === columnOrder.length - 1}
+                              onClick={() => moveColumnOrder(idx, 1)}
+                              title="Move Down"
+                              className="h-6 w-6 rounded-md inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="px-3.5 py-2 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between">
+                    <span className="text-[10px] text-slate-400">
+                      Saved locally for this browser
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setIsColumnsOpen(false)}
+                      className="h-7 px-2.5 text-[11px] font-semibold text-slate-700"
+                    >
+                      Done
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {canExportAttendance && (
               <BulkExportMenu
                 moduleKey="attendance"
+                exportEndpoint="/api/hrms/attendance/export"
                 selectedIds={canBulkDeleteAttendance ? selectedRecordIds : []}
+                selectedColumns={visibleColumnKeys}
                 totalCount={total}
                 searchQuery={search}
-                filters={{ startDate, endDate }}
+                filters={{
+                  startDate,
+                  endDate,
+                  department: selectedDept,
+                  status: selectedStatus,
+                }}
               />
             )}
 
@@ -628,29 +840,20 @@ export default function AttendanceReportView({
                     />
                   </th>
                 )}
-                {isSelfService ? (
-                  <>
-                    <th className={`py-3.5 px-3 ${canBulkDeleteAttendance ? "" : "rounded-l-xl"}`}>Date</th>
-                    <th className="py-3.5 px-3">Clock-In Time</th>
-                    <th className="py-3.5 px-3">Clock-Out Time</th>
-                    <th className="py-3.5 px-3">Total Working Hours</th>
-                    <th className="py-3.5 px-3">Total Break Time</th>
-                    <th className="py-3.5 px-3">Tracker Status</th>
-                    <th className="py-3.5 px-3 rounded-r-xl text-right">Actions</th>
-                  </>
-                ) : (
-                  <>
-                    <th className={`py-3.5 px-3 ${canBulkDeleteAttendance ? "" : "rounded-l-xl"}`}>Employee ID</th>
-                    <th className="py-3.5 px-3">Staff Name</th>
-                    <th className="py-3.5 px-3">Department & Role</th>
-                    <th className="py-3.5 px-3">Clock-In Time</th>
-                    <th className="py-3.5 px-3">Clock-Out Time</th>
-                    <th className="py-3.5 px-3">Total Working Hours</th>
-                    <th className="py-3.5 px-3">Total Break Time</th>
-                    <th className="py-3.5 px-3">Real-Time Status</th>
-                    <th className="py-3.5 px-3 rounded-r-xl text-right">Actions</th>
-                  </>
-                )}
+                {visibleColumnKeys.map((colKey, idx) => {
+                  const def = ATTENDANCE_COLUMN_MAP.get(colKey);
+                  const headerLabel =
+                    isSelfService && colKey === "currentStatus"
+                      ? "Tracker Status"
+                      : def?.label || colKey;
+                  const roundLeft = idx === 0 && !canBulkDeleteAttendance ? "rounded-l-xl" : "";
+                  return (
+                    <th key={colKey} className={`py-3.5 px-3 whitespace-nowrap ${roundLeft}`}>
+                      {headerLabel}
+                    </th>
+                  );
+                })}
+                <th className="py-3.5 px-3 rounded-r-xl text-right">Actions</th>
               </tr>
             </thead>
 
@@ -658,13 +861,265 @@ export default function AttendanceReportView({
             <tbody className="divide-y divide-[#EAEFF4]/70">
               {records.length === 0 ? (
                 <tr>
-                  <td colSpan={isSelfService ? (canBulkDeleteAttendance ? 8 : 7) : canBulkDeleteAttendance ? 10 : 9} className="py-12 text-center text-sm text-slate-400">
+                  <td
+                    colSpan={visibleColumnKeys.length + 1 + (canBulkDeleteAttendance ? 1 : 0)}
+                    className="py-12 text-center text-sm text-slate-400"
+                  >
                     {isPending ? "Filtering records..." : "No attendance logs found for this filter criteria."}
                   </td>
                 </tr>
               ) : (
                 records.map((r) => {
                   const isOngoing = r.currentStatus !== "CLOCKED_OUT";
+
+                  const renderCell = (colKey: AttendanceColumnKey) => {
+                    switch (colKey) {
+                      case "employeeId":
+                        return (
+                          <td key={colKey} className="py-4 pl-4 pr-3 font-mono font-medium text-slate-500 whitespace-nowrap">
+                            {r.employeeId}
+                          </td>
+                        );
+                      case "employeeName":
+                        return (
+                          <td key={colKey} className="py-4 px-3">
+                            <div className="font-semibold text-slate-900">{r.employeeName}</div>
+                            {!visibleColumnSet.has("workEmail") && (
+                              <div className="text-[11px] text-slate-400">{r.workEmail}</div>
+                            )}
+                          </td>
+                        );
+                      case "workEmail":
+                        return (
+                          <td key={colKey} className="py-4 px-3 text-slate-600 whitespace-nowrap">
+                            {r.workEmail}
+                          </td>
+                        );
+                      case "departmentRole":
+                        return (
+                          <td key={colKey} className="py-4 px-3">
+                            <div className="text-slate-800 font-medium">{r.designation}</div>
+                            <div className="text-[11px] text-slate-400">{r.department}</div>
+                          </td>
+                        );
+                      case "branch":
+                        return (
+                          <td key={colKey} className="py-4 px-3 text-slate-700 font-medium whitespace-nowrap">
+                            {r.branch || "—"}
+                          </td>
+                        );
+                      case "date":
+                        return (
+                          <td key={colKey} className="py-4 px-3 font-medium text-slate-900 whitespace-nowrap">
+                            <div className="font-semibold text-slate-900">{formatDate(r.date)}</div>
+                            <div className="text-[11px] text-slate-400 font-mono">
+                              {r.sessionsCount} session{r.sessionsCount === 1 ? "" : "s"}
+                            </div>
+                          </td>
+                        );
+                      case "clockInTime":
+                        return (
+                          <td key={colKey} className="py-4 px-3 font-medium text-slate-700 whitespace-nowrap">
+                            {r.clockInTime ? (
+                              <div className="flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5 text-slate-400" />
+                                {formatTime(r.clockInTime)}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        );
+                      case "clockOutTime":
+                        return (
+                          <td key={colKey} className="py-4 px-3 font-medium text-slate-700 whitespace-nowrap">
+                            {r.clockOutTime ? (
+                              <div className="flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5 text-slate-400" />
+                                {formatTime(r.clockOutTime)}
+                              </div>
+                            ) : isOngoing ? (
+                              <span className="text-[#3D6472] font-semibold text-[11px] bg-[#EBF3F6] border border-[#ACCAD5]/50 px-2.5 py-0.5 rounded-full">
+                                Shift Ongoing
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        );
+                      case "totalWorkingHours":
+                        return (
+                          <td key={colKey} className="py-4 px-3 font-bold text-slate-900">
+                            <div>{formatHoursDisplay(r.totalActiveHours)}</div>
+                            {!visibleColumnSet.has("lateStatus") && (
+                              <>
+                                {r.attendanceStatus && r.attendanceStatus !== "PRESENT" && (
+                                  <div
+                                    className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      r.attendanceStatus === "HALF_DAY"
+                                        ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                        : r.attendanceStatus === "LATE_COMING" || r.attendanceStatus === "LATE"
+                                        ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                        : "bg-slate-100 text-slate-600 border border-slate-200"
+                                    }`}
+                                    title={r.lateReason || undefined}
+                                  >
+                                    {r.attendanceStatus.replace(/_/g, " ")}
+                                  </div>
+                                )}
+                                {r.lateReason && (
+                                  <div
+                                    className="text-[10px] font-normal text-slate-500 mt-0.5 max-w-[220px] truncate"
+                                    title={r.lateReason}
+                                  >
+                                    {r.lateReason}
+                                  </div>
+                                )}
+                                {r.shiftName && (
+                                  <div className="text-[10px] font-semibold text-indigo-600/90 mt-0.5 truncate max-w-[220px]">
+                                    {r.shiftName}
+                                    {r.requiredShiftEndIST
+                                      ? ` • Out ${r.requiredShiftEndIST}`
+                                      : ""}
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </td>
+                        );
+                      case "lateStatus":
+                        return (
+                          <td key={colKey} className="py-4 px-3">
+                            {r.attendanceStatus && r.attendanceStatus !== "PRESENT" ? (
+                              <div className="space-y-0.5">
+                                <div
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    r.attendanceStatus === "HALF_DAY"
+                                      ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                      : r.attendanceStatus === "LATE_COMING" || r.attendanceStatus === "LATE"
+                                      ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                      : "bg-slate-100 text-slate-600 border border-slate-200"
+                                  }`}
+                                  title={r.lateReason || undefined}
+                                >
+                                  {r.attendanceStatus.replace(/_/g, " ")}
+                                </div>
+                                {r.lateReason && (
+                                  <div
+                                    className="text-[10px] text-slate-500 max-w-[200px] truncate"
+                                    title={r.lateReason}
+                                  >
+                                    {r.lateReason}
+                                  </div>
+                                )}
+                                {r.shiftName && (
+                                  <div className="text-[10px] font-semibold text-indigo-600/90 max-w-[200px] truncate">
+                                    {r.shiftName}
+                                    {r.requiredShiftEndIST
+                                      ? ` • Out ${r.requiredShiftEndIST}`
+                                      : ""}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="space-y-0.5">
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                                  Present
+                                </span>
+                                {r.shiftName && (
+                                  <div className="text-[10px] font-semibold text-indigo-600/90 max-w-[200px] truncate">
+                                    {r.shiftName}
+                                    {r.requiredShiftEndIST
+                                      ? ` • Out ${r.requiredShiftEndIST}`
+                                      : ""}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      case "totalBreakMinutes":
+                        return (
+                          <td key={colKey} className="py-4 px-3 font-medium text-slate-700">
+                            <div className="flex flex-col items-start gap-1">
+                              {r.totalBreakMinutes > 0 ? (
+                                <div className="flex items-center gap-1 text-amber-700 font-semibold">
+                                  <Coffee className="h-3 w-3 text-amber-500" />
+                                  <span>{r.totalBreakMinutes} min</span>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">0 min</span>
+                              )}
+                              {!visibleColumnSet.has("totalStoppedMinutes") && (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                                    (r.totalStoppedMinutes ?? 0) > 0
+                                      ? "bg-amber-50/90 text-amber-700 border-amber-200/80"
+                                      : "bg-slate-100/80 text-slate-500 border-slate-200/80"
+                                  }`}
+                                >
+                                  <PauseCircle className="h-2.5 w-2.5 shrink-0" />
+                                  <span>
+                                    Tracker Stopped:{" "}
+                                    {formatTrackerDuration(r.totalStoppedMinutes ?? 0)}
+                                  </span>
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      case "totalStoppedMinutes":
+                        return (
+                          <td key={colKey} className="py-4 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                                (r.totalStoppedMinutes ?? 0) > 0
+                                  ? "bg-amber-50/90 text-amber-700 border-amber-200/80"
+                                  : "bg-slate-100/80 text-slate-500 border-slate-200/80"
+                              }`}
+                            >
+                              <PauseCircle className="h-2.5 w-2.5 shrink-0" />
+                              <span>{formatTrackerDuration(r.totalStoppedMinutes ?? 0)}</span>
+                            </span>
+                          </td>
+                        );
+                      case "currentStatus":
+                        return (
+                          <td key={colKey} className="py-4 px-3 whitespace-nowrap">
+                            {r.currentStatus === "ACTIVE" && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-xs">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                Active (Working)
+                              </span>
+                            )}
+                            {r.currentStatus === "ON_BREAK" && (
+                              <span className="text-amber-700 font-semibold flex items-center gap-1.5 text-xs">
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                On Break
+                              </span>
+                            )}
+                            {r.currentStatus === "MEETING_MODE" && (
+                              <span className="text-emerald-700 font-semibold flex items-center gap-1.5 text-xs">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                                Meeting Mode
+                              </span>
+                            )}
+                            {r.currentStatus === "IDLE" && (
+                              <span className="text-[#F0944D] font-semibold flex items-center gap-1.5 text-xs">
+                                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                Idle (Paused)
+                              </span>
+                            )}
+                            {r.currentStatus === "CLOCKED_OUT" && (
+                              <span className="text-slate-400 font-medium flex items-center gap-1.5 text-xs">
+                                <span className="h-1.5 w-1.5 rounded-full bg-slate-300" />
+                                Clocked Out
+                              </span>
+                            )}
+                          </td>
+                        );
+                    }
+                  };
 
                   return (
                     <tr
@@ -681,155 +1136,7 @@ export default function AttendanceReportView({
                           />
                         </td>
                       )}
-                      {isSelfService ? (
-                        /* Date for Self Service */
-                        <td className="py-4 pl-4 pr-3 font-medium text-slate-900">
-                          <div className="font-semibold text-slate-900">{formatDate(r.date)}</div>
-                          <div className="text-[11px] text-slate-400 font-mono">
-                            {r.sessionsCount} session{r.sessionsCount === 1 ? "" : "s"}
-                          </div>
-                        </td>
-                      ) : (
-                        <>
-                          {/* Employee ID */}
-                          <td className="py-4 pl-4 pr-3 font-mono font-medium text-slate-500">
-                            {r.employeeId}
-                          </td>
-
-                          {/* Staff Name (no avatar initial circles, matching directory redesign) */}
-                          <td className="py-4 px-3">
-                            <div className="font-semibold text-slate-900">
-                              {r.employeeName}
-                            </div>
-                            <div className="text-[11px] text-slate-400">{r.workEmail}</div>
-                          </td>
-
-                          {/* Department & Role */}
-                          <td className="py-4 px-3">
-                            <div className="text-slate-800 font-medium">
-                              {r.designation}
-                            </div>
-                            <div className="text-[11px] text-slate-400">{r.department}</div>
-                          </td>
-                        </>
-                      )}
-
-                      {/* Clock-In Time */}
-                      <td className="py-4 px-3 font-medium text-slate-700">
-                        {r.clockInTime ? (
-                          <div className="flex items-center gap-1.5">
-                            <Clock className="h-3.5 w-3.5 text-slate-400" />
-                            {formatTime(r.clockInTime)}
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-
-                      {/* Clock-Out Time */}
-                      <td className="py-4 px-3 font-medium text-slate-700">
-                        {r.clockOutTime ? (
-                          <div className="flex items-center gap-1.5">
-                            <Clock className="h-3.5 w-3.5 text-slate-400" />
-                            {formatTime(r.clockOutTime)}
-                          </div>
-                        ) : isOngoing ? (
-                          <span className="text-[#3D6472] font-semibold text-[11px] bg-[#EBF3F6] border border-[#ACCAD5]/50 px-2.5 py-0.5 rounded-full">
-                            Shift Ongoing
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
-                      </td>
-
-                      {/* Total Working Hours */}
-                      <td className="py-4 px-3 font-bold text-slate-900">
-                        <div>{formatHoursDisplay(r.totalActiveHours)}</div>
-                        {r.attendanceStatus && r.attendanceStatus !== "PRESENT" && (
-                          <div
-                            className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              r.attendanceStatus === "HALF_DAY"
-                                ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                : r.attendanceStatus === "LATE_COMING" || r.attendanceStatus === "LATE"
-                                ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                : "bg-slate-100 text-slate-600 border border-slate-200"
-                            }`}
-                            title={r.lateReason || undefined}
-                          >
-                            {r.attendanceStatus.replace(/_/g, " ")}
-                          </div>
-                        )}
-                        {r.lateReason && (
-                          <div className="text-[10px] font-normal text-slate-500 mt-0.5 max-w-[220px] truncate" title={r.lateReason}>
-                            {r.lateReason}
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Total Break Time & Tracker Stopped */}
-                      <td className="py-4 px-3 font-medium text-slate-700">
-                        <div className="flex flex-col items-start gap-1">
-                          {r.totalBreakMinutes > 0 ? (
-                            <div className="flex items-center gap-1 text-amber-700 font-semibold">
-                              <Coffee className="h-3 w-3 text-amber-500" />
-                              <span>{r.totalBreakMinutes} min</span>
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">0 min</span>
-                          )}
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
-                              (r.totalStoppedMinutes ?? 0) > 0
-                                ? "bg-amber-50/90 text-amber-700 border-amber-200/80"
-                                : "bg-slate-100/80 text-slate-500 border-slate-200/80"
-                            }`}
-                          >
-                            <PauseCircle className="h-2.5 w-2.5 shrink-0" />
-                            <span>
-                              Tracker Stopped:{" "}
-                              {formatTrackerDuration(r.totalStoppedMinutes ?? 0)}
-                            </span>
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Real-Time Tracker Status (Aesthetic soft colored text matching reference) */}
-                      <td className="py-4 px-3">
-                        {r.currentStatus === "ACTIVE" && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-xs">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                            Active (Working)
-                          </span>
-                        )}
-
-                        {r.currentStatus === "ON_BREAK" && (
-                          <span className="text-amber-700 font-semibold flex items-center gap-1.5 text-xs">
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
-                            On Break
-                          </span>
-                        )}
-
-                        {r.currentStatus === "MEETING_MODE" && (
-                          <span className="text-emerald-700 font-semibold flex items-center gap-1.5 text-xs">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                            Meeting Mode
-                          </span>
-                        )}
-
-                        {r.currentStatus === "IDLE" && (
-                          <span className="text-[#F0944D] font-semibold flex items-center gap-1.5 text-xs">
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                            Idle (Paused)
-                          </span>
-                        )}
-
-                        {r.currentStatus === "CLOCKED_OUT" && (
-                          <span className="text-slate-400 font-medium flex items-center gap-1.5 text-xs">
-                            <span className="h-1.5 w-1.5 rounded-full bg-slate-300" />
-                            Clocked Out
-                          </span>
-                        )}
-                      </td>
+                      {visibleColumnKeys.map((colKey) => renderCell(colKey))}
 
                       {/* Actions */}
                       <td className="py-4 px-3 text-right">

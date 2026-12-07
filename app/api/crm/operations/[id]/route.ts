@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { Prisma } from "@prisma/client";
+import { NotificationType, Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
 import { requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import {
   coerceEmptyToNull,
+  normalizeTeamType,
   operationFormSchema,
   parseOptionalOperationDate,
 } from "@/lib/validations/operation";
@@ -90,14 +91,6 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: "Operation record not found." }, { status: 404 });
     }
 
-    const flags = getOperationRbacFlags(user);
-    if (!canUserEditOperation(flags, existing)) {
-      return NextResponse.json(
-        { success: false, error: "Forbidden: You are not assigned to update this operation." },
-        { status: 403 }
-      );
-    }
-
     const raw = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const parsed = operationPatchSchema.safeParse(raw);
     if (!parsed.success) {
@@ -109,6 +102,24 @@ export async function PATCH(
 
     const data = parsed.data;
     const hasProp = (k: string) => Object.prototype.hasOwnProperty.call(raw, k);
+
+    const flags = getOperationRbacFlags(user);
+    const isAssignmentOnlyPatch =
+      !hasProp("workflowData") &&
+      !hasProp("internalStage") &&
+      !hasProp("status") &&
+      !hasProp("teamType") &&
+      (hasProp("assignedTlId") || hasProp("assignedTmId"));
+
+    if (
+      !(isAssignmentOnlyPatch && flags.canAssignStaff) &&
+      !canUserEditOperation(flags, existing)
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: You are not assigned to update this operation." },
+        { status: 403 }
+      );
+    }
 
     const nextWorkflowData =
       data.workflowData ?? ((existing.workflowData as Record<string, any>) || {});
@@ -135,6 +146,7 @@ export async function PATCH(
     const updated = await db.internalOperation.update({
       where: { id },
       data: {
+        ...(data.teamType ? { teamType: normalizeTeamType(data.teamType) } : {}),
         assignedTlId: nextTlId,
         assignedTmId: nextTmId,
         caCs1Id: nextCaCs1Id,
@@ -172,6 +184,29 @@ export async function PATCH(
       },
       include: OPERATION_FULL_INCLUDE,
     });
+
+    const newlyAssigned: { id: string; roleName: string }[] = [];
+    if (nextTlId && nextTlId !== existing.assignedTlId) {
+      newlyAssigned.push({ id: nextTlId, roleName: "Team Leader" });
+    }
+    if (nextTmId && nextTmId !== existing.assignedTmId) {
+      newlyAssigned.push({ id: nextTmId, roleName: "Team Member" });
+    }
+    for (const a of newlyAssigned) {
+      try {
+        await db.notification.create({
+          data: {
+            recipientId: a.id,
+            title: `Assigned as ${a.roleName} (${existing.operationNumber})`,
+            message: `You have been assigned as ${a.roleName} for ${existing.serviceName} (${updated.teamType}) under ${existing.deal.companyName}.`,
+            type: NotificationType.ACTION_REQUIRED,
+            actionUrl: `/crm/operations?op=${existing.operationNumber}`,
+          },
+        });
+      } catch (err) {
+        console.warn("[PATCH Operation Assignment Notification Error]:", err);
+      }
+    }
 
     revalidatePath("/crm/operations");
     revalidatePath("/crm/deals");

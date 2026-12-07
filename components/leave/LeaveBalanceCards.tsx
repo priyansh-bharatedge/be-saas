@@ -27,12 +27,22 @@ interface LeaveBalanceCardsProps {
     usedHours: number;
     remainingHours: number;
   };
+  shiftTelemetry?: {
+    shiftName: string;
+    shiftTimingIST: string;
+    lateMarksUsed: number;
+    lateMarksMax: number;
+    shortLeavesUsed: number;
+    shortLeavesMax: number;
+    halfDaysThisMonth: number;
+  };
 }
 
 export default function LeaveBalanceCards({
   balances,
   paidLeaveAccrual,
   shortLeaveMonthly,
+  shiftTelemetry,
 }: LeaveBalanceCardsProps) {
   // Current month name
   const currentMonthName = new Date().toLocaleString("default", { month: "short" });
@@ -58,7 +68,8 @@ export default function LeaveBalanceCards({
   const shortHoursPercent = Math.min(100, Math.round((shortUsedHours / shortMaxHours) * 100));
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
       {/* -------------------------------------------------------------
           CARD 1: PAID LEAVE (Annual Accrual - 12 days/yr, 1 day/mo)
          ------------------------------------------------------------- */}
@@ -207,6 +218,31 @@ export default function LeaveBalanceCards({
           </span>
         </div>
       </div>
+      </div>
+
+      {shiftTelemetry && (
+        <div className="rounded-2xl bg-white/75 backdrop-blur-xl border border-white/90 px-5 py-3 shadow-xs flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 font-bold text-indigo-700">
+              <Calendar className="w-3.5 h-3.5" />
+              Active Shift: {shiftTelemetry.shiftName} ({shiftTelemetry.shiftTimingIST})
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 font-semibold">
+            <span className="text-amber-700">
+              Late Marks: <strong>{shiftTelemetry.lateMarksUsed}/{shiftTelemetry.lateMarksMax}</strong>
+            </span>
+            <span className="text-slate-300">•</span>
+            <span className="text-orange-700">
+              Auto Short Leaves: <strong>{shiftTelemetry.shortLeavesUsed}/{shiftTelemetry.shortLeavesMax}</strong>
+            </span>
+            <span className="text-slate-300">•</span>
+            <span className="text-rose-700">
+              Auto Half-Days: <strong>{shiftTelemetry.halfDaysThisMonth}</strong>
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

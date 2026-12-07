@@ -27,6 +27,12 @@ import {
 } from "@/lib/validations/leave";
 import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
 import { evaluateHrmsWorkflow } from "@/lib/hrms/workflow-engine";
+import { getIstComponents } from "@/lib/hrms/attendance-rules";
+import {
+  formatHHMMToIst12h,
+  getMonthlyAttendanceQuotaSummary,
+  resolveEmployeeDisplayShift,
+} from "@/lib/hrms/shifts";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -108,6 +114,15 @@ export async function getMyLeaveDataAction(): Promise<
       maxMonthlyHours: number;
       usedHours: number;
       remainingHours: number;
+    };
+    shiftTelemetry?: {
+      shiftName: string;
+      shiftTimingIST: string;
+      lateMarksUsed: number;
+      lateMarksMax: number;
+      shortLeavesUsed: number;
+      shortLeavesMax: number;
+      halfDaysThisMonth: number;
     };
     requests: {
       id: string;
@@ -202,20 +217,25 @@ export async function getMyLeaveDataAction(): Promise<
       },
     });
 
-    // Dynamic Short Leave calculation for current calendar month
-    const startOfMonth = new Date(Date.UTC(now.getFullYear(), now.getMonth(), 1));
-    const endOfMonth = new Date(Date.UTC(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59));
+    // Dynamic IST Monthly Quota & Shift telemetry
+    const ist = getIstComponents(now);
+    const startOfMonth = new Date(Date.UTC(ist.year, ist.month, 1));
+    const endOfMonth = new Date(Date.UTC(ist.year, ist.month + 1, 0, 23, 59, 59, 999));
 
-    const currentMonthShortLeaves = await db.leaveRequest.findMany({
-      where: {
-        employeeId: employee.id,
-        leaveType: LeaveType.SHORT_LEAVE,
-        startDate: { gte: startOfMonth, lte: endOfMonth },
-        finalStatus: { not: ApprovalStatus.REJECTED },
-      },
-    });
+    const [currentMonthShortLeaves, quotaSummary, displayShift] = await Promise.all([
+      db.leaveRequest.findMany({
+        where: {
+          employeeId: employee.id,
+          leaveType: LeaveType.SHORT_LEAVE,
+          startDate: { gte: startOfMonth, lte: endOfMonth },
+          finalStatus: { not: ApprovalStatus.REJECTED },
+        },
+      }),
+      getMonthlyAttendanceQuotaSummary(employee.id, ist),
+      resolveEmployeeDisplayShift(employee.id, ist),
+    ]);
 
-    const usedShortCount = currentMonthShortLeaves.length;
+    const usedShortCount = Math.max(currentMonthShortLeaves.length, quotaSummary.shortLeavesUsed);
     const usedShortHours = parseFloat(
       currentMonthShortLeaves.reduce((sum, r) => sum + (r.durationHours || 0), 0).toFixed(1)
     );
@@ -280,6 +300,17 @@ export async function getMyLeaveDataAction(): Promise<
           maxMonthlyHours: 3.0,
           usedHours: usedShortHours,
           remainingHours: remainingShortHours,
+        },
+        shiftTelemetry: {
+          shiftName: displayShift?.name || "General Shift",
+          shiftTimingIST: displayShift
+            ? `${formatHHMMToIst12h(displayShift.startTimeIST)} – ${formatHHMMToIst12h(displayShift.endTimeIST)} IST`
+            : "09:30 AM – 06:30 PM IST",
+          lateMarksUsed: quotaSummary.lateMarksUsed,
+          lateMarksMax: quotaSummary.lateMarksMax,
+          shortLeavesUsed: usedShortCount,
+          shortLeavesMax: quotaSummary.shortLeavesMax,
+          halfDaysThisMonth: quotaSummary.halfDaysThisMonth,
         },
         requests,
         employeeInfo: {

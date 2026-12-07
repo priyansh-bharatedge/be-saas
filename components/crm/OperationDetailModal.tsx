@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import {
   Dialog,
   DialogContent,
@@ -41,6 +42,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import { toast } from "sonner";
+import PaymentProofGallery from "@/components/crm/PaymentProofGallery";
 import {
   SerializedOperation,
   normalizeTeamType,
@@ -248,11 +250,31 @@ export default function OperationDetailModal({
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div>
                   <span className="text-slate-400 text-[10px]">Deal Number:</span>
-                  <p className="font-mono font-bold text-slate-900">{operation.dealNumber}</p>
+                  <div className="mt-0.5">
+                    <Link
+                      href={`/crm/deals?dealId=${encodeURIComponent(operation.dealId)}`}
+                      onClick={() => onOpenChange(false)}
+                      className="inline-flex items-center gap-1 font-mono font-bold text-[#588594] hover:text-[#F0944D] hover:underline transition-colors"
+                      title={`Open Deal ${operation.dealNumber}`}
+                    >
+                      <span>{operation.dealNumber}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </Link>
+                  </div>
                 </div>
                 <div>
                   <span className="text-slate-400 text-[10px]">Deal Title:</span>
-                  <p className="font-semibold text-slate-800 truncate">{operation.dealTitle}</p>
+                  <div className="mt-0.5">
+                    <Link
+                      href={`/crm/deals?dealId=${encodeURIComponent(operation.dealId)}`}
+                      onClick={() => onOpenChange(false)}
+                      className="inline-flex items-center gap-1 font-semibold text-slate-800 hover:text-[#F0944D] hover:underline transition-colors max-w-full"
+                      title={`Open Deal: ${operation.dealTitle}`}
+                    >
+                      <span className="truncate">{operation.dealTitle}</span>
+                      <ExternalLink className="h-3 w-3 shrink-0 text-slate-400" />
+                    </Link>
+                  </div>
                 </div>
                 <div>
                   <span className="text-slate-400 text-[10px]">Booking Date:</span>
@@ -299,6 +321,16 @@ export default function OperationDetailModal({
               </div>
             </div>
           </div>
+
+          {/* Linked Deal Payment Proofs (Cloudflare R2 Multi-Image Gallery) */}
+          {operation.dealPaymentScreenshotUrls && operation.dealPaymentScreenshotUrls.length > 0 && (
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4">
+              <PaymentProofGallery
+                urls={operation.dealPaymentScreenshotUrls}
+                titlePrefix={`Deal ${operation.dealNumber} — ${operation.companyName || "Payment Proof"}`}
+              />
+            </div>
+          )}
 
           {/* 2. Operations Staff & CA/CS Alignment */}
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-2.5">

@@ -4,10 +4,12 @@ import { DealStage, LegalStatus, OperationStage } from "@prisma/client";
 export const dealServiceItemSchema = z.object({
   id: z.string().optional(),
   serviceId: z.string().optional().or(z.literal("")),
-  serviceName: z.string().trim().min(2, "Service name is required"),
+  serviceName: z.string().trim().min(2, "Please select or enter a service name"),
   minimumPrice: z.coerce.number().min(0).default(0),
   outsourceCost: z.coerce.number().min(0).default(0),
-  totalAmount: z.coerce.number().min(0, "Total amount cannot be negative"),
+  totalAmount: z.coerce
+    .number()
+    .gt(0, "Service Total (₹) must be greater than ₹0"),
   withoutGstAmount: z.coerce.number().min(0).default(0),
   gstAmount: z.coerce.number().min(0).default(0),
   amountReceived: z.coerce.number().min(0).default(0),
@@ -25,6 +27,127 @@ export const dealServiceItemSchema = z.object({
 });
 
 export type DealServiceItemFormData = z.infer<typeof dealServiceItemSchema>;
+
+export interface DealServiceLineDraft {
+  uid?: string;
+  id?: string;
+  serviceId: string;
+  serviceName: string;
+  minimumPrice: number;
+  outsourceCost: number;
+  totalAmount: number | "";
+  withoutGstAmount: number;
+  gstAmount: number;
+  amountReceived: number | "";
+  receivedWithoutGst: number;
+  receivedGst: number;
+  amountPending: number;
+  remarks: string;
+  teamType: string;
+  legalStatus: LegalStatus;
+  legalDocType: string;
+  agreementTerms: string;
+  legalRemarks: string;
+}
+
+/**
+ * Computes Excl. GST, GST, and Pending balance for a single service line synchronously.
+ */
+export function computeServiceLineBreakdown(params: {
+  totalAmount: number | string | null | undefined;
+  amountReceived: number | string | null | undefined;
+  gstRatePercent?: number;
+}) {
+  const rate = (Number(params.gstRatePercent ?? 18) || 18) / 100;
+  const total = Math.max(0, Number(params.totalAmount) || 0);
+  const withoutGst =
+    total > 0 ? Math.round((total / (1 + rate)) * 100) / 100 : 0;
+  const gst =
+    total > 0 ? Math.max(0, Math.round((total - withoutGst) * 100) / 100) : 0;
+
+  const received = Math.max(0, Number(params.amountReceived) || 0);
+  const receivedWithoutGst =
+    received > 0 ? Math.round((received / (1 + rate)) * 100) / 100 : 0;
+  const receivedGst =
+    received > 0
+      ? Math.max(0, Math.round((received - receivedWithoutGst) * 100) / 100)
+      : 0;
+  const pending = Math.max(0, Math.round((total - received) * 100) / 100);
+
+  return {
+    total,
+    withoutGst,
+    gst,
+    received,
+    receivedWithoutGst,
+    receivedGst,
+    pending,
+  };
+}
+
+/**
+ * Derives Section 8 Commercial Summary totals directly from the current serviceLines array.
+ */
+export function computeDealCommercialSummary(
+  lines: ReadonlyArray<{
+    totalAmount: number | string | null | undefined;
+    withoutGstAmount?: number | string | null | undefined;
+    gstAmount?: number | string | null | undefined;
+    amountReceived: number | string | null | undefined;
+  }>
+) {
+  let subTotal = 0;
+  let gstAmount = 0;
+  let totalValue = 0;
+  let amountReceived = 0;
+
+  for (const line of lines) {
+    const tot = Math.max(0, Number(line.totalAmount) || 0);
+    const rec = Math.max(0, Number(line.amountReceived) || 0);
+    const calc = computeServiceLineBreakdown({
+      totalAmount: tot,
+      amountReceived: rec,
+    });
+    const rawWGst = Number(line.withoutGstAmount);
+    const wGst =
+      tot <= 0
+        ? 0
+        : Number.isFinite(rawWGst) && rawWGst > 0
+          ? rawWGst
+          : calc.withoutGst;
+    const rawGst = Number(line.gstAmount);
+    const g =
+      tot <= 0
+        ? 0
+        : Number.isFinite(rawGst) &&
+            rawGst >= 0 &&
+            Math.abs(wGst + rawGst - tot) < 1
+          ? rawGst
+          : Math.max(0, Math.round((tot - wGst) * 100) / 100);
+
+    subTotal += wGst;
+    gstAmount += g;
+    totalValue += tot;
+    amountReceived += rec;
+  }
+
+  const roundedSub = Math.round(subTotal * 100) / 100;
+  const roundedGst = Math.round(gstAmount * 100) / 100;
+  const roundedTotal = Math.round(totalValue * 100) / 100;
+  const roundedReceived = Math.round(amountReceived * 100) / 100;
+  const roundedPending = Math.max(
+    0,
+    Math.round((roundedTotal - roundedReceived) * 100) / 100
+  );
+
+  return {
+    subTotal: roundedSub,
+    gstAmount: roundedGst,
+    totalValue: roundedTotal,
+    amountReceived: roundedReceived,
+    amountPending: roundedPending,
+  };
+}
 
 export const dealDocumentItemSchema = z.object({
   id: z.string().optional(),
@@ -79,9 +202,11 @@ export const dealFormSchema = z.object({
   amountReceived: z.coerce.number().min(0).default(0),
   amountPending: z.coerce.number().min(0).default(0),
 
-  // Attachments & Screenshot
+  // Attachments & Screenshot (multi-file supported + backward compatible single URL)
   paymentScreenshotUrl: z.string().trim().optional().or(z.literal("")),
   paymentScreenshotKey: z.string().trim().optional().or(z.literal("")),
+  paymentScreenshotUrls: z.array(z.string().trim()).default([]),
+  paymentProofUrls: z.array(z.string().trim()).optional(),
   documents: z.array(dealDocumentItemSchema).default([]),
 
   // Legal Tracking & Workflow Fields
@@ -203,6 +328,7 @@ export interface SerializedDeal {
 
   paymentScreenshotUrl: string | null;
   paymentScreenshotKey: string | null;
+  paymentScreenshotUrls: string[];
 
   // Legal Tracking Fields
   agreementTerms: string | null;

@@ -630,6 +630,10 @@ export async function convertPaymentToDraftDealAction(
               accountsStatus: "DRAFT",
               paymentScreenshotUrl: payment.screenshotUrl,
               paymentScreenshotKey: payment.screenshotKey,
+              paymentScreenshotUrls: normalizePaymentScreenshots(
+                payment.screenshotUrls,
+                payment.screenshotUrl
+              ),
               notes: `Converted from Payment ${payment.receiptNumber} (${payment.bankType}).`,
             },
           });

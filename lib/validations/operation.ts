@@ -47,19 +47,105 @@ export const RESUBMISSION_STATUSES = [
   "Rejected",
 ] as const;
 
-export const OPERATION_STAGES = [
-  "Doc Collection",
-  "Name Application",
-  "DSC Creation",
-  "Final Filing",
-  "Board Resolution",
-  "Hold",
-  "Refund",
-  "Ineligible",
-  "Incorporation Pending",
-  "Transfer",
-  "Closed Won",
-] as const;
+export const TEAM_STAGES_BY_TYPE: Record<TeamType, readonly string[]> = {
+  Incorporation: [
+    "Document pending from client",
+    "Incorporation pending from client",
+    "Name application filling",
+    "DSC creation",
+    "Final Filing",
+    "Board resolution preparation",
+    "Z-share certificate",
+    "MSME",
+    "ADT-1 Filing",
+    "INC 20-A filing",
+    "Process Completed",
+    "Ineligible",
+    "Hold",
+    "Transfer",
+    "Refund",
+    "Cancel",
+  ],
+  Compliance: [
+    "Document pending from client",
+    "Incorporation pending from client",
+    "Director ITR",
+    "Accounting",
+    "Audit",
+    "Company ITR",
+    "ADT1-PVT-LTD/Section8",
+    "INC 20A-PVT-LTD/Section8",
+    "Form3-LLP",
+    "DPT-3-PVT-LTD/Section8",
+    "AOC-4-PVT-LTD/Section8",
+    "MGT7-PVT-LTD/Section8",
+    "Form11-LLP",
+    "Form8-LLP",
+    "Application Submitted",
+    "Ineligible",
+    "Hold",
+    "Annual Compliance",
+    "Transfer",
+    "Refund",
+  ],
+  Funding: [
+    "Document pending from client",
+    "Incorporation pending from client",
+    "Draft work in progress",
+    "Draft in review to client",
+    "Draft approved from client",
+    "Payment pending from client",
+    "Application submitted",
+    "Application resubmitted",
+    "Ineligible",
+    "Hold",
+    "Transfer",
+    "Refund",
+    "Cancel",
+  ],
+  Certification: [
+    "Document pending from client",
+    "Incorporation pending from client",
+    "DSC work in progress",
+    "Draft work in progress",
+    "Draft in review to client",
+    "Draft approved from client",
+    "Payment pending from client",
+    "Application submitted",
+    "Application resubmitted",
+    "Selected",
+    "Ineligible",
+    "Hold",
+    "Transfer",
+    "Refund",
+    "Cancel",
+  ],
+  "Digital Marketing": [
+    "Document pending from client",
+    "Incorporation pending from client",
+    "Draft work in progress",
+    "Draft in review to client",
+    "Draft approved from client",
+    "Payment pending from client",
+    "Application submitted",
+    "Application resubmitted",
+    "Ineligible",
+    "Hold",
+    "Transfer",
+    "Refund",
+    "Cancel",
+  ],
+};
+
+export function getStagesForTeamType(teamType?: string | null): readonly string[] {
+  return TEAM_STAGES_BY_TYPE[normalizeTeamType(teamType)];
+}
+
+export const ALL_OPERATION_STAGES: readonly string[] = Array.from(
+  new Set(TEAM_TYPES.flatMap((t) => TEAM_STAGES_BY_TYPE[t]))
+);
+
+export const OPERATION_STAGES = ALL_OPERATION_STAGES;
 
 export const fileAttachmentSchema = z.object({
   url: z.string().min(1, "File URL is required"),
@@ -102,6 +188,7 @@ export function coerceEmptyToNull(val?: string | null): string | null {
 }
 
 export const operationFormSchema = z.object({
+  teamType: z.string().optional(),
   assignedTlId: z.string().optional().or(z.literal("")),
   assignedTmId: z.string().optional().or(z.literal("")),
   caCs1Id: z.string().optional().or(z.literal("")),
@@ -150,6 +237,7 @@ export interface SerializedOperation {
   companyType?: string | null;
   bookingDate: string;
   dealValue?: number;
+  dealPaymentScreenshotUrls?: string[];
 
   dealServiceId: string | null;
   serviceId: string | null;
@@ -207,3 +295,59 @@ export const bulkOperationSchema = z.object({
 });
 
 export type BulkOperationRow = z.infer<typeof bulkOperationSchema>;
+
+export const OPERATION_TABLE_COLUMNS = [
+  { key: "operationNumber", label: "Operation #", defaultVisible: true },
+  { key: "parentDealCompany", label: "Parent Deal & Company", defaultVisible: true },
+  { key: "serviceTeamType", label: "Service & Team Type", defaultVisible: true },
+  { key: "incubatorAssign", label: "Incubator & Assign Date", defaultVisible: true },
+  { key: "stage", label: "Stage", defaultVisible: true },
+  { key: "operationStage", label: "Operation Stage", defaultVisible: true },
+  { key: "assignedStaff", label: "Assigned TL & TM", defaultVisible: true },
+  { key: "statusScore", label: "Status & Score", defaultVisible: true },
+  { key: "dealValue", label: "Deal Value", defaultVisible: false },
+  { key: "contactInfo", label: "Contact Phone / Email", defaultVisible: false },
+  { key: "applicationId", label: "Application ID", defaultVisible: false },
+  { key: "actions", label: "Actions", defaultVisible: true },
+] as const;
+
+export type OperationColumnKey = (typeof OPERATION_TABLE_COLUMNS)[number]["key"];
+
+const VALID_COLUMN_KEYS = new Set<string>(OPERATION_TABLE_COLUMNS.map((c) => c.key));
+
+export interface OperationsViewConfig {
+  visibleColumns: OperationColumnKey[];
+  columnOrder: OperationColumnKey[];
+}
+
+export const DEFAULT_OPERATIONS_VIEW_CONFIG: OperationsViewConfig = {
+  visibleColumns: OPERATION_TABLE_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key),
+  columnOrder: OPERATION_TABLE_COLUMNS.map((c) => c.key),
+};
+
+export const operationsViewConfigSchema = z.object({
+  visibleColumns: z.array(z.string()).min(1, "Select at least one column"),
+  columnOrder: z.array(z.string()).min(1),
+});
+
+export function normalizeOperationsViewConfig(raw: unknown): OperationsViewConfig {
+  if (!raw || typeof raw !== "object") return DEFAULT_OPERATIONS_VIEW_CONFIG;
+  const obj = raw as { visibleColumns?: unknown; columnOrder?: unknown };
+  const rawOrder = Array.isArray(obj.columnOrder)
+    ? obj.columnOrder.filter((k): k is OperationColumnKey => typeof k === "string" && VALID_COLUMN_KEYS.has(k))
+    : [];
+  const dedupOrder = Array.from(new Set(rawOrder));
+  for (const col of OPERATION_TABLE_COLUMNS) {
+    if (!dedupOrder.includes(col.key)) dedupOrder.push(col.key);
+  }
+
+  const rawVisible = Array.isArray(obj.visibleColumns)
+    ? obj.visibleColumns.filter((k): k is OperationColumnKey => typeof k === "string" && VALID_COLUMN_KEYS.has(k))
+    : DEFAULT_OPERATIONS_VIEW_CONFIG.visibleColumns;
+  const visibleColumns = Array.from(new Set(rawVisible));
+
+  return {
+    visibleColumns: visibleColumns.length > 0 ? visibleColumns : DEFAULT_OPERATIONS_VIEW_CONFIG.visibleColumns,
+    columnOrder: dedupOrder,
+  };
+}

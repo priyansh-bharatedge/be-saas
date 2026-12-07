@@ -13,6 +13,7 @@ import {
   SerializedDealDocument,
   DealMasterData,
 } from "@/lib/validations/deal";
+import { normalizePaymentScreenshots } from "@/lib/validations/payment";
 import { DealStage, LegalStatus, Prisma, NotificationType, SystemRole } from "@prisma/client";
 import { autoSpawnDealOperationsAction } from "@/lib/actions/operations";
 import {
@@ -147,7 +148,12 @@ export async function getDealsAction(params: {
       },
     });
 
-    const serialized: SerializedDeal[] = deals.map((d) => ({
+    const serialized: SerializedDeal[] = deals.map((d) => {
+      const proofUrls = normalizePaymentScreenshots(
+        d.paymentScreenshotUrls,
+        d.paymentScreenshotUrl
+      );
+      return {
       id: d.id,
       dealNumber: d.dealNumber || "",
       title: d.title,
@@ -191,8 +197,9 @@ export async function getDealsAction(params: {
         ? `${d.partnerBdm.firstName} ${d.partnerBdm.lastName}`.trim()
         : null,
 
-      paymentScreenshotUrl: d.paymentScreenshotUrl,
-      paymentScreenshotKey: d.paymentScreenshotKey,
+      paymentScreenshotUrl: proofUrls[0] || null,
+      paymentScreenshotKey: proofUrls[0] ? d.paymentScreenshotKey : null,
+      paymentScreenshotUrls: proofUrls,
       agreementTerms: d.agreementTerms,
       legalRemarks: d.legalRemarks,
       legalDocSenderName: d.legalDocSenderName,
@@ -280,7 +287,8 @@ export async function getDealsAction(params: {
 
       createdAt: d.createdAt.toISOString(),
       updatedAt: d.updatedAt.toISOString(),
-    }));
+      };
+    });
 
     return {
       success: true,
@@ -473,6 +481,13 @@ export async function createDealAction(
       // 4. Generate collision-proof sequential deal number: DL-YYYY-XXXX
       const dealNumber = await generateNextDealNumber(tx, istYear, attempt);
 
+      const normalizedProofUrls = normalizePaymentScreenshots(
+        parsed.paymentScreenshotUrls?.length
+          ? parsed.paymentScreenshotUrls
+          : parsed.paymentProofUrls,
+        parsed.paymentScreenshotUrl
+      );
+
       const createdDeal = await tx.deal.create({
         data: {
           dealNumber,
@@ -501,8 +516,9 @@ export async function createDealAction(
           amountReceived: new Prisma.Decimal(amountReceived),
           amountPending: new Prisma.Decimal(amountPending),
 
-          paymentScreenshotUrl: parsed.paymentScreenshotUrl || null,
-          paymentScreenshotKey: parsed.paymentScreenshotKey || null,
+          paymentScreenshotUrl: normalizedProofUrls[0] || null,
+          paymentScreenshotKey: normalizedProofUrls[0] ? parsed.paymentScreenshotKey || null : null,
+          paymentScreenshotUrls: normalizedProofUrls,
           agreementTerms: isLegalOrAdmin ? (parsed.agreementTerms || null) : null,
           legalRemarks: isLegalOrAdmin ? (parsed.legalRemarks || null) : null,
           legalDocSenderName: isLegalOrAdmin ? (parsed.legalDocSenderName || null) : null,
@@ -591,6 +607,10 @@ export async function createDealAction(
           : null,
         paymentScreenshotUrl: deal.paymentScreenshotUrl,
         paymentScreenshotKey: deal.paymentScreenshotKey,
+        paymentScreenshotUrls: normalizePaymentScreenshots(
+          deal.paymentScreenshotUrls,
+          deal.paymentScreenshotUrl
+        ),
         agreementTerms: deal.agreementTerms,
         legalRemarks: deal.legalRemarks,
         legalDocSenderName: deal.legalDocSenderName,
@@ -846,6 +866,13 @@ export async function updateDealAction(
       await tx.dealService.deleteMany({ where: { dealId } });
       await tx.dealDocument.deleteMany({ where: { dealId } });
 
+      const normalizedProofUrls = normalizePaymentScreenshots(
+        parsed.paymentScreenshotUrls?.length
+          ? parsed.paymentScreenshotUrls
+          : parsed.paymentProofUrls,
+        parsed.paymentScreenshotUrl
+      );
+
       const updatedDeal = await tx.deal.update({
         where: { id: dealId },
         data: {
@@ -867,8 +894,11 @@ export async function updateDealAction(
           value: new Prisma.Decimal(totalValue),
           amountReceived: new Prisma.Decimal(amountReceived),
           amountPending: new Prisma.Decimal(amountPending),
-          paymentScreenshotUrl: parsed.paymentScreenshotUrl || null,
-          paymentScreenshotKey: parsed.paymentScreenshotKey || null,
+          paymentScreenshotUrl: normalizedProofUrls[0] || null,
+          paymentScreenshotKey: normalizedProofUrls[0]
+            ? parsed.paymentScreenshotKey || existing.paymentScreenshotKey || null
+            : null,
+          paymentScreenshotUrls: normalizedProofUrls,
           agreementTerms: isLegalOrAdmin ? (parsed.agreementTerms || null) : existing.agreementTerms,
           legalRemarks: isLegalOrAdmin ? (parsed.legalRemarks || null) : existing.legalRemarks,
           legalDocSenderName: isLegalOrAdmin ? (parsed.legalDocSenderName || null) : existing.legalDocSenderName,
@@ -960,6 +990,10 @@ export async function updateDealAction(
           : null,
         paymentScreenshotUrl: updated.paymentScreenshotUrl,
         paymentScreenshotKey: updated.paymentScreenshotKey,
+        paymentScreenshotUrls: normalizePaymentScreenshots(
+          updated.paymentScreenshotUrls,
+          updated.paymentScreenshotUrl
+        ),
         agreementTerms: updated.agreementTerms,
         legalRemarks: updated.legalRemarks,
         legalDocSenderName: updated.legalDocSenderName,

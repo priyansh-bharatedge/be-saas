@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getScopeFilter, checkPermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
+import { generateAttendanceExportResponse } from "@/lib/hrms/attendance-export";
 import * as XLSX from "xlsx";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +36,10 @@ export async function POST(
     }
 
     const body = await req.json().catch(() => ({}));
+    if (moduleKey === "attendance") {
+      return await generateAttendanceExportResponse(user, body);
+    }
+
     const {
       scope = "all", // "selected" | "all"
       selectedIds = [],

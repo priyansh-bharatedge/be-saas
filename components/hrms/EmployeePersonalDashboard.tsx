@@ -312,7 +312,9 @@ export function EmployeePersonalDashboard({
                   <span className="text-xs font-medium text-slate-400">Days Remaining</span>
                 </div>
                 <p className="text-[11px] text-slate-500 font-medium mt-1 truncate">
-                  {paidBal} Paid Leaves remaining • Short Leave: max 2/mo (3 hrs)
+                  {initialClockData?.monthlyPools
+                    ? `${initialClockData.monthlyPools.paidLeaveRemaining} PL • Late ${initialClockData.monthlyPools.lateMarksUsed}/${initialClockData.monthlyPools.lateMarksMax} • SL ${initialClockData.monthlyPools.shortLeavesUsed}/${initialClockData.monthlyPools.shortLeavesMax}`
+                    : `${paidBal} Paid Leaves remaining • Short Leave: max 2/mo`}
                 </p>
               </CardContent>
             </Card>
@@ -362,23 +364,33 @@ export function EmployeePersonalDashboard({
                     ? `${initialClockData.totalActiveHours.toFixed(2)} hrs`
                     : "0.00 hrs"}
                 </div>
-                <div className="mt-1 flex items-center gap-1.5 text-xs">
-                  {initialClockData && initialClockData.currentStatus !== "CLOCKED_OUT" ? (
-                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      Clocked In •{" "}
-                      {initialClockData.currentStatus === "MEETING_MODE"
-                        ? "Meeting Mode"
-                        : initialClockData.currentStatus === "ON_BREAK"
-                        ? "On Break"
-                        : initialClockData.currentStatus === "IDLE"
-                        ? "Idle (Paused)"
-                        : "Active (Working)"}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-slate-400 font-medium">
-                      <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
-                      Clocked Out
+                <div className="mt-1 flex flex-col gap-0.5 text-xs">
+                  <div>
+                    {initialClockData && initialClockData.currentStatus !== "CLOCKED_OUT" ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Clocked In •{" "}
+                        {initialClockData.currentStatus === "MEETING_MODE"
+                          ? "Meeting Mode"
+                          : initialClockData.currentStatus === "ON_BREAK"
+                          ? "On Break"
+                          : initialClockData.currentStatus === "IDLE"
+                          ? "Idle (Paused)"
+                          : "Active (Working)"}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-slate-400 font-medium">
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
+                        Clocked Out
+                      </span>
+                    )}
+                  </div>
+                  {initialClockData?.activeShift && (
+                    <span className="text-[10px] font-semibold text-indigo-600 truncate">
+                      {initialClockData.activeShift.name}
+                      {initialClockData.requiredShiftEndIST
+                        ? ` • Target Out ${initialClockData.requiredShiftEndIST}`
+                        : ""}
                     </span>
                   )}
                 </div>

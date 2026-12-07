@@ -66,6 +66,7 @@ export default async function HRMSLeavePage() {
           balances={balances}
           paidLeaveAccrual={leaveData?.paidLeaveAccrual}
           shortLeaveMonthly={leaveData?.shortLeaveMonthly}
+          shiftTelemetry={leaveData?.shiftTelemetry}
         />
 
         {/* 2. Review Queue Banner for Team Leaders & HR Admins (if pending items exist) */}

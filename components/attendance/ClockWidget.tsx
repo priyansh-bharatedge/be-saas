@@ -19,9 +19,60 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  CalendarClock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+function parseHHMMToMinutesClient(hhmm: string): number {
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+function formatHHMMTo12hClient(hhmm: string): string {
+  const mins = parseHHMMToMinutesClient(hhmm);
+  const h24 = Math.floor(mins / 60);
+  const m = mins % 60;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
+}
+
+function getServerAdjustedIstNowClient(
+  serverNowIso: string | undefined,
+  capturedAtMs: number
+): { totalMinutesIST: number; label12h: string } {
+  const baseMs = serverNowIso ? Date.parse(serverNowIso) : NaN;
+  const effectiveMs = Number.isFinite(baseMs)
+    ? baseMs + Math.max(0, Date.now() - capturedAtMs)
+    : Date.now();
+  const d = new Date(effectiveMs);
+  const hhmm = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr) || 0;
+  const m = Number(mStr) || 0;
+  const totalMinutesIST = h * 60 + m;
+  return {
+    totalMinutesIST,
+    label12h: `${formatHHMMTo12hClient(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`)} IST`,
+  };
+}
 import { useIdleTracker } from "@/hooks/useIdleTracker";
 import {
   TodayAttendanceState,
@@ -89,6 +140,14 @@ export default function ClockWidget({
   } | null>(null);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
   const [remoteOverride, setRemoteOverride] = useState(false);
+  const [serverSyncedAtMs, setServerSyncedAtMs] = useState<number>(() => Date.now());
+  const [, setIstTickCounter] = useState(0);
+  const [earlyOutModalOpen, setEarlyOutModalOpen] = useState(false);
+  const [earlyOutWarning, setEarlyOutWarning] = useState<{
+    remainingMinutes: number;
+    requiredShiftEnd12h: string;
+    currentIstLabel: string;
+  } | null>(null);
 
   const checkOfficeNetworkFallback = useCallback(
     async (fallbackBranchLabel?: string) => {
@@ -291,6 +350,21 @@ export default function ClockWidget({
     (state: TodayAttendanceState | null) => computeLiveDuration(state).netSeconds,
     [computeLiveDuration]
   );
+
+  // Keep serverSyncedAtMs aligned whenever attendance state refreshes from server
+  useEffect(() => {
+    if (data?.serverNowIso) {
+      setServerSyncedAtMs(Date.now());
+    }
+  }, [data?.serverNowIso]);
+
+  // 15s lightweight IST ticker so Early Block unlocks cleanly at 09:20/09:50 AM IST
+  useEffect(() => {
+    const id = setInterval(() => {
+      setIstTickCounter((n) => (n + 1) % 10000);
+    }, 15000);
+    return () => clearInterval(id);
+  }, []);
 
   // Sync initialData changes
   useEffect(() => {
@@ -527,10 +601,42 @@ export default function ClockWidget({
     isOfficeNetworkVerified ||
     (isSuperAdmin && remoteOverride);
 
+  const istNow = getServerAdjustedIstNowClient(
+    data?.serverNowIso,
+    serverSyncedAtMs
+  );
+  const shiftEarlyOpenMin = data?.activeShift
+    ? parseHHMMToMinutesClient(data.activeShift.earlyClockInOpenIST)
+    : null;
+  const shiftEarlyLockMin = data?.activeShift
+    ? parseHHMMToMinutesClient(data.activeShift.earlyLockStartIST)
+    : null;
+
+  // Early block strictly respects server earlyBlockState AND auto-unlocks once live IST time reaches opensAt
+  const isLiveEarlyBlocked = Boolean(
+    currentStatus === "CLOCKED_OUT" &&
+      !data?.clockInTime &&
+      data?.earlyBlockState?.isBlocked &&
+      shiftEarlyOpenMin !== null &&
+      shiftEarlyLockMin !== null &&
+      istNow.totalMinutesIST >= shiftEarlyLockMin &&
+      istNow.totalMinutesIST < shiftEarlyOpenMin
+  );
+  const earlyBlockMessage =
+    data?.earlyBlockState?.message ||
+    (data?.activeShift
+      ? `Clock-in opens at ${formatHHMMTo12hClient(data.activeShift.earlyClockInOpenIST)} IST.`
+      : "Clock-in is not open yet.");
+
   // Clock In handler (calls Desktop + 100m Geofence / Office IP / Admin Exempt enforced API endpoint)
   const handleClockIn = () => {
     if (isMobileOrTablet) {
       toast.error("Time Tracker can only be started from a Desktop or Laptop.");
+      return;
+    }
+
+    if (isLiveEarlyBlocked) {
+      toast.error(earlyBlockMessage);
       return;
     }
 
@@ -605,26 +711,7 @@ export default function ClockWidget({
     });
   };
 
-  // Clock Out handler (enforces 100m Geofence, Branch Office IP, or Admin/HR Location Exemption on server side)
-  const handleClockOut = () => {
-    if (!isGeoLocationExempt && (!isSuperAdmin || !remoteOverride)) {
-      if (!isOfficeNetworkVerified) {
-        if (gpsStatus !== "READY" || !gpsCoords) {
-          toast.error(
-            gpsErrorMsg ||
-              `Outside ${branchGeofence.label} office network and GPS unavailable. Enable Location Services or connect to office Wi-Fi/LAN.`
-          );
-          return;
-        }
-        if (!isInsideGeofence && distanceMeters !== null) {
-          toast.error(
-            `Clock-out denied: You are ${Math.round(distanceMeters)}m away from the ${branchGeofence.label} office (${branchGeofence.radiusMeters}m limit).`
-          );
-          return;
-        }
-      }
-    }
-
+  const executeClockOut = () => {
     startTransition(async () => {
       try {
         const punchMethod =
@@ -656,6 +743,7 @@ export default function ClockWidget({
           setData(res.data);
           setLiveActiveSeconds(computeLiveSeconds(res.data));
           emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+          setEarlyOutModalOpen(false);
           toast.success(
             isSuperAdmin && remoteOverride
               ? "Clocked out (Super Admin remote override)."
@@ -672,6 +760,45 @@ export default function ClockWidget({
         toast.error(err instanceof Error ? err.message : "Failed to clock out.");
       }
     });
+  };
+
+  // Clock Out handler (enforces Geofence/Office IP + warns on Early Clock-Out before requiredShiftEndIST)
+  const handleClockOut = () => {
+    if (!isGeoLocationExempt && (!isSuperAdmin || !remoteOverride)) {
+      if (!isOfficeNetworkVerified) {
+        if (gpsStatus !== "READY" || !gpsCoords) {
+          toast.error(
+            gpsErrorMsg ||
+              `Outside ${branchGeofence.label} office network and GPS unavailable. Enable Location Services or connect to office Wi-Fi/LAN.`
+          );
+          return;
+        }
+        if (!isInsideGeofence && distanceMeters !== null) {
+          toast.error(
+            `Clock-out denied: You are ${Math.round(distanceMeters)}m away from the ${branchGeofence.label} office (${branchGeofence.radiusMeters}m limit).`
+          );
+          return;
+        }
+      }
+    }
+
+    const reqEndMins = data?.requiredShiftEndMinutesIST ?? null;
+    if (
+      reqEndMins !== null &&
+      istNow.totalMinutesIST < reqEndMins &&
+      data?.requiredShiftEndIST
+    ) {
+      const remainingMinutes = reqEndMins - istNow.totalMinutesIST;
+      setEarlyOutWarning({
+        remainingMinutes,
+        requiredShiftEnd12h: data.requiredShiftEndIST,
+        currentIstLabel: istNow.label12h,
+      });
+      setEarlyOutModalOpen(true);
+      return;
+    }
+
+    executeClockOut();
   };
 
   // Format seconds to HH:MM:SS
@@ -733,9 +860,24 @@ export default function ClockWidget({
             <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 tracking-tight">
               Time &amp; Attendance Tracker
             </h1>
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
-              {data?.employeeName || "Staff Member"}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {data?.employeeName || "Staff Member"}
+              </p>
+              {data?.activeShift && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50/90 border border-indigo-200/80 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                  <CalendarClock className="h-3 w-3" />
+                  {data.activeShift.name} •{" "}
+                  {formatHHMMTo12hClient(data.activeShift.startTimeIST)}–
+                  {formatHHMMTo12hClient(data.activeShift.endTimeIST)} IST
+                </span>
+              )}
+              {data?.requiredShiftEndIST && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50/90 border border-amber-200/80 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  Target Out: {data.requiredShiftEndIST}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1020,10 +1162,10 @@ export default function ClockWidget({
             <div className="flex flex-col items-stretch sm:items-end gap-2">
               <Button
                 onClick={handleClockIn}
-                disabled={isPending || isMobileOrTablet}
-                aria-disabled={!canPunchWithGeo}
+                disabled={isPending || isMobileOrTablet || isLiveEarlyBlocked}
+                aria-disabled={!canPunchWithGeo || isLiveEarlyBlocked}
                 className={`${
-                  !canPunchWithGeo
+                  !canPunchWithGeo || isLiveEarlyBlocked
                     ? "bg-slate-200/90 hover:bg-slate-200/90 text-slate-500 border border-slate-300/60 cursor-not-allowed shadow-none"
                     : "bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 shadow-lg shadow-slate-900/15 hover:scale-[1.02] active:scale-[0.98]"
                 } disabled:bg-slate-200/90 disabled:text-slate-500 disabled:cursor-not-allowed font-semibold px-7 py-5 rounded-full flex items-center justify-center gap-2 text-xs tracking-wide transition-all`}
@@ -1033,8 +1175,18 @@ export default function ClockWidget({
                 ) : (
                   <Play className="h-4 w-4 fill-current" />
                 )}
-                {isPending ? "Connecting..." : "Clock In for Today"}
+                {isPending
+                  ? "Connecting..."
+                  : isLiveEarlyBlocked && data?.activeShift
+                    ? `Opens at ${formatHHMMTo12hClient(data.activeShift.earlyClockInOpenIST)} IST`
+                    : "Clock In for Today"}
               </Button>
+              {isLiveEarlyBlocked && (
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] font-semibold">
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                  <span>{earlyBlockMessage}</span>
+                </div>
+              )}
               {isMobileOrTablet && (
                 <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">
                   <Smartphone className="h-3.5 w-3.5 shrink-0 text-amber-600" />
@@ -1152,6 +1304,37 @@ export default function ClockWidget({
           )}
         </div>
       </div>
+
+      {/* Live Shift Pools & Monthly IST Quotas Strip */}
+      {data?.monthlyPools && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-2xl bg-slate-50/80 border border-slate-200/70 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            {data.arrivalCategory && (
+              <span className="font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700">
+                {data.arrivalCategory.replace(/_/g, " ")}
+              </span>
+            )}
+            <span className="font-semibold text-amber-800">
+              Late Marks: <strong>{data.monthlyPools.lateMarksUsed}/{data.monthlyPools.lateMarksMax}</strong>
+            </span>
+            <span className="text-slate-300">•</span>
+            <span className="font-semibold text-orange-800">
+              Short Leaves: <strong>{data.monthlyPools.shortLeavesUsed}/{data.monthlyPools.shortLeavesMax}</strong>
+            </span>
+            {data.monthlyPools.halfDaysThisMonth > 0 && (
+              <>
+                <span className="text-slate-300">•</span>
+                <span className="font-semibold text-rose-700">
+                  Half-Days: <strong>{data.monthlyPools.halfDaysThisMonth}</strong>
+                </span>
+              </>
+            )}
+          </div>
+          <span className="font-bold text-emerald-700">
+            Paid Leave Balance: {data.monthlyPools.paidLeaveRemaining} day(s)
+          </span>
+        </div>
+      )}
 
       {/* Morning Late-Coming / Half-Day Automated Evaluation Banner */}
       {data?.lateReason && (
@@ -1368,6 +1551,53 @@ export default function ClockWidget({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Early Clock-Out Confirmation Dialog */}
+      <Dialog open={earlyOutModalOpen} onOpenChange={setEarlyOutModalOpen}>
+        <DialogContent className="sm:max-w-md rounded-3xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-amber-900">
+              <AlertTriangle className="h-5 w-5 text-amber-600" />
+              Early Clock-Out Warning (IST)
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600 pt-1">
+              {earlyOutWarning ? (
+                <>
+                  Current IST time is{" "}
+                  <strong>{earlyOutWarning.currentIstLabel}</strong>. Your
+                  required shift completion time today is{" "}
+                  <strong>{earlyOutWarning.requiredShiftEnd12h}</strong> (
+                  <strong>{earlyOutWarning.remainingMinutes} min</strong>{" "}
+                  remaining
+                  {data?.compensationMinutesRequired
+                    ? `, including ${data.compensationMinutesRequired}m reporting compensation`
+                    : ""}
+                  ).
+                </>
+              ) : (
+                "You are clocking out before your scheduled shift end time."
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-end">
+            <Button
+              variant="outline"
+              onClick={() => setEarlyOutModalOpen(false)}
+              disabled={isPending}
+              className="rounded-xl text-xs"
+            >
+              Stay Clocked In
+            </Button>
+            <Button
+              onClick={executeClockOut}
+              disabled={isPending}
+              className="rounded-xl text-xs bg-[#F0944D] hover:bg-[#E07E32] text-white font-bold"
+            >
+              {isPending ? "Finalizing..." : "Confirm Early Clock-Out"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

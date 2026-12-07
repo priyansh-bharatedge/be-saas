@@ -1,17 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { SerializedSocialPost } from "@/lib/actions/social";
 import {
-  SerializedSocialPost,
-  getSocialPostsAction,
-  createSocialPostAction,
-  updateSocialPostAction,
-  togglePinSocialPostAction,
-  deleteSocialPostAction,
-  toggleSocialReactionAction,
-  addSocialCommentAction,
-  deleteSocialCommentAction,
-} from "@/lib/actions/social";
+  SOCIAL_REACTIONS,
+  formatSocialIstTimestamp,
+} from "@/lib/hrms/social-helpers";
 import {
   Pin,
   PinOff,
@@ -24,10 +18,13 @@ import {
   X,
   FileText,
   Loader2,
+  Megaphone,
+  Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
+import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import { toast } from "sonner";
 
 interface SocialWallViewProps {
@@ -36,39 +33,54 @@ interface SocialWallViewProps {
   currentUserId: string;
 }
 
-const QUICK_REACTIONS = [
-  { emoji: "👍", label: "Like" },
-  { emoji: "🎉", label: "Celebrate" },
-  { emoji: "❤️", label: "Heart" },
-  { emoji: "👏", label: "Clap" },
-];
+function getInitials(name: string): string {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .map((n) => n[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+}
 
 export default function SocialWallView({
   initialPosts,
   canManagePosts,
+  currentUserId,
 }: SocialWallViewProps) {
   const [posts, setPosts] = useState<SerializedSocialPost[]>(initialPosts);
   const [isPending, startTransition] = useTransition();
 
-  // Composer / Editor State (HR Admin / Super Admin only)
+  // Open Composer State (Available to ALL active employees; Pin & Official Announcement restricted to HR/Super Admin)
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [composerContent, setComposerContent] = useState("");
   const [composerPinned, setComposerPinned] = useState(false);
+  const [composerAnnouncement, setComposerAnnouncement] = useState(false);
   const [composerMedia, setComposerMedia] = useState<
     { url: string; fileName?: string; mimeType?: string }[]
   >([]);
   const [isUploading, setIsUploading] = useState(false);
 
-  // Per-post comment draft & delete confirmation
+  // Per-post comment draft, reaction popover & delete confirmation
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
+  const [openReactorKey, setOpenReactorKey] = useState<string | null>(null);
   const [postToDelete, setPostToDelete] = useState<SerializedSocialPost | null>(null);
 
   const refreshFeed = async () => {
-    const res = await getSocialPostsAction();
-    if (res.success && res.data) {
-      setPosts(res.data.posts);
+    const res = await fetch("/api/hrms/social", { cache: "no-store" });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.success && json?.data?.posts) {
+      setPosts(json.data.posts);
     }
+  };
+
+  const resetComposer = () => {
+    setEditingPostId(null);
+    setComposerContent("");
+    setComposerPinned(false);
+    setComposerAnnouncement(false);
+    setComposerMedia([]);
   };
 
   const handleUploadMedia = async (files: FileList | null) => {
@@ -95,7 +107,7 @@ export default function SocialWallView({
       }
       if (uploaded.length > 0) {
         setComposerMedia((prev) => [...prev, ...uploaded]);
-        toast.success(`Uploaded ${uploaded.length} media file(s).`);
+        toast.success(`Uploaded ${uploaded.length} media file(s) to Cloudflare R2.`);
       }
     } finally {
       setIsUploading(false);
@@ -104,33 +116,44 @@ export default function SocialWallView({
 
   const handlePublishOrUpdate = () => {
     if (!composerContent.trim()) {
-      toast.error("Please write an announcement or message first.");
+      toast.error("Please write a message, shoutout, or announcement first.");
       return;
     }
 
     startTransition(async () => {
-      const res = editingPostId
-        ? await updateSocialPostAction({
-            id: editingPostId,
-            content: composerContent,
-            mediaUrls: composerMedia,
-            isPinned: composerPinned,
-          })
-        : await createSocialPostAction({
-            content: composerContent,
-            mediaUrls: composerMedia,
-            isPinned: composerPinned,
-          });
+      const payload: Record<string, unknown> = {
+        content: composerContent,
+        mediaUrls: composerMedia,
+      };
+      if (canManagePosts) {
+        payload.isPinned = composerPinned;
+        payload.isAnnouncement = composerAnnouncement;
+      }
 
-      if (res.success) {
-        toast.success(editingPostId ? "Post updated!" : "Announcement posted to Social Wall!");
-        setEditingPostId(null);
-        setComposerContent("");
-        setComposerPinned(false);
-        setComposerMedia([]);
+      const endpoint = editingPostId
+        ? `/api/hrms/social/${editingPostId}`
+        : "/api/hrms/social";
+      const method = editingPostId ? "PATCH" : "POST";
+
+      const res = await fetch(endpoint, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+
+      if (res.ok && json.success) {
+        toast.success(
+          editingPostId
+            ? "Post updated cleanly!"
+            : canManagePosts && composerAnnouncement
+              ? "Official announcement published and staff notified!"
+              : "Post published to BharatEdge Social Wall!"
+        );
+        resetComposer();
         await refreshFeed();
       } else {
-        toast.error(res.error || "Failed to save post.");
+        toast.error(json.error || "Failed to save post.");
       }
     });
   };
@@ -139,18 +162,24 @@ export default function SocialWallView({
     setEditingPostId(post.id);
     setComposerContent(post.content);
     setComposerPinned(post.isPinned);
+    setComposerAnnouncement(post.isAnnouncement);
     setComposerMedia(post.mediaUrls || []);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleTogglePin = (postId: string) => {
     startTransition(async () => {
-      const res = await togglePinSocialPostAction(postId);
-      if (res.success) {
-        toast.success(res.data?.isPinned ? "Post pinned to top." : "Post unpinned.");
+      const res = await fetch(`/api/hrms/social/${postId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "toggle_pin" }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        toast.success(json.data?.isPinned ? "Post pinned to top." : "Post unpinned.");
         await refreshFeed();
       } else {
-        toast.error(res.error || "Failed to toggle pin.");
+        toast.error(json.error || "Failed to toggle pin.");
       }
     });
   };
@@ -159,24 +188,32 @@ export default function SocialWallView({
     if (!postToDelete) return;
     const id = postToDelete.id;
     startTransition(async () => {
-      const res = await deleteSocialPostAction(id);
-      if (res.success) {
+      const res = await fetch(`/api/hrms/social/${id}`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
         toast.success("Post removed from Social Wall.");
         setPostToDelete(null);
         setPosts((prev) => prev.filter((p) => p.id !== id));
       } else {
-        toast.error(res.error || "Failed to delete post.");
+        toast.error(json.error || "Failed to delete post.");
       }
     });
   };
 
-  const handleToggleReaction = (postId: string, emoji: string) => {
+  const handleToggleReaction = (postId: string, emoji: string, type: string) => {
     startTransition(async () => {
-      const res = await toggleSocialReactionAction({ postId, emoji });
-      if (res.success) {
+      const res = await fetch(`/api/hrms/social/${postId}/react`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emoji, type }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
         await refreshFeed();
       } else {
-        toast.error(res.error || "Failed to update reaction.");
+        toast.error(json.error || "Failed to update reaction.");
       }
     });
   };
@@ -186,174 +223,182 @@ export default function SocialWallView({
     if (!content) return;
 
     startTransition(async () => {
-      const res = await addSocialCommentAction({ postId, content });
-      if (res.success) {
+      const res = await fetch(`/api/hrms/social/${postId}/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
         setCommentDrafts((prev) => ({ ...prev, [postId]: "" }));
         setExpandedComments((prev) => ({ ...prev, [postId]: true }));
         await refreshFeed();
       } else {
-        toast.error(res.error || "Failed to post comment.");
+        toast.error(json.error || "Failed to post comment.");
       }
     });
   };
 
   const handleDeleteComment = (commentId: string) => {
     startTransition(async () => {
-      const res = await deleteSocialCommentAction(commentId);
-      if (res.success) {
+      const res = await fetch(`/api/hrms/social/comments/${commentId}`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
         toast.success("Comment deleted.");
         await refreshFeed();
       } else {
-        toast.error(res.error || "Failed to delete comment.");
+        toast.error(json.error || "Failed to delete comment.");
       }
-    });
-  };
-
-  const formatDateTime = (iso: string) => {
-    const d = new Date(iso);
-    return d.toLocaleString("en-IN", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
     });
   };
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
-      {/* HR Admin / HR HOD / Super Admin Post Composer */}
-      {canManagePosts && (
-        <div className="rounded-[32px] bg-white/80 dark:bg-slate-900/80 backdrop-blur-2xl border border-white/90 dark:border-slate-800 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="h-9 w-9 rounded-2xl bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white flex items-center justify-center shadow-xs">
-                <Sparkles className="h-4 w-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  {editingPostId ? "Edit Social Wall Announcement" : "Share Organization Announcement"}
-                </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Visible to all employees across CRM, HRMS, and Support Desk
-                </p>
-              </div>
+      {/* Open Employee Social Wall Composer */}
+      <div className="rounded-[32px] bg-white/80 dark:bg-slate-900/80 backdrop-blur-2xl border border-white/90 dark:border-slate-800 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="h-9 w-9 rounded-2xl bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white flex items-center justify-center shadow-xs">
+              <Sparkles className="h-4 w-4" />
             </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {editingPostId
+                  ? "Edit Social Wall Post"
+                  : "Share an Update, Shoutout, or Announcement"}
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Visible to all employees across Ahmedabad, Jaipur, and Chennai — CRM, HRMS, and Support Desk
+              </p>
+            </div>
+          </div>
 
-            {editingPostId && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setEditingPostId(null);
-                  setComposerContent("");
-                  setComposerPinned(false);
-                  setComposerMedia([]);
+          {editingPostId && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={resetComposer}
+              className="text-xs text-slate-500 rounded-full"
+            >
+              Cancel Edit
+            </Button>
+          )}
+        </div>
+
+        <Textarea
+          placeholder="Share team wins, work updates, shoutouts, event photos, or announcements..."
+          value={composerContent}
+          onChange={(e) => setComposerContent(e.target.value)}
+          className="min-h-[110px] rounded-2xl bg-slate-50/80 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 leading-relaxed resize-y"
+        />
+
+        {/* Attached Media Previews */}
+        {composerMedia.length > 0 && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {composerMedia.map((m, idx) => {
+              const isImage =
+                m.mimeType?.startsWith("image/") ||
+                /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(m.url);
+              return (
+                <div
+                  key={`${m.url}-${idx}`}
+                  className="relative group rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                >
+                  {isImage ? (
+                    <img
+                      src={m.url}
+                      alt={m.fileName || "Uploaded media"}
+                      className="w-full h-28 object-cover"
+                    />
+                  ) : (
+                    <div className="h-28 flex flex-col items-center justify-center p-3 text-center text-xs text-slate-600 dark:text-slate-300">
+                      <FileText className="h-6 w-6 text-[#588594] mb-1" />
+                      <span className="truncate w-full text-[11px]">
+                        {m.fileName || "Attachment"}
+                      </span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setComposerMedia((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-slate-900/75 text-white flex items-center justify-center hover:bg-rose-600 transition-colors cursor-pointer"
+                    title="Remove media"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer transition-colors">
+              {isUploading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F0944D]" />
+              ) : (
+                <ImagePlus className="h-3.5 w-3.5 text-[#F0944D]" />
+              )}
+              <span>{isUploading ? "Uploading..." : "Add Photos / Media"}</span>
+              <input
+                type="file"
+                multiple
+                accept="image/*,video/*,.pdf"
+                disabled={isUploading}
+                onChange={(e) => {
+                  handleUploadMedia(e.target.files);
+                  e.target.value = "";
                 }}
-                className="text-xs text-slate-500 rounded-full"
-              >
-                Cancel Edit
-              </Button>
+                className="hidden"
+              />
+            </label>
+
+            {canManagePosts && (
+              <>
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={composerPinned}
+                    onChange={(e) => setComposerPinned(e.target.checked)}
+                    className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D]"
+                  />
+                  <Pin className="h-3.5 w-3.5 text-[#F0944D]" />
+                  Pin to Top
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={composerAnnouncement}
+                    onChange={(e) => setComposerAnnouncement(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <Megaphone className="h-3.5 w-3.5 text-indigo-600" />
+                  Official Announcement
+                </label>
+              </>
             )}
           </div>
 
-          <Textarea
-            placeholder="Share company milestones, shoutouts, event photos, or HR updates..."
-            value={composerContent}
-            onChange={(e) => setComposerContent(e.target.value)}
-            className="min-h-[110px] rounded-2xl bg-slate-50/80 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 leading-relaxed resize-y"
-          />
-
-          {/* Attached Media Previews */}
-          {composerMedia.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {composerMedia.map((m, idx) => {
-                const isImage =
-                  m.mimeType?.startsWith("image/") ||
-                  /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(m.url);
-                return (
-                  <div
-                    key={`${m.url}-${idx}`}
-                    className="relative group rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  >
-                    {isImage ? (
-                      <img
-                        src={m.url}
-                        alt={m.fileName || "Uploaded media"}
-                        className="w-full h-28 object-cover"
-                      />
-                    ) : (
-                      <div className="h-28 flex flex-col items-center justify-center p-3 text-center text-xs text-slate-600 dark:text-slate-300">
-                        <FileText className="h-6 w-6 text-[#588594] mb-1" />
-                        <span className="truncate w-full text-[11px]">
-                          {m.fileName || "Attachment"}
-                        </span>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setComposerMedia((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="absolute top-1.5 right-1.5 h-6 w-6 rounded-full bg-slate-900/75 text-white flex items-center justify-center hover:bg-rose-600 transition-colors cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-3">
-              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer transition-colors">
-                {isUploading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#F0944D]" />
-                ) : (
-                  <ImagePlus className="h-3.5 w-3.5 text-[#F0944D]" />
-                )}
-                <span>{isUploading ? "Uploading..." : "Add Photos / Media"}</span>
-                <input
-                  type="file"
-                  multiple
-                  accept="image/*,video/*,.pdf"
-                  disabled={isUploading}
-                  onChange={(e) => {
-                    handleUploadMedia(e.target.files);
-                    e.target.value = "";
-                  }}
-                  className="hidden"
-                />
-              </label>
-
-              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={composerPinned}
-                  onChange={(e) => setComposerPinned(e.target.checked)}
-                  className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D]"
-                />
-                <Pin className="h-3.5 w-3.5 text-[#F0944D]" />
-                Pin to Top
-              </label>
-            </div>
-
-            <Button
-              onClick={handlePublishOrUpdate}
-              disabled={isPending || isUploading || !composerContent.trim()}
-              className="rounded-full bg-gradient-to-r from-[#588594] to-[#4A7280] hover:from-[#4A7280] hover:to-[#3D606C] text-white text-xs font-semibold px-6 shadow-sm flex items-center gap-1.5 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-              {isPending
-                ? "Publishing..."
-                : editingPostId
-                ? "Update Post"
-                : "Publish Post"}
-            </Button>
-          </div>
+          <Button
+            onClick={handlePublishOrUpdate}
+            disabled={isPending || isUploading || !composerContent.trim()}
+            className="rounded-full bg-gradient-to-r from-[#588594] to-[#4A7280] hover:from-[#4A7280] hover:to-[#3D606C] text-white text-xs font-semibold px-6 shadow-sm flex items-center gap-1.5 cursor-pointer"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {isPending
+              ? "Publishing..."
+              : editingPostId
+                ? "UPDATE POST"
+                : "PUBLISH POST"}
+          </Button>
         </div>
-      )}
+      </div>
 
       {/* Feed Stream */}
       {posts.length === 0 ? (
@@ -363,22 +408,19 @@ export default function SocialWallView({
             Welcome to the BharatEdge Social Wall
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {canManagePosts
-              ? "Publish your first announcement, team celebration, or milestone above!"
-              : "No announcements posted yet. Check back soon for team celebrations and HR updates."}
+            Publish your first team update, shoutout, celebration, or announcement above!
           </p>
         </div>
       ) : (
         <div className="space-y-5">
           {posts.map((post) => {
-            const initials = post.authorName
-              .split(" ")
-              .map((n) => n[0])
-              .slice(0, 2)
-              .join("")
-              .toUpperCase();
+            const initials = getInitials(post.authorName);
             const showComments =
               expandedComments[post.id] ?? post.comments.length <= 3;
+            const isAuthor = post.authorId === currentUserId;
+            const allowEdit = post.canEdit ?? (isAuthor || canManagePosts);
+            const allowDelete = post.canDelete ?? (isAuthor || canManagePosts);
+            const allowPin = post.canPin ?? canManagePosts;
 
             return (
               <article
@@ -386,7 +428,9 @@ export default function SocialWallView({
                 className={`rounded-[30px] bg-white/80 dark:bg-slate-900/80 backdrop-blur-2xl border shadow-[0_10px_35px_rgba(0,0,0,0.03)] p-6 space-y-4 transition-all ${
                   post.isPinned
                     ? "border-[#F0944D]/50 ring-1 ring-[#F0944D]/20"
-                    : "border-white/80 dark:border-slate-800"
+                    : post.isAnnouncement
+                      ? "border-indigo-300/60 ring-1 ring-indigo-200/40"
+                      : "border-white/80 dark:border-slate-800"
                 }`}
               >
                 {/* Header */}
@@ -408,6 +452,12 @@ export default function SocialWallView({
                         <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
                           {post.authorName}
                         </span>
+                        {post.isAnnouncement && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                            <Megaphone className="h-2.5 w-2.5" />
+                            Official Announcement
+                          </span>
+                        )}
                         {post.isPinned && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-orange-50 dark:bg-orange-950/50 border border-[#F0944D]/40 text-[#C66318] dark:text-[#F0944D] text-[10px] font-bold">
                             <Pin className="h-2.5 w-2.5" />
@@ -416,42 +466,49 @@ export default function SocialWallView({
                         )}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {post.authorDesignation} • {post.authorDepartment} •{" "}
-                        {formatDateTime(post.createdAt)}
+                        {post.authorDesignation} • {post.authorDepartment}
+                        {post.authorBranch ? ` (${post.authorBranch})` : ""} •{" "}
+                        {formatSocialIstTimestamp(post.createdAt)}
                       </div>
                     </div>
                   </div>
 
-                  {canManagePosts && (
+                  {(allowPin || allowEdit || allowDelete) && (
                     <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePin(post.id)}
-                        className="p-2 rounded-full text-slate-400 hover:text-[#F0944D] hover:bg-orange-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        title={post.isPinned ? "Unpin Post" : "Pin to Top"}
-                      >
-                        {post.isPinned ? (
-                          <PinOff className="h-4 w-4" />
-                        ) : (
-                          <Pin className="h-4 w-4" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleStartEdit(post)}
-                        className="p-2 rounded-full text-slate-400 hover:text-[#588594] hover:bg-[#EBF3F6] dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        title="Edit Post"
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPostToDelete(post)}
-                        className="p-2 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        title="Delete Post"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {allowPin && (
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin(post.id)}
+                          className="p-2 rounded-full text-slate-400 hover:text-[#F0944D] hover:bg-orange-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          title={post.isPinned ? "Unpin Post" : "Pin to Top"}
+                        >
+                          {post.isPinned ? (
+                            <PinOff className="h-4 w-4" />
+                          ) : (
+                            <Pin className="h-4 w-4" />
+                          )}
+                        </button>
+                      )}
+                      {allowEdit && (
+                        <button
+                          type="button"
+                          onClick={() => handleStartEdit(post)}
+                          className="p-2 rounded-full text-slate-400 hover:text-[#588594] hover:bg-[#EBF3F6] dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          title="Edit Post"
+                        >
+                          <Edit3 className="h-4 w-4" />
+                        </button>
+                      )}
+                      {allowDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setPostToDelete(post)}
+                          className="p-2 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          title="Delete Post"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -476,19 +533,24 @@ export default function SocialWallView({
                         /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(m.url);
                       if (isImage) {
                         return (
-                          <a
+                          <button
                             key={`${m.url}-${idx}`}
-                            href={m.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="block rounded-2xl overflow-hidden border border-slate-200/80 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                            type="button"
+                            onClick={() =>
+                              openDocumentPreview(
+                                m.url,
+                                m.fileName || `${post.authorName} — Photo ${idx + 1}`,
+                                "image"
+                              )
+                            }
+                            className="block rounded-2xl overflow-hidden border border-slate-200/80 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 cursor-pointer text-left"
                           >
                             <img
                               src={m.url}
                               alt={m.fileName || "Post photo"}
                               className="w-full max-h-96 object-cover hover:scale-[1.01] transition-transform"
                             />
-                          </a>
+                          </button>
                         );
                       }
                       return (
@@ -500,40 +562,103 @@ export default function SocialWallView({
                           className="flex items-center gap-2.5 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-[#588594] hover:underline"
                         >
                           <FileText className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{m.fileName || "View Attached File"}</span>
+                          <span className="truncate">
+                            {m.fileName || "View Attached File"}
+                          </span>
                         </a>
                       );
                     })}
                   </div>
                 )}
 
-                {/* Emoji Reaction Bar */}
+                {/* Interactive Emoji Reaction Bar & Who Reacted Popover */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {QUICK_REACTIONS.map((item) => {
-                      const stat = post.reactions.find((r) => r.emoji === item.emoji);
+                  <div className="flex flex-wrap items-center gap-1.5 relative">
+                    {SOCIAL_REACTIONS.map((item) => {
+                      const stat = post.reactions.find(
+                        (r) => r.emoji === item.emoji || r.type === item.type
+                      );
                       const count = stat?.count || 0;
                       const reacted = stat?.reactedByMe || false;
+                      const popoverKey = `${post.id}-${item.type}`;
+                      const isPopoverOpen = openReactorKey === popoverKey && count > 0;
 
                       return (
-                        <button
-                          key={item.emoji}
-                          type="button"
-                          onClick={() => handleToggleReaction(post.id, item.emoji)}
-                          title={
-                            stat?.reactors.length
-                              ? `${item.label}: ${stat.reactors.join(", ")}`
-                              : item.label
-                          }
-                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
-                            reacted
-                              ? "bg-[#EBF3F6] dark:bg-sky-950/60 border-[#588594] text-[#274854] dark:text-[#ACCAD5]"
-                              : "bg-slate-50 dark:bg-slate-800 border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700"
-                          }`}
-                        >
-                          <span>{item.emoji}</span>
-                          {count > 0 && <span className="font-mono text-[11px]">{count}</span>}
-                        </button>
+                        <div key={item.type} className="relative flex items-center">
+                          <div className="inline-flex items-center rounded-full border overflow-hidden transition-all shadow-2xs border-slate-200/80 dark:border-slate-700">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleToggleReaction(post.id, item.emoji, item.type)
+                              }
+                              title={
+                                count > 0
+                                  ? `${item.label} (${count}) — Click to react or toggle`
+                                  : item.label
+                              }
+                              className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                                reacted
+                                  ? "bg-[#EBF3F6] dark:bg-sky-950/60 text-[#274854] dark:text-[#ACCAD5]"
+                                  : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700"
+                              }`}
+                            >
+                              <span>{item.emoji}</span>
+                              <span>{item.label}</span>
+                              {count > 0 && (
+                                <span className="font-mono text-[11px] font-bold">
+                                  {count}
+                                </span>
+                              )}
+                            </button>
+
+                            {count > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOpenReactorKey((prev) =>
+                                    prev === popoverKey ? null : popoverKey
+                                  )
+                                }
+                                className="px-1.5 py-1 bg-white/80 dark:bg-slate-800 border-l border-slate-200/80 dark:border-slate-700 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                title="See who reacted"
+                              >
+                                <Users className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+
+                          {isPopoverOpen && stat && (
+                            <div className="absolute bottom-full left-0 mb-2 z-30 w-56 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200 dark:border-slate-700 shadow-xl p-2.5 text-xs">
+                              <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-100 dark:border-slate-800">
+                                <span className="font-bold text-slate-800 dark:text-slate-100">
+                                  {item.emoji} {item.label} ({count})
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setOpenReactorKey(null)}
+                                  className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                              <ul className="space-y-1 max-h-36 overflow-y-auto">
+                                {stat.reactors.map((r) => (
+                                  <li
+                                    key={r.id}
+                                    className="flex items-center justify-between gap-2 text-[11px]"
+                                  >
+                                    <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                                      {r.name}
+                                    </span>
+                                    <span className="text-[10px] text-slate-400 shrink-0">
+                                      {r.department}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -549,7 +674,7 @@ export default function SocialWallView({
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer"
                   >
                     <MessageCircle className="h-3.5 w-3.5" />
-                    {post.comments.length} Comment{post.comments.length === 1 ? "" : "s"}
+                    Comments ({post.comments.length})
                   </button>
                 </div>
 
@@ -557,36 +682,61 @@ export default function SocialWallView({
                 <div className="space-y-2.5 pt-2">
                   {showComments && post.comments.length > 0 && (
                     <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                      {post.comments.map((c) => (
-                        <div
-                          key={c.id}
-                          className="flex items-start justify-between gap-2.5 p-3 rounded-2xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 text-xs"
-                        >
-                          <div className="space-y-0.5 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-bold text-slate-900 dark:text-slate-100">
-                                {c.authorName}
-                              </span>
-                              <span className="text-[10px] text-slate-400">
-                                {c.authorDepartment} • {formatDateTime(c.createdAt)}
-                              </span>
+                      {post.comments.map((c) => {
+                        const commentInitials = getInitials(c.authorName);
+                        const allowCommentDelete =
+                          c.canDelete ||
+                          c.employeeId === currentUserId ||
+                          canManagePosts;
+
+                        return (
+                          <div
+                            key={c.id}
+                            className="flex items-start justify-between gap-2.5 p-3 rounded-2xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 text-xs"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              {c.authorAvatarUrl ? (
+                                <img
+                                  src={c.authorAvatarUrl}
+                                  alt={c.authorName}
+                                  className="h-7 w-7 rounded-full object-cover border border-[#ACCAD5]/60 shrink-0 mt-0.5"
+                                />
+                              ) : (
+                                <div className="h-7 w-7 rounded-full bg-gradient-to-br from-[#ACCAD5] to-[#588594] text-white font-bold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
+                                  {commentInitials}
+                                </div>
+                              )}
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-slate-900 dark:text-slate-100">
+                                    {c.authorName}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500">
+                                    {c.authorDesignation} • {c.authorDepartment}
+                                  </span>
+                                  <span className="text-[10px] text-slate-400">
+                                    • {formatSocialIstTimestamp(c.createdAt)}
+                                  </span>
+                                </div>
+                                <p className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
+                                  {c.content}
+                                </p>
+                              </div>
                             </div>
-                            <p className="text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
-                              {c.content}
-                            </p>
+
+                            {allowCommentDelete && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteComment(c.id)}
+                                className="p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-700 shrink-0 cursor-pointer"
+                                title="Delete comment"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
-                          {c.canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteComment(c.id)}
-                              className="p-1 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-700 shrink-0 cursor-pointer"
-                              title="Delete comment"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
@@ -642,4 +792,3 @@ export default function SocialWallView({
     </div>
   );
 }
-
