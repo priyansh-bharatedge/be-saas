@@ -29,6 +29,7 @@ import {
   RotateCcw,
   Calendar,
   UploadCloud,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,8 +38,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 import DealFormModal from "@/components/crm/DealFormModal";
 import DealDetailModal from "@/components/crm/DealDetailModal";
+import OperationDetailModal from "@/components/crm/OperationDetailModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
-import BulkImportWizard from "@/components/shared/BulkImportWizard";
+import RelationalCrmImportModal from "@/components/crm/RelationalCrmImportModal";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
@@ -52,6 +54,7 @@ import {
 } from "@/lib/validations/deal";
 import {
   TEAM_TYPES,
+  SerializedOperation,
   normalizeTeamType,
 } from "@/lib/validations/operation";
 import {
@@ -68,6 +71,8 @@ import { DealStage, LegalStatus } from "@prisma/client";
 interface DealsViewProps {
   initialDeals: SerializedDeal[];
   masterData: DealMasterData;
+  focusedDeal?: SerializedDeal | null;
+  isCrossModuleInspect?: boolean;
   isAccountsUser: boolean;
   isLegalUser: boolean;
   isSalesUser?: boolean;
@@ -77,6 +82,8 @@ interface DealsViewProps {
 export default function DealsView({
   initialDeals,
   masterData,
+  focusedDeal = null,
+  isCrossModuleInspect = false,
   isAccountsUser,
   isLegalUser,
   isSalesUser = false,
@@ -120,7 +127,11 @@ export default function DealsView({
     runBulkDelete: runDealBulkDelete,
   } = useSuperAdminBulkSelect();
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const [viewDeal, setViewDeal] = useState<SerializedDeal | null>(null);
+  const [importMode, setImportMode] = useState<"deals" | "subform">("deals");
+  const [viewDeal, setViewDeal] = useState<SerializedDeal | null>(
+    isCrossModuleInspect && focusedDeal ? focusedDeal : null
+  );
+  const [inspectOperation, setInspectOperation] = useState<SerializedOperation | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Track already-handled openDealId / focusDealId from query params to prevent auto-reopening loops
@@ -158,14 +169,33 @@ export default function DealsView({
       return;
     }
     if (handledFocusDealIdRef.current !== focusDealId) {
-      const match = deals.find((d) => d.id === focusDealId || d.dealNumber === focusDealId);
+      const match =
+        deals.find((d) => d.id === focusDealId || d.dealNumber === focusDealId) ||
+        (focusedDeal &&
+        (focusedDeal.id === focusDealId || focusedDeal.dealNumber === focusDealId)
+          ? focusedDeal
+          : undefined);
       if (match) {
         handledFocusDealIdRef.current = focusDealId;
         setHighlightedDealId(match.id);
         setViewDeal(match);
       }
     }
-  }, [focusDealId, deals]);
+  }, [focusDealId, deals, focusedDeal]);
+
+  const handleOpenChildOperation = async (operationId: string) => {
+    try {
+      const res = await fetch(`/api/crm/operations/${encodeURIComponent(operationId)}`);
+      const json = await res.json();
+      if (!res.ok || !json.success || !json.operation) {
+        toast.error(json.error || "Unable to load linked operation details.");
+        return;
+      }
+      setInspectOperation(json.operation);
+    } catch {
+      toast.error("Unable to load linked operation details.");
+    }
+  };
 
   // Clean close modal handler that purges query parameters
   const handleCloseModal = (open: boolean) => {
@@ -509,6 +539,62 @@ export default function DealsView({
     }
   };
 
+  if (isCrossModuleInspect && focusedDeal) {
+    return (
+      <div className="space-y-4">
+        <div className="p-4 rounded-2xl border border-slate-200 bg-white/85 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#588594]">
+              Operations Cross-Module Parent Deal Lookup
+            </p>
+            <h3 className="text-base font-bold text-slate-900 mt-0.5">
+              {focusedDeal.companyName} • {focusedDeal.dealNumber}
+            </h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setViewDeal(focusedDeal)}
+              className="h-8 text-xs font-semibold gap-1.5"
+            >
+              <Eye className="h-3.5 w-3.5 text-[#F0944D]" />
+              Open Parent Deal Details
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => router.push("/crm/operations")}
+              className="h-8 text-xs"
+            >
+              Back to Operations
+            </Button>
+          </div>
+        </div>
+
+        <DealDetailModal
+          open={Boolean(viewDeal)}
+          onOpenChange={(open) => {
+            if (!open) setViewDeal(null);
+          }}
+          deal={viewDeal}
+          onSelectOperation={handleOpenChildOperation}
+          canEdit={false}
+          isSalesUser={false}
+        />
+
+        <OperationDetailModal
+          open={Boolean(inspectOperation)}
+          onOpenChange={(open) => !open && setInspectOperation(null)}
+          operation={inspectOperation}
+          canEdit={false}
+        />
+      </div>
+    );
+  }
+
   return (
     <PermissionGuard product="CRM" moduleKey="deals">
       <div className="space-y-6">
@@ -741,8 +827,8 @@ export default function DealsView({
         </div>
       )}
 
-      {/* 3. DYNAMIC FILTER & ACTION TOOLBAR */}
-      <div className="relative z-20 p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3">
+          {/* 3. DYNAMIC FILTER & ACTION TOOLBAR */}
+          <div className="relative z-20 p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="relative">
                 <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -863,16 +949,34 @@ export default function DealsView({
                 )}
 
                 {canImportDeal && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setIsImportOpen(true)}
-                    className="h-8 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
-                  >
-                    <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
-                    Import Deals
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setImportMode("deals");
+                        setIsImportOpen(true);
+                      }}
+                      className="h-8 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
+                    >
+                      <UploadCloud className="h-3.5 w-3.5 text-[#F0944D]" />
+                      Import Deals
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setImportMode("subform");
+                        setIsImportOpen(true);
+                      }}
+                      className="h-8 text-xs gap-1.5 text-slate-700 border-slate-200/80 shadow-2xs font-medium"
+                    >
+                      <Layers className="h-3.5 w-3.5 text-[#588594]" />
+                      Import Services Subform
+                    </Button>
+                  </>
                 )}
 
                 {canCreateDeal && (
@@ -940,52 +1044,51 @@ export default function DealsView({
                           ? Math.min(100, Math.round((d.amountReceived / d.totalValue) * 100))
                           : 0;
 
-                    return (
-                      <tr
-                        key={d.id}
-                        className={`transition-colors group ${
-                          highlightedDealId === d.id
+                      return (
+                        <tr
+                          key={d.id}
+                          className={`transition-colors group ${highlightedDealId === d.id
                             ? "bg-orange-50/75 ring-1 ring-inset ring-[#F0944D]/60 hover:bg-orange-50/90"
                             : "hover:bg-slate-50/70"
-                        }`}
-                      >
-                        {canBulkDeleteDeal && (
-                          <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
-                            <input
-                              type="checkbox"
-                              checked={selectedDealIds.includes(d.id)}
-                              onChange={() => toggleDealOne(d.id)}
-                              className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                            />
+                            }`}
+                        >
+                          {canBulkDeleteDeal && (
+                            <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={selectedDealIds.includes(d.id)}
+                                onChange={() => toggleDealOne(d.id)}
+                                className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                              />
+                            </td>
+                          )}
+                          {/* Deal Number & Date */}
+                          <td className="px-4 py-3.5 font-medium text-slate-900">
+                            <div className="flex flex-col">
+                              <span className="font-semibold text-slate-900 tracking-tight flex items-center gap-1.5">
+                                <Briefcase className="h-3.5 w-3.5 text-[#F0944D]" />
+                                {d.dealNumber}
+                              </span>
+                              <span className="text-[11px] text-slate-800 font-medium truncate max-w-[170px]" title={d.title}>
+                                {d.title}
+                              </span>
+                              <span className="text-[10px] text-slate-400 mt-0.5">
+                                {d.bookingDate}
+                              </span>
+                              {d.internalOperations && d.internalOperations.length > 0 && (
+                                <div className="flex items-center gap-1 mt-1">
+                                  <Badge
+                                    variant="outline"
+                                    className="bg-purple-50 text-purple-700 border-purple-200 text-[10px] font-semibold gap-1"
+                                    title={`${d.internalOperations.length} operational child record(s) spawned`}
+                                  >
+                                    <GitBranch className="h-2.5 w-2.5" />
+                                    {d.internalOperations.length} Op File{d.internalOperations.length > 1 ? "s" : ""}
+                                  </Badge>
+                                </div>
+                              )}
+                            </div>
                           </td>
-                        )}
-                        {/* Deal Number & Date */}
-                        <td className="px-4 py-3.5 font-medium text-slate-900">
-                          <div className="flex flex-col">
-                            <span className="font-semibold text-slate-900 tracking-tight flex items-center gap-1.5">
-                              <Briefcase className="h-3.5 w-3.5 text-[#F0944D]" />
-                              {d.dealNumber}
-                            </span>
-                            <span className="text-[11px] text-slate-800 font-medium truncate max-w-[170px]" title={d.title}>
-                              {d.title}
-                            </span>
-                            <span className="text-[10px] text-slate-400 mt-0.5">
-                              {d.bookingDate}
-                            </span>
-                            {d.internalOperations && d.internalOperations.length > 0 && (
-                              <div className="flex items-center gap-1 mt-1">
-                                <Badge
-                                  variant="outline"
-                                  className="bg-purple-50 text-purple-700 border-purple-200 text-[10px] font-semibold gap-1"
-                                  title={`${d.internalOperations.length} operational child record(s) spawned`}
-                                >
-                                  <GitBranch className="h-2.5 w-2.5" />
-                                  {d.internalOperations.length} Op File{d.internalOperations.length > 1 ? "s" : ""}
-                                </Badge>
-                              </div>
-                            )}
-                          </div>
-                        </td>
 
                           {/* Client & Company */}
                           <td className="px-4 py-3.5">
@@ -1196,26 +1299,34 @@ export default function DealsView({
             </div>
           </div>
 
-        {/* 5. MODALS */}
-        <DealDetailModal
-          open={Boolean(viewDeal)}
-          onOpenChange={(open) => {
-            if (!open) {
-              setViewDeal(null);
-              if (searchParams.get("dealId")) {
-                router.replace("/crm/deals", { scroll: false });
+          {/* 5. MODALS */}
+          <DealDetailModal
+            open={Boolean(viewDeal)}
+            onOpenChange={(open) => {
+              if (!open) {
+                setViewDeal(null);
+                if (searchParams.get("dealId")) {
+                  router.replace("/crm/deals", { scroll: false });
+                }
               }
-            }
-          }}
-          deal={viewDeal}
+            }}
+            deal={viewDeal}
           onEdit={() => {
             if (viewDeal && canEditDeal) {
               setSelectedDeal(viewDeal);
               setIsFormOpen(true);
             }
           }}
+          onSelectOperation={handleOpenChildOperation}
           canEdit={canEditDeal}
           isSalesUser={isSalesUser}
+        />
+
+        <OperationDetailModal
+          open={Boolean(inspectOperation)}
+          onOpenChange={(open) => !open && setInspectOperation(null)}
+          operation={inspectOperation}
+          canEdit={false}
         />
 
           <DealFormModal
@@ -1243,13 +1354,17 @@ export default function DealsView({
             isPending={isDeleting}
           />
 
-          {/* Bulk Import Wizard Modal */}
+          {/* Dynamic 3-Step Relational Importer (Step 1 Main Deals / Step 2 Services Subform) */}
           {canImportDeal && (
-            <BulkImportWizard
+            <RelationalCrmImportModal
               open={isImportOpen}
               onOpenChange={setIsImportOpen}
-              moduleKey="deals"
+              mode={importMode}
               onSuccess={() => window.location.reload()}
+              onProceedToSubform={() => {
+                setImportMode("subform");
+                setIsImportOpen(true);
+              }}
             />
           )}
 

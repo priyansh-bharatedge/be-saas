@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requirePermission, checkPermission, hasDashboardAccess } from "@/lib/auth/rbac";
+import { getOperationRbacFlags, canUserReadOperation, OPERATION_FULL_INCLUDE } from "@/lib/crm/operations-helpers";
 import {
   dealFormSchema,
   DealFormData,
@@ -28,6 +29,270 @@ export interface ActionResult<T = unknown> {
   data?: T;
   error?: string;
   count?: number;
+}
+
+const DEAL_DETAIL_INCLUDE = {
+  client: true,
+  company: true,
+  assignedEmployee: {
+    select: { firstName: true, lastName: true },
+  },
+  partnerBdm: {
+    select: { firstName: true, lastName: true },
+  },
+  services: {
+    include: {
+      internalOperation: {
+        include: {
+          assignedTl: { select: { firstName: true, lastName: true } },
+          assignedTm: { select: { firstName: true, lastName: true } },
+        },
+      },
+    },
+  },
+  documents: {
+    include: {
+      uploadedBy: { select: { firstName: true, lastName: true } },
+    },
+  },
+  internalOperations: {
+    select: {
+      id: true,
+      operationNumber: true,
+      serviceName: true,
+      teamType: true,
+      stage: true,
+      internalStage: true,
+      status: true,
+      assignedTl: { select: { firstName: true, lastName: true } },
+      assignedTm: { select: { firstName: true, lastName: true } },
+      caCs1: { select: { firstName: true, lastName: true } },
+      completionDate: true,
+    },
+    orderBy: { createdAt: "asc" as const },
+  },
+} satisfies Prisma.DealInclude;
+
+type DealWithDetailRelations = Prisma.DealGetPayload<{
+  include: typeof DEAL_DETAIL_INCLUDE;
+}>;
+
+function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
+  const proofUrls = normalizePaymentScreenshots(
+    d.paymentScreenshotUrls,
+    d.paymentScreenshotUrl
+  );
+  return {
+    id: d.id,
+    dealNumber: d.dealNumber || "",
+    externalRefId: d.externalRefId || null,
+    importRefCode: d.importRefCode || null,
+    title: d.title,
+    bookingDate: d.bookingDate
+      ? d.bookingDate.toISOString().split("T")[0]
+      : d.createdAt.toISOString().split("T")[0],
+    value: Number(d.value),
+    totalValue: Number(d.totalValue || d.value),
+    subTotal: Number(d.subTotal || 0),
+    gstAmount: Number(d.gstAmount || 0),
+    amountReceived: Number(d.amountReceived || 0),
+    amountPending: Number(d.amountPending || 0),
+    currency: d.currency,
+    stage: d.stage,
+    accountsStatus: d.accountsStatus,
+    internalLegalStatus: d.internalLegalStatus,
+    panNumber: d.panNumber,
+    gstNumber: d.gstNumber || null,
+    state: d.state || null,
+    bankEntity: d.bankEntity || null,
+    paymentStatus: d.paymentStatus || null,
+    r1ReceivedDate: d.r1ReceivedDate ? d.r1ReceivedDate.toISOString().split("T")[0] : null,
+
+    clientId: d.clientId,
+    clientName: d.contactName || d.client?.name || "",
+    clientPhone: d.contactPhone || d.client?.phone || "",
+    clientEmail: d.contactEmail || d.client?.email || null,
+    clientAlternatePhone: d.client?.alternatePhone || null,
+    clientGender: d.client?.gender || null,
+    clientState: d.client?.state || null,
+    clientCity: d.client?.city || null,
+    clientAddress: d.client?.address || null,
+
+    companyId: d.companyId,
+    companyName: d.companyName || d.company?.name || "",
+    companyType: d.company?.companyType || null,
+    companyIncorporatedDate: d.company?.incorporatedDate
+      ? d.company.incorporatedDate.toISOString().split("T")[0]
+      : null,
+    companyAddress: d.company?.address || null,
+
+    assignedEmployeeId: d.assignedEmployeeId,
+    assignedEmployeeName: d.assignedEmployee
+      ? `${d.assignedEmployee.firstName} ${d.assignedEmployee.lastName}`.trim()
+      : null,
+    partnerBdmId: d.partnerBdmId,
+    partnerBdmName: d.partnerBdm
+      ? `${d.partnerBdm.firstName} ${d.partnerBdm.lastName}`.trim()
+      : null,
+
+    paymentScreenshotUrl: proofUrls[0] || null,
+    paymentScreenshotKey: proofUrls[0] ? d.paymentScreenshotKey : null,
+    paymentScreenshotUrls: proofUrls,
+    agreementTerms: d.agreementTerms,
+    legalRemarks: d.legalRemarks,
+    legalDocSenderName: d.legalDocSenderName,
+    legalDocSenderDate: d.legalDocSenderDate
+      ? d.legalDocSenderDate.toISOString().split("T")[0]
+      : null,
+    legalDocReceiverName: d.legalDocReceiverName,
+    legalDocReceiverDate: d.legalDocReceiverDate
+      ? d.legalDocReceiverDate.toISOString().split("T")[0]
+      : null,
+    isQualityPassed: d.isQualityPassed,
+    qualityRemarks: d.qualityRemarks,
+    notes: d.notes,
+
+    services: d.services.map((s) => ({
+      id: s.id,
+      subformExternalId: s.subformExternalId || null,
+      dealId: s.dealId,
+      serviceId: s.serviceId,
+      serviceName: s.serviceName,
+      minimumPrice: Number(s.minimumPrice || 0),
+      outsourceCost: Number(s.outsourceCost || 0),
+      totalPrice: Number(s.totalPrice),
+      withoutGstAmount: Number(s.withoutGstAmount || 0),
+      gstAmount: Number(s.gstAmount),
+      amountReceived: Number(s.amountReceived || 0),
+      receivedGst: Number(s.receivedGst || 0),
+      receivedWithoutGst: Number(s.receivedWithoutGst || 0),
+      amountPending: Number(s.amountPending || 0),
+      paymentType: s.paymentType || null,
+      paymentStage: s.paymentStage || null,
+      paymentReceivedDate: s.paymentReceivedDate
+        ? s.paymentReceivedDate.toISOString().split("T")[0]
+        : null,
+      successFeesPercent: s.successFeesPercent ?? null,
+      amountAfterDisbursement:
+        s.amountAfterDisbursement !== null && s.amountAfterDisbursement !== undefined
+          ? Number(s.amountAfterDisbursement)
+          : null,
+      remarks: s.remarks,
+      teamType: s.teamType || "Team Incorporation",
+      legalStatus: s.legalStatus,
+      legalDocType: s.legalDocType,
+      agreementTerms: s.agreementTerms,
+      legalRemarks: s.legalRemarks,
+      operation: (s as any).internalOperation
+        ? {
+            id: (s as any).internalOperation.id,
+            operationNumber: (s as any).internalOperation.operationNumber,
+            stage: (s as any).internalOperation.stage,
+            internalStage: (s as any).internalOperation.internalStage,
+            status: (s as any).internalOperation.status,
+            assignedTlName: (s as any).internalOperation.assignedTl
+              ? `${(s as any).internalOperation.assignedTl.firstName} ${(s as any).internalOperation.assignedTl.lastName}`.trim()
+              : null,
+            assignedTmName: (s as any).internalOperation.assignedTm
+              ? `${(s as any).internalOperation.assignedTm.firstName} ${(s as any).internalOperation.assignedTm.lastName}`.trim()
+              : null,
+            updatedAt: (s as any).internalOperation.updatedAt.toISOString(),
+          }
+        : null,
+    })),
+
+    documents: d.documents.map((doc) => ({
+      id: doc.id,
+      dealId: doc.dealId,
+      title: doc.title,
+      docType: doc.docType,
+      fileUrl: doc.fileUrl,
+      fileKey: doc.fileKey,
+      uploadedByName: doc.uploadedBy
+        ? `${doc.uploadedBy.firstName} ${doc.uploadedBy.lastName}`.trim()
+        : null,
+      createdAt: doc.createdAt.toISOString(),
+    })),
+
+    internalOperations: ((d as any).internalOperations || []).map((op: any) => ({
+      id: op.id,
+      operationNumber: op.operationNumber,
+      serviceName: op.serviceName,
+      teamType: op.teamType,
+      stage: op.stage,
+      internalStage: op.internalStage,
+      status: op.status,
+      assignedTlName: op.assignedTl
+        ? `${op.assignedTl.firstName} ${op.assignedTl.lastName}`.trim()
+        : null,
+      assignedTmName: op.assignedTm
+        ? `${op.assignedTm.firstName} ${op.assignedTm.lastName}`.trim()
+        : null,
+      caCs1Name: op.caCs1 ? `${op.caCs1.firstName} ${op.caCs1.lastName}`.trim() : null,
+      completionDate: op.completionDate ? op.completionDate.toISOString().split("T")[0] : null,
+    })),
+
+    createdAt: d.createdAt.toISOString(),
+    updatedAt: d.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Loads a single Deal for cross-module lookup (e.g. clicking Parent Deal from /crm/operations).
+ * Strictly verifies RBAC via CRM Deals `canView` OR Operations/Quality assignment on at least one child operation.
+ */
+export async function getSingleDealForCrossModuleLookupAction(
+  dealIdOrNumber: string
+): Promise<ActionResult<{ deal: SerializedDeal; hasFullDealsAccess: boolean }>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const deal = await db.deal.findFirst({
+      where: {
+        OR: [{ id: dealIdOrNumber }, { dealNumber: dealIdOrNumber }],
+      },
+      include: DEAL_DETAIL_INCLUDE,
+    });
+    if (!deal) return { success: false, error: "Deal not found." };
+
+    const dealsPerm = await checkPermission(user, "CRM", "deals", "canView");
+    if (dealsPerm.allowed) {
+      return {
+        success: true,
+        data: { deal: serializeDealDetailRecord(deal), hasFullDealsAccess: true },
+      };
+    }
+
+    const opsDash = await hasDashboardAccess(user, "operations_handover");
+    if (!opsDash.allowed) {
+      return { success: false, error: "Forbidden." };
+    }
+
+    const flags = getOperationRbacFlags(user);
+    if (flags.canReadAll) {
+      return {
+        success: true,
+        data: { deal: serializeDealDetailRecord(deal), hasFullDealsAccess: false },
+      };
+    }
+
+    const childOps = await db.internalOperation.findMany({
+      where: { dealId: deal.id },
+      include: OPERATION_FULL_INCLUDE,
+    });
+    const allowed = childOps.some((op) => canUserReadOperation(flags, op));
+    if (!allowed) {
+      return { success: false, error: "Forbidden: Not assigned to this deal's operations." };
+    }
+
+    return {
+      success: true,
+      data: { deal: serializeDealDetailRecord(deal), hasFullDealsAccess: false },
+    };
+  } catch (error: any) {
+    return { success: false, error: error?.message || "Failed to load linked deal." };
+  }
 }
 
 /**
@@ -105,190 +370,10 @@ export async function getDealsAction(params: {
     const deals = await db.deal.findMany({
       where,
       orderBy: { createdAt: "desc" },
-      include: {
-        client: true,
-        company: true,
-        assignedEmployee: {
-          select: { firstName: true, lastName: true },
-        },
-        partnerBdm: {
-          select: { firstName: true, lastName: true },
-        },
-        services: {
-          include: {
-            internalOperation: {
-              include: {
-                assignedTl: { select: { firstName: true, lastName: true } },
-                assignedTm: { select: { firstName: true, lastName: true } },
-              },
-            },
-          },
-        },
-        documents: {
-          include: {
-            uploadedBy: { select: { firstName: true, lastName: true } },
-          },
-        },
-        internalOperations: {
-          select: {
-            id: true,
-            operationNumber: true,
-            serviceName: true,
-            teamType: true,
-            stage: true,
-            internalStage: true,
-            status: true,
-            assignedTl: { select: { firstName: true, lastName: true } },
-            assignedTm: { select: { firstName: true, lastName: true } },
-            caCs1: { select: { firstName: true, lastName: true } },
-            completionDate: true,
-          },
-          orderBy: { createdAt: "asc" },
-        },
-      },
+      include: DEAL_DETAIL_INCLUDE,
     });
 
-    const serialized: SerializedDeal[] = deals.map((d) => {
-      const proofUrls = normalizePaymentScreenshots(
-        d.paymentScreenshotUrls,
-        d.paymentScreenshotUrl
-      );
-      return {
-      id: d.id,
-      dealNumber: d.dealNumber || "",
-      title: d.title,
-      bookingDate: d.bookingDate ? d.bookingDate.toISOString().split("T")[0] : d.createdAt.toISOString().split("T")[0],
-      value: Number(d.value),
-      totalValue: Number(d.totalValue || d.value),
-      subTotal: Number(d.subTotal || 0),
-      gstAmount: Number(d.gstAmount || 0),
-      amountReceived: Number(d.amountReceived || 0),
-      amountPending: Number(d.amountPending || 0),
-      currency: d.currency,
-      stage: d.stage,
-      accountsStatus: d.accountsStatus,
-      internalLegalStatus: d.internalLegalStatus,
-      panNumber: d.panNumber,
-
-      clientId: d.clientId,
-      clientName: d.contactName || d.client?.name || "",
-      clientPhone: d.contactPhone || d.client?.phone || "",
-      clientEmail: d.contactEmail || d.client?.email || null,
-      clientAlternatePhone: d.client?.alternatePhone || null,
-      clientGender: d.client?.gender || null,
-      clientState: d.client?.state || null,
-      clientCity: d.client?.city || null,
-      clientAddress: d.client?.address || null,
-
-      companyId: d.companyId,
-      companyName: d.companyName || d.company?.name || "",
-      companyType: d.company?.companyType || null,
-      companyIncorporatedDate: d.company?.incorporatedDate
-        ? d.company.incorporatedDate.toISOString().split("T")[0]
-        : null,
-      companyAddress: d.company?.address || null,
-
-      assignedEmployeeId: d.assignedEmployeeId,
-      assignedEmployeeName: d.assignedEmployee
-        ? `${d.assignedEmployee.firstName} ${d.assignedEmployee.lastName}`.trim()
-        : null,
-      partnerBdmId: d.partnerBdmId,
-      partnerBdmName: d.partnerBdm
-        ? `${d.partnerBdm.firstName} ${d.partnerBdm.lastName}`.trim()
-        : null,
-
-      paymentScreenshotUrl: proofUrls[0] || null,
-      paymentScreenshotKey: proofUrls[0] ? d.paymentScreenshotKey : null,
-      paymentScreenshotUrls: proofUrls,
-      agreementTerms: d.agreementTerms,
-      legalRemarks: d.legalRemarks,
-      legalDocSenderName: d.legalDocSenderName,
-      legalDocSenderDate: d.legalDocSenderDate
-        ? d.legalDocSenderDate.toISOString().split("T")[0]
-        : null,
-      legalDocReceiverName: d.legalDocReceiverName,
-      legalDocReceiverDate: d.legalDocReceiverDate
-        ? d.legalDocReceiverDate.toISOString().split("T")[0]
-        : null,
-      isQualityPassed: d.isQualityPassed,
-      qualityRemarks: d.qualityRemarks,
-      notes: d.notes,
-
-      services: d.services.map((s) => ({
-        id: s.id,
-        dealId: s.dealId,
-        serviceId: s.serviceId,
-        serviceName: s.serviceName,
-        minimumPrice: Number(s.minimumPrice || 0),
-        outsourceCost: Number(s.outsourceCost || 0),
-        totalPrice: Number(s.totalPrice),
-        withoutGstAmount: Number(s.withoutGstAmount || 0),
-        gstAmount: Number(s.gstAmount),
-        amountReceived: Number(s.amountReceived || 0),
-        receivedGst: Number(s.receivedGst || 0),
-        receivedWithoutGst: Number(s.receivedWithoutGst || 0),
-        amountPending: Number(s.amountPending || 0),
-        remarks: s.remarks,
-        teamType: s.teamType || "Team Incorporation",
-        legalStatus: s.legalStatus,
-        legalDocType: s.legalDocType,
-        agreementTerms: s.agreementTerms,
-        legalRemarks: s.legalRemarks,
-        operation: (s as any).internalOperation
-          ? {
-              id: (s as any).internalOperation.id,
-              operationNumber: (s as any).internalOperation.operationNumber,
-              stage: (s as any).internalOperation.stage,
-              internalStage: (s as any).internalOperation.internalStage,
-              status: (s as any).internalOperation.status,
-              assignedTlName: (s as any).internalOperation.assignedTl
-                ? `${(s as any).internalOperation.assignedTl.firstName} ${(s as any).internalOperation.assignedTl.lastName}`.trim()
-                : null,
-              assignedTmName: (s as any).internalOperation.assignedTm
-                ? `${(s as any).internalOperation.assignedTm.firstName} ${(s as any).internalOperation.assignedTm.lastName}`.trim()
-                : null,
-              updatedAt: (s as any).internalOperation.updatedAt.toISOString(),
-            }
-          : null,
-      })),
-
-      documents: d.documents.map((doc) => ({
-        id: doc.id,
-        dealId: doc.dealId,
-        title: doc.title,
-        docType: doc.docType,
-        fileUrl: doc.fileUrl,
-        fileKey: doc.fileKey,
-        uploadedByName: doc.uploadedBy
-          ? `${doc.uploadedBy.firstName} ${doc.uploadedBy.lastName}`.trim()
-          : null,
-        createdAt: doc.createdAt.toISOString(),
-      })),
-
-      internalOperations: ((d as any).internalOperations || []).map((op: any) => ({
-        id: op.id,
-        operationNumber: op.operationNumber,
-        serviceName: op.serviceName,
-        teamType: op.teamType,
-        stage: op.stage,
-        internalStage: op.internalStage,
-        status: op.status,
-        assignedTlName: op.assignedTl
-          ? `${op.assignedTl.firstName} ${op.assignedTl.lastName}`.trim()
-          : null,
-        assignedTmName: op.assignedTm
-          ? `${op.assignedTm.firstName} ${op.assignedTm.lastName}`.trim()
-          : null,
-        caCs1Name: op.caCs1
-          ? `${op.caCs1.firstName} ${op.caCs1.lastName}`.trim()
-          : null,
-        completionDate: op.completionDate ? op.completionDate.toISOString().split("T")[0] : null,
-      })),
-
-      createdAt: d.createdAt.toISOString(),
-      updatedAt: d.updatedAt.toISOString(),
-      };
-    });
+    const serialized: SerializedDeal[] = deals.map((d) => serializeDealDetailRecord(d));
 
     return {
       success: true,

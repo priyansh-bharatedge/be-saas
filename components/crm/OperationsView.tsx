@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   GitBranch,
@@ -10,6 +11,7 @@ import {
   Award,
   UploadCloud,
   Edit2,
+  ExternalLink,
   Building2,
   RotateCcw,
   Loader2,
@@ -27,7 +29,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 import OperationFormModal from "@/components/crm/OperationFormModal";
 import OperationDetailModal from "@/components/crm/OperationDetailModal";
-import BulkImportWizard from "@/components/shared/BulkImportWizard";
+import RelationalCrmImportModal from "@/components/crm/RelationalCrmImportModal";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
@@ -676,8 +678,15 @@ export default function OperationsView({
                 {op.companyName || "N/A"}
               </span>
             </div>
-            <div className="text-[11px] text-slate-500 font-mono whitespace-nowrap mt-0.5">
-              Deal: {op.dealNumber}
+            <div className="mt-0.5">
+              <Link
+                href={`/crm/deals?dealId=${encodeURIComponent(op.dealId)}`}
+                className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-[#588594] hover:text-[#F0944D] hover:underline whitespace-nowrap transition-colors"
+                title={`Open Parent Deal ${op.dealNumber} (${op.companyName})`}
+              >
+                <span>Deal: {op.dealNumber}</span>
+                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+              </Link>
             </div>
             <div className="text-[10px] text-slate-400 truncate max-w-[195px]">
               {op.clientName} ({op.clientPhone})
@@ -1470,10 +1479,10 @@ export default function OperationsView({
         />
 
         {canImportOperation && (
-          <BulkImportWizard
+          <RelationalCrmImportModal
             open={isBulkOpen}
             onOpenChange={setIsBulkOpen}
-            moduleKey="operations"
+            mode="operations"
             onSuccess={() => window.location.reload()}
           />
         )}

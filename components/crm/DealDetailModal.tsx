@@ -42,6 +42,7 @@ interface DealDetailModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onEdit?: () => void;
+  onSelectOperation?: (operationId: string) => void;
   canEdit?: boolean;
   isSalesUser?: boolean;
 }
@@ -51,6 +52,7 @@ export default function DealDetailModal({
   open,
   onOpenChange,
   onEdit,
+  onSelectOperation,
   canEdit = true,
   isSalesUser = false,
 }: DealDetailModalProps) {
@@ -285,6 +287,11 @@ export default function DealDetailModal({
                       <td className="py-2.5 px-2 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
                       <td className="py-2.5 px-3 font-semibold text-slate-800">
                         {s.serviceName}
+                        {(s.paymentType || s.paymentStage) && (
+                          <p className="text-[10px] text-sky-700 font-medium mt-0.5">
+                            {[s.paymentType, s.paymentStage, s.paymentReceivedDate].filter(Boolean).join(" • ")}
+                          </p>
+                        )}
                         {s.remarks && (
                           <p className="text-[10px] text-slate-400 font-normal mt-0.5">{s.remarks}</p>
                         )}
@@ -397,9 +404,18 @@ export default function DealDetailModal({
                     </thead>
                     <tbody className="divide-y divide-sky-100/50">
                       {deal.internalOperations.map((op) => (
-                        <tr key={op.id} className="hover:bg-sky-50/40">
+                        <tr
+                          key={op.id}
+                          onClick={() => onSelectOperation?.(op.id)}
+                          className={`hover:bg-sky-50/60 transition-colors ${
+                            onSelectOperation ? "cursor-pointer" : ""
+                          }`}
+                        >
                           <td className="py-2.5 px-2 font-mono font-bold text-sky-700 text-[11px]">
-                            {op.operationNumber}
+                            <span className="inline-flex items-center gap-1 hover:underline">
+                              {op.operationNumber}
+                              {onSelectOperation && <ExternalLink className="h-2.5 w-2.5 shrink-0" />}
+                            </span>
                           </td>
                           <td className="py-2.5 px-3 font-semibold text-slate-900">
                             {op.serviceName}

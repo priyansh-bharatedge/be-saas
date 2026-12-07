@@ -238,6 +238,7 @@ export interface SyncedOperationStatus {
 
 export interface SerializedDealService {
   id: string;
+  subformExternalId?: string | null;
   dealId: string;
   serviceId: string | null;
   serviceName: string;
@@ -250,6 +251,11 @@ export interface SerializedDealService {
   receivedGst: number;
   receivedWithoutGst: number;
   amountPending: number;
+  paymentType?: string | null;
+  paymentStage?: string | null;
+  paymentReceivedDate?: string | null;
+  successFeesPercent?: number | null;
+  amountAfterDisbursement?: number | null;
   remarks: string | null;
 
   // Legal Subform
@@ -291,6 +297,8 @@ export interface SerializedLinkedOperation {
 export interface SerializedDeal {
   id: string;
   dealNumber: string;
+  externalRefId?: string | null;
+  importRefCode?: string | null;
   title: string;
   bookingDate: string;
   value: number;
@@ -304,6 +312,11 @@ export interface SerializedDeal {
   accountsStatus: string;
   internalLegalStatus: LegalStatus;
   panNumber: string | null;
+  gstNumber?: string | null;
+  state?: string | null;
+  bankEntity?: string | null;
+  paymentStatus?: string | null;
+  r1ReceivedDate?: string | null;
 
   clientId: string | null;
   clientName: string;
