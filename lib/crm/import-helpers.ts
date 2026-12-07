@@ -3,10 +3,9 @@ import type { AuthUser } from "@/lib/auth/session";
 import { checkPermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import { normalizeTeamType } from "@/lib/validations/operation";
 import { db } from "@/lib/db";
+import { parseIstBusinessDateWithIso } from "@/lib/crm/date-utils";
 
 export type DbOrTx = PrismaClient | Prisma.TransactionClient;
-
-const IST_OFFSET_MS = 19_800_000;
 
 /**
  * Verifies strict RBAC import access (`canImport` with ALL or DEPARTMENT scope, or Super Admin).
@@ -48,67 +47,10 @@ export async function requireCrmImportAccess(
 
 /**
  * Parses a date input (Excel serial date, YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY, or JS Date)
- * strictly into an IST calendar Date (`Date.UTC(y, m - 1, d)`) safe for Postgres `@db.Date`.
+ * strictly into an IST-safe midday timestamp (`YYYY-MM-DDT12:00:00+05:30` = `06:30:00.000Z`).
  */
 export function parseIstImportDate(raw: unknown): { date: Date; isoDate: string } | null {
-  if (raw === null || raw === undefined || raw === "") return null;
-
-  if (raw instanceof Date) {
-    if (Number.isNaN(raw.getTime())) return null;
-    const shifted = new Date(raw.getTime() + IST_OFFSET_MS);
-    const y = shifted.getUTCFullYear();
-    const m = shifted.getUTCMonth() + 1;
-    const d = shifted.getUTCDate();
-    return makeIstUtcDate(y, m, d);
-  }
-
-  // Excel serial number (number or 5-digit string e.g. 46328 or 46328.5)
-  const numeric =
-    typeof raw === "number"
-      ? raw
-      : typeof raw === "string" && /^\d{5}(\.\d+)?$/.test(raw.trim())
-      ? Number(raw.trim())
-      : null;
-  if (numeric !== null && Number.isFinite(numeric) && numeric > 20000 && numeric < 90000) {
-    const wholeDays = Math.floor(numeric);
-    const dt = new Date(Date.UTC(1899, 11, 30 + wholeDays));
-    if (Number.isNaN(dt.getTime())) return null;
-    return makeIstUtcDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
-  }
-
-  const str = String(raw).trim();
-  if (!str) return null;
-
-  // YYYY-MM-DD (or YYYY/MM/DD)
-  const ymd = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s.*|T.*)?$/.exec(str);
-  if (ymd) {
-    return makeIstUtcDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
-  }
-
-  // DD-MM-YYYY or DD/MM/YYYY
-  const dmy = /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/.exec(str);
-  if (dmy) {
-    return makeIstUtcDate(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
-  }
-
-  const parsed = new Date(str);
-  if (Number.isNaN(parsed.getTime())) return null;
-  const shifted = new Date(parsed.getTime() + IST_OFFSET_MS);
-  return makeIstUtcDate(
-    shifted.getUTCFullYear(),
-    shifted.getUTCMonth() + 1,
-    shifted.getUTCDate()
-  );
-}
-
-function makeIstUtcDate(y: number, m: number, d: number): { date: Date; isoDate: string } | null {
-  if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
-    return null;
-  }
-  const isoDate = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  return { date: dt, isoDate };
+  return parseIstBusinessDateWithIso(raw);
 }
 
 /**

@@ -129,6 +129,9 @@ export async function POST(req: NextRequest) {
                 applicationPassword: row.applicationPassword,
                 incubatorName: row.incubatorName,
                 workflowData: row.workflowData as Prisma.InputJsonValue,
+                ...(row.projectAssignDate || row.parentBookingDate
+                  ? { createdAt: row.projectAssignDate || row.parentBookingDate! }
+                  : {}),
                 ...(row.stage === OperationStage.QUALITY ? { completionDate: new Date() } : {}),
               },
             });

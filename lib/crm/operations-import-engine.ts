@@ -20,6 +20,7 @@ export interface AnalyzedOperationRow {
   matchedDealId: string | null;
   matchedDealNumber: string | null;
   matchedCompanyName: string | null;
+  parentBookingDate: Date | null;
   parentLookupRaw: string;
   serviceName: string;
   matchedServiceId: string | null;
@@ -180,6 +181,10 @@ export async function analyzeOperationsImport(params: {
       );
     }
 
+    const parentBookingDate = parentMatch.deal?.bookingDate
+      ? parseIstImportDate(parentMatch.deal.bookingDate)?.date ?? parentMatch.deal.bookingDate
+      : null;
+
     let projectAssignDate: Date | null = null;
     if (cleanText(mapped.projectAssignDate)) {
       const parsedAssign = parseIstImportDate(mapped.projectAssignDate);
@@ -188,6 +193,8 @@ export async function analyzeOperationsImport(params: {
       } else {
         projectAssignDate = parsedAssign.date;
       }
+    } else if (parentBookingDate) {
+      projectAssignDate = parentBookingDate;
     }
 
     // Staff resolution
@@ -316,6 +323,7 @@ export async function analyzeOperationsImport(params: {
       matchedDealId: parentMatch.deal?.id || null,
       matchedDealNumber: parentMatch.deal?.dealNumber || null,
       matchedCompanyName: parentMatch.deal?.companyName || null,
+      parentBookingDate,
       parentLookupRaw,
       serviceName,
       matchedServiceId: serviceByNormName.get(normalizeServiceKey(serviceName)) || null,

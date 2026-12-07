@@ -22,6 +22,7 @@ export interface AnalyzedMainDealRow {
   importRefCode: string | null;
   bookingDate: Date;
   bookingDateIso: string;
+  hasExplicitBookingDate: boolean;
   dealName: string;
   companyName: string;
   clientName: string;
@@ -185,13 +186,17 @@ export async function analyzeMainDealsImport(params: {
 
     // Booking date (IST)
     const rawBooking = mapped.bookingDate;
+    const hasRawBooking = Boolean(cleanText(rawBooking));
     let parsedBooking = parseIstImportDate(rawBooking);
-    if (cleanText(rawBooking) && !parsedBooking) {
+    let hasExplicitBookingDate = false;
+    if (hasRawBooking && !parsedBooking) {
       issues.push(`Invalid Booking Date "${cleanText(rawBooking)}"`);
+    } else if (hasRawBooking && parsedBooking) {
+      hasExplicitBookingDate = true;
     }
     if (!parsedBooking) {
       parsedBooking = parseIstImportDate(new Date())!;
-      if (!cleanText(rawBooking)) {
+      if (!hasRawBooking) {
         warnings.push("Booking Date empty; defaulted to today (IST).");
       }
     }
@@ -340,6 +345,7 @@ export async function analyzeMainDealsImport(params: {
       importRefCode,
       bookingDate: parsedBooking.date,
       bookingDateIso: parsedBooking.isoDate,
+      hasExplicitBookingDate,
       dealName,
       companyName,
       clientName,

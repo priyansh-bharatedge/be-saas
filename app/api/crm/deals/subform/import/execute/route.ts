@@ -76,6 +76,9 @@ export async function POST(req: NextRequest) {
             amountAfterDisbursement: row.amountAfterDisbursement,
             teamType: row.teamType,
             legalStatus: row.legalStatus,
+            ...(row.paymentReceivedDate || row.parentBookingDate
+              ? { createdAt: row.paymentReceivedDate || row.parentBookingDate! }
+              : {}),
           };
 
           if (row.action === "CREATE") {

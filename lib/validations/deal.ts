@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DealStage, LegalStatus, OperationStage } from "@prisma/client";
+import { parseIstBusinessDate } from "@/lib/crm/date-utils";
 
 export const dealServiceItemSchema = z.object({
   id: z.string().optional(),
@@ -162,7 +163,11 @@ export type DealDocumentFormData = z.infer<typeof dealDocumentItemSchema>;
 export const dealFormSchema = z.object({
   // Basic Info
   title: z.string().trim().min(2, "Deal title is required"),
-  bookingDate: z.string().min(1, "Booking date is required"),
+  bookingDate: z
+    .string()
+    .trim()
+    .min(1, "Booking date is required")
+    .refine((v) => Boolean(parseIstBusinessDate(v)), "Invalid booking date format"),
   assignedEmployeeId: z.string().min(1, "Primary BDM is required"),
   partnerBdmId: z.string().optional().or(z.literal("")),
   panNumber: z

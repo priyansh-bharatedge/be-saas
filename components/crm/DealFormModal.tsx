@@ -48,6 +48,7 @@ import {
   computeDealCommercialSummary,
 } from "@/lib/validations/deal";
 import { normalizePaymentScreenshots } from "@/lib/validations/payment";
+import { getTodayIstDateStr } from "@/lib/crm/date-utils";
 import { DealStage, LegalStatus } from "@prisma/client";
 import { toast } from "sonner";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
@@ -145,7 +146,7 @@ export default function DealFormModal({
     resolver: zodResolver(dealFormSchema) as any,
     defaultValues: {
       title: "",
-      bookingDate: new Date().toISOString().split("T")[0],
+      bookingDate: getTodayIstDateStr(),
       assignedEmployeeId: "",
       partnerBdmId: "",
       panNumber: "",
@@ -383,7 +384,7 @@ export default function DealFormModal({
       const defaultEmployee = masterData.employees[0]?.id || "";
       reset({
         title: "New Client Engagement",
-        bookingDate: new Date().toISOString().split("T")[0],
+        bookingDate: getTodayIstDateStr(),
         assignedEmployeeId: defaultEmployee,
         partnerBdmId: "",
         panNumber: "",

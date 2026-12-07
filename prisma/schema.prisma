@@ -667,6 +667,7 @@ model Deal {
   updatedAt DateTime @updatedAt
 
   @@index([stage])
+  @@index([bookingDate])
   @@index([assignedEmployeeId])
   @@index([clientId])
   @@index([companyId])

@@ -543,6 +543,14 @@ export default function RelationalCrmImportModal({
               {/* Summary Badges */}
               {mode === "deals" && (
                 <>
+                  <div className="p-2.5 rounded-xl bg-sky-50/80 border border-sky-200 text-sky-900 flex items-center gap-2 text-[11px] font-medium">
+                    <AlertCircle className="h-4 w-4 text-sky-600 shrink-0" />
+                    <span>
+                      Created Date (<code className="font-mono font-semibold">createdAt</code>) will be synced to{" "}
+                      <strong>Booking Date</strong> (<code className="font-mono font-semibold">bookingDate</code> in IST) on import.
+                    </span>
+                  </div>
+
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                     <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/60">
                       <p className="text-[10px] font-bold uppercase text-emerald-700">Ready to Create</p>
@@ -722,7 +730,7 @@ export default function RelationalCrmImportModal({
                               <div>
                                 <div className="font-bold text-slate-800">{formatInr(r.totalValue)}</div>
                                 <div className="text-[10px] text-slate-500">
-                                  BDM: {r.bdmName || "Unassigned"} • {r.bookingDate}
+                                  Booking Date: <strong className="text-slate-700 font-mono">{r.bookingDate}</strong> • BDM: {r.bdmName || "Unassigned"}
                                 </div>
                               </div>
                             ) : (

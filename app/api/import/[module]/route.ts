@@ -13,6 +13,7 @@ import {
   getCurrentIstYear,
   withUniqueCodeRetry,
 } from "@/lib/crm/deal-number";
+import { parseIstBusinessDate } from "@/lib/crm/date-utils";
 import { Role, SystemRole, Prisma, LeadStatus, QuotationStatus, SalaryEntity, PaymentType, PaymentVerificationStatus, DealStage, OperationStage, TrackerStatus, LeaveType, ApprovalStatus, CalendarEventType, EmployeeStatus } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
@@ -612,10 +613,14 @@ export async function POST(
               maxRetries: 5,
               run: async (attempt) => {
                 const dealNumber = await generateNextDealNumber(db, istYear, attempt);
+                const parsedBooking = r.bookingDate ? parseIstBusinessDate(r.bookingDate) : null;
                 return db.deal.create({
                   data: {
                     dealNumber,
                     title: r.title,
+                    ...(parsedBooking
+                      ? { bookingDate: parsedBooking, createdAt: parsedBooking }
+                      : {}),
                     companyName: r.companyName,
                     contactPhone: r.contactPhone,
                     contactEmail: r.contactEmail,

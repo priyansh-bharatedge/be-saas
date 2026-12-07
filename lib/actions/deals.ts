@@ -23,6 +23,7 @@ import {
   getCurrentIstYear,
   withUniqueCodeRetry,
 } from "@/lib/crm/deal-number";
+import { parseIstBusinessDate, toIstDateInputValue } from "@/lib/crm/date-utils";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -88,9 +89,7 @@ function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
     externalRefId: d.externalRefId || null,
     importRefCode: d.importRefCode || null,
     title: d.title,
-    bookingDate: d.bookingDate
-      ? d.bookingDate.toISOString().split("T")[0]
-      : d.createdAt.toISOString().split("T")[0],
+    bookingDate: toIstDateInputValue(d.bookingDate || d.createdAt),
     value: Number(d.value),
     totalValue: Number(d.totalValue || d.value),
     subTotal: Number(d.subTotal || 0),
@@ -573,11 +572,14 @@ export async function createDealAction(
         parsed.paymentScreenshotUrl
       );
 
+      const parsedBookingDate =
+        parseIstBusinessDate(parsed.bookingDate) || parseIstBusinessDate(new Date())!;
+
       const createdDeal = await tx.deal.create({
         data: {
           dealNumber,
           title: parsed.title,
-          bookingDate: new Date(parsed.bookingDate),
+          bookingDate: parsedBookingDate,
           stage: parsed.stage || DealStage.LEAD,
           accountsStatus: parsed.accountsStatus || "DRAFT",
           panNumber: parsed.panNumber || null,
@@ -654,7 +656,7 @@ export async function createDealAction(
         id: deal.id,
         dealNumber: deal.dealNumber!,
         title: deal.title,
-        bookingDate: deal.bookingDate?.toISOString().split("T")[0] || "",
+        bookingDate: toIstDateInputValue(deal.bookingDate || deal.createdAt),
         value: Number(deal.value),
         totalValue: Number(deal.totalValue),
         subTotal: Number(deal.subTotal),
@@ -962,7 +964,10 @@ export async function updateDealAction(
         where: { id: dealId },
         data: {
           title: parsed.title,
-          bookingDate: new Date(parsed.bookingDate),
+          bookingDate:
+            parseIstBusinessDate(parsed.bookingDate) ||
+            existing.bookingDate ||
+            parseIstBusinessDate(new Date())!,
           stage: parsed.stage,
           panNumber: parsed.panNumber || null,
           clientId: parsed.clientId || existing.clientId,
@@ -1037,7 +1042,7 @@ export async function updateDealAction(
         id: updated.id,
         dealNumber: updated.dealNumber!,
         title: updated.title,
-        bookingDate: updated.bookingDate?.toISOString().split("T")[0] || "",
+        bookingDate: toIstDateInputValue(updated.bookingDate || updated.createdAt),
         value: Number(updated.value),
         totalValue: Number(updated.totalValue),
         subTotal: Number(updated.subTotal),

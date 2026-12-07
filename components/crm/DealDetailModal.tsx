@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { SerializedDeal } from "@/lib/validations/deal";
 import { normalizePaymentScreenshots } from "@/lib/validations/payment";
+import { formatIstBusinessDate } from "@/lib/crm/date-utils";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import PaymentProofGallery from "@/components/crm/PaymentProofGallery";
 
@@ -111,8 +112,13 @@ export default function DealDetailModal({
                     {deal.dealNumber}
                   </span>
                 </div>
-                <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                  Booked on {deal.bookingDate || "N/A"} • Currency: {deal.currency || "INR"}
+                <DialogDescription className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
+                    <Calendar className="h-3 w-3 text-[#F0944D]" />
+                    Booking Date: {formatIstBusinessDate(deal.bookingDate)}
+                  </span>
+                  <span>•</span>
+                  <span>Currency: {deal.currency || "INR"}</span>
                 </DialogDescription>
               </div>
             </div>
@@ -237,7 +243,11 @@ export default function DealDetailModal({
               <Users className="h-4 w-4 text-[#F0944D]" />
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">Commercial & Staff Alignment</h4>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+              <div>
+                <span className="text-slate-400 text-[11px]">Booking Date:</span>
+                <p className="font-semibold text-slate-900">{formatIstBusinessDate(deal.bookingDate)}</p>
+              </div>
               <div>
                 <span className="text-slate-400 text-[11px]">Primary BDM / Owner:</span>
                 <p className="font-semibold text-slate-800">{deal.assignedEmployeeName || "—"}</p>

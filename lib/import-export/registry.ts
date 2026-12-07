@@ -749,6 +749,13 @@ export const MODULE_REGISTRY: Record<string, ModuleConfig> = {
         sampleValue: "Apex Biotech - Pvt Ltd & FSSAI License",
       },
       {
+        key: "bookingDate",
+        label: "Booking Date",
+        type: "date",
+        aliases: ["booking date", "booking_date", "deal date", "date"],
+        sampleValue: "2026-11-15",
+      },
+      {
         key: "companyName",
         label: "Company / Client Name",
         type: "string",

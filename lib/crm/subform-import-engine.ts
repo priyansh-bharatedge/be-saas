@@ -20,6 +20,7 @@ export interface AnalyzedSubformRow {
   matchedDealId: string | null;
   matchedDealNumber: string | null;
   matchedCompanyName: string | null;
+  parentBookingDate: Date | null;
   parentMatchType?: string;
   parentLookupRaw: string;
   serviceName: string;
@@ -225,6 +226,10 @@ export async function analyzeSubformImport(params: {
       issues.push(`Amount After Disbursement: ${pAfterDisbursement.error}`);
     }
 
+    const parentBookingDate = parentMatch.deal?.bookingDate
+      ? parseIstImportDate(parentMatch.deal.bookingDate)?.date ?? parentMatch.deal.bookingDate
+      : null;
+
     let paymentReceivedDate: Date | null = null;
     if (cleanText(mapped.paymentReceivedDate)) {
       const parsedPayDate = parseIstImportDate(mapped.paymentReceivedDate);
@@ -233,6 +238,8 @@ export async function analyzeSubformImport(params: {
       } else {
         paymentReceivedDate = parsedPayDate.date;
       }
+    } else if (parentBookingDate) {
+      paymentReceivedDate = parentBookingDate;
     }
 
     let agreementAmount = pAgreement.ok ? Math.max(0, pAgreement.value) : 0;
@@ -325,6 +332,7 @@ export async function analyzeSubformImport(params: {
       matchedDealId: parentMatch.deal?.id || null,
       matchedDealNumber: parentMatch.deal?.dealNumber || null,
       matchedCompanyName: parentMatch.deal?.companyName || null,
+      parentBookingDate,
       parentMatchType: parentMatch.matchType,
       parentLookupRaw,
       serviceName,

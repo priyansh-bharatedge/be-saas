@@ -30,6 +30,7 @@ import {
   Calendar,
   UploadCloud,
   Layers,
+  ArrowUpDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +58,7 @@ import {
   SerializedOperation,
   normalizeTeamType,
 } from "@/lib/validations/operation";
+import { formatIstBusinessDate, toIstDateInputValue } from "@/lib/crm/date-utils";
 import {
   createDealAction,
   updateDealAction,
@@ -103,6 +105,7 @@ export default function DealsView({
   const [serviceFilter, setServiceFilter] = useState<string>("ALL");
   const [dateFrom, setDateFrom] = useState<string>("");
   const [dateTo, setDateTo] = useState<string>("");
+  const [bookingSortOrder, setBookingSortOrder] = useState<"desc" | "asc" | null>(null);
 
   // Modal states
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -172,7 +175,7 @@ export default function DealsView({
       const match =
         deals.find((d) => d.id === focusDealId || d.dealNumber === focusDealId) ||
         (focusedDeal &&
-        (focusedDeal.id === focusDealId || focusedDeal.dealNumber === focusDealId)
+          (focusedDeal.id === focusDealId || focusedDeal.dealNumber === focusDealId)
           ? focusedDeal
           : undefined);
       if (match) {
@@ -292,9 +295,10 @@ export default function DealsView({
       if (!hasService) return false;
     }
 
-    // 5. Date Range Filter
-    if (dateFrom && new Date(d.createdAt) < new Date(dateFrom)) return false;
-    if (dateTo && new Date(d.createdAt) > new Date(dateTo + "T23:59:59")) return false;
+    // 5. Date Range Filter (Booking Date first, fallback createdAt only when null)
+    const effectiveDateStr = d.bookingDate || toIstDateInputValue(d.createdAt);
+    if (dateFrom && effectiveDateStr && effectiveDateStr < dateFrom) return false;
+    if (dateTo && effectiveDateStr && effectiveDateStr > dateTo) return false;
 
     // 6. Keyword Search
     if (search.trim()) {
@@ -312,6 +316,16 @@ export default function DealsView({
 
     return true;
   });
+
+  const sortedDeals = bookingSortOrder
+    ? [...filteredDeals].sort((a, b) => {
+        const aDate = a.bookingDate || toIstDateInputValue(a.createdAt);
+        const bDate = b.bookingDate || toIstDateInputValue(b.createdAt);
+        return bookingSortOrder === "asc"
+          ? aDate.localeCompare(bDate)
+          : bDate.localeCompare(aDate);
+      })
+    : filteredDeals;
 
   // Handle Form Submit
   const handleDealSubmit = async (data: DealFormData) => {
@@ -796,6 +810,14 @@ export default function DealsView({
           )}
         </div>
 
+        {isAccountsUser && (
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full shrink-0">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Accounts Verification & Legal Handover Enabled
+          </span>
+        )}
+      </div>
+
       {/* Legal Sub-Tabs when on SENT_TO_LEGAL */}
       {activeTab === "SENT_TO_LEGAL" && (
         <div className="flex items-center gap-2 p-2 rounded-xl bg-sky-50/60 border border-sky-200/60 text-xs">
@@ -826,6 +848,46 @@ export default function DealsView({
           </button>
         </div>
       )}
+
+      {/* 3. DYNAMIC FILTER & ACTION TOOLBAR */}
+      <div className="relative z-50 p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="relative">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+            <Input
+              placeholder="Search deal #, title, client, PAN, company, service..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-9 text-xs bg-white/90 border-slate-200/80 h-9"
+            />
+          </div>
+
+          <div>
+            <select
+              value={stageFilter}
+              onChange={(e) => setStageFilter(e.target.value)}
+              className="w-full h-9 rounded-md border border-slate-200 bg-white/90 px-3 text-xs text-slate-700 shadow-2xs focus:outline-hidden focus:ring-2 focus:ring-[#F0944D]/20"
+            >
+              All Legal ({deals.filter((d) => d.accountsStatus === "SENT_TO_LEGAL").length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalSubTab("IN_PROGRESS")}
+              className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${legalSubTab === "IN_PROGRESS" ? "bg-sky-600 text-white" : "text-sky-700 hover:bg-sky-100"
+                }`}
+            >
+              In Progress ({deals.filter((d) => d.accountsStatus === "SENT_TO_LEGAL" && d.internalLegalStatus !== LegalStatus.EXECUTED && d.internalLegalStatus !== LegalStatus.RECEIVED).length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalSubTab("COMPLETED")}
+              className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${legalSubTab === "COMPLETED" ? "bg-sky-600 text-white" : "text-sky-700 hover:bg-sky-100"
+                }`}
+            >
+              Completed ({deals.filter((d) => d.accountsStatus === "SENT_TO_LEGAL" && (d.internalLegalStatus === LegalStatus.EXECUTED || d.internalLegalStatus === LegalStatus.RECEIVED)).length})
+            </button>
+          </div>
+        )}
 
           {/* 3. DYNAMIC FILTER & ACTION TOOLBAR */}
           <div className="relative z-20 p-4 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3">
@@ -1017,6 +1079,25 @@ export default function DealsView({
                       </th>
                     )}
                     <th className="px-4 py-3.5">Deal Number</th>
+                    <th className="px-4 py-3.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBookingSortOrder((prev) =>
+                            prev === null ? "desc" : prev === "desc" ? "asc" : null
+                          )
+                        }
+                        className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer uppercase tracking-wider font-semibold"
+                        title="Sort by Booking Date (IST)"
+                      >
+                        <span>Booking Date</span>
+                        <ArrowUpDown
+                          className={`h-3 w-3 ${
+                            bookingSortOrder ? "text-[#F0944D]" : "text-slate-400"
+                          }`}
+                        />
+                      </button>
+                    </th>
                     <th className="px-4 py-3.5">Client & Company</th>
                     <th className="px-4 py-3.5">BDM & Partner</th>
                     <th className="px-4 py-3.5">Total Value</th>
@@ -1027,9 +1108,9 @@ export default function DealsView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredDeals.length === 0 ? (
+                  {sortedDeals.length === 0 ? (
                     <tr>
-                      <td colSpan={canBulkDeleteDeal ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
+                      <td colSpan={canBulkDeleteDeal ? 10 : 9} className="px-4 py-12 text-center text-slate-400">
                         <Briefcase className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                         <p className="font-medium text-slate-600">No deals found</p>
                         <p className="text-[11px] text-slate-400 mt-0.5">
@@ -1038,7 +1119,7 @@ export default function DealsView({
                       </td>
                     </tr>
                   ) : (
-                    filteredDeals.map((d) => {
+                    sortedDeals.map((d) => {
                       const percentReceived =
                         d.totalValue > 0
                           ? Math.min(100, Math.round((d.amountReceived / d.totalValue) * 100))
@@ -1072,9 +1153,6 @@ export default function DealsView({
                               <span className="text-[11px] text-slate-800 font-medium truncate max-w-[170px]" title={d.title}>
                                 {d.title}
                               </span>
-                              <span className="text-[10px] text-slate-400 mt-0.5">
-                                {d.bookingDate}
-                              </span>
                               {d.internalOperations && d.internalOperations.length > 0 && (
                                 <div className="flex items-center gap-1 mt-1">
                                   <Badge
@@ -1088,6 +1166,14 @@ export default function DealsView({
                                 </div>
                               )}
                             </div>
+                          </td>
+
+                          {/* Booking Date (IST) */}
+                          <td className="px-4 py-3.5 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 font-medium text-slate-800">
+                              <Calendar className="h-3 w-3 text-[#F0944D]" />
+                              {formatIstBusinessDate(d.bookingDate || d.createdAt)}
+                            </span>
                           </td>
 
                           {/* Client & Company */}
@@ -1309,8 +1395,9 @@ export default function DealsView({
                   router.replace("/crm/deals", { scroll: false });
                 }
               }
+            }
             }}
-            deal={viewDeal}
+          deal={viewDeal}
           onEdit={() => {
             if (viewDeal && canEditDeal) {
               setSelectedDeal(viewDeal);
@@ -1322,12 +1409,12 @@ export default function DealsView({
           isSalesUser={isSalesUser}
         />
 
-        <OperationDetailModal
-          open={Boolean(inspectOperation)}
-          onOpenChange={(open) => !open && setInspectOperation(null)}
-          operation={inspectOperation}
-          canEdit={false}
-        />
+          <OperationDetailModal
+            open={Boolean(inspectOperation)}
+            onOpenChange={(open) => !open && setInspectOperation(null)}
+            operation={inspectOperation}
+            canEdit={false}
+          />
 
           <DealFormModal
             open={isFormOpen}

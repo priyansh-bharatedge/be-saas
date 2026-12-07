@@ -4,6 +4,7 @@ import { getScopeFilter, checkPermission, isSuperAdminUser } from "@/lib/auth/rb
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
 import { generateAttendanceExportResponse } from "@/lib/hrms/attendance-export";
+import { toIstDateInputValue } from "@/lib/crm/date-utils";
 import * as XLSX from "xlsx";
 
 export const dynamic = "force-dynamic";
@@ -474,6 +475,7 @@ export async function POST(
         row["Payment Date"] = r.paymentDate ? new Date(r.paymentDate).toISOString().split("T")[0] : "";
       } else if (moduleKey === "deals") {
         row["Deal Number"] = r.dealNumber || "";
+        row["Booking Date"] = toIstDateInputValue(r.bookingDate || r.createdAt);
         row["Title"] = r.title;
         row["Company / Client"] = r.companyName;
         row["Contact Phone"] = r.contactPhone || "";

@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
 import { isSuperAdminUser, requireDashboardAccess, requirePermission } from "@/lib/auth/rbac";
+import { parseIstBusinessDate } from "@/lib/crm/date-utils";
 import { auditPaymentScreenshots } from "@/lib/ai/vision-auditor";
 import {
   paymentRecordSchema,
@@ -623,7 +624,7 @@ export async function convertPaymentToDraftDealAction(
               gstAmount: new Prisma.Decimal(gstAmount),
               amountReceived: new Prisma.Decimal(amount),
               amountPending: new Prisma.Decimal(0),
-              bookingDate: payment.paymentDate,
+              bookingDate: parseIstBusinessDate(payment.paymentDate) || payment.paymentDate,
               assignedEmployeeId:
                 payment.recordedById || payment.client.assignedEmployeeId || user.id,
               stage: DealStage.LEAD,
