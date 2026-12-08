@@ -12,6 +12,7 @@ import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
 import { hasDashboardAccess } from "@/lib/auth/permissions";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { ExecutiveDateRange } from "@/lib/dashboard/revenue";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,13 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
   const user = await getCurrentUser();
   if (!user) {
     redirect("/login");
+  }
+
+  if (!isSuperAdminUser(user)) {
+    const execDashAccess = await hasDashboardAccess(user, "super_admin_command");
+    if (execDashAccess.allowed) {
+      redirect("/admin");
+    }
   }
 
   const crmDashAccess = await hasDashboardAccess(user, "crm_department");
