@@ -37,10 +37,7 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
     redirect("/login");
   }
 
-  const [crmDashAccess, execDashAccess] = await Promise.all([
-    hasDashboardAccess(user, "crm_department"),
-    hasDashboardAccess(user, "super_admin_command"),
-  ]);
+  const crmDashAccess = await hasDashboardAccess(user, "crm_department");
 
   if (!crmDashAccess.allowed) {
     return (
@@ -121,13 +118,6 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
               Role- &amp; hierarchy-scoped analytics across Sales, Operations, Legal, Accounts, and Quality (IST).
             </p>
           </div>
-          {!isInspecting && execDashAccess.allowed ? (
-            <Link href="/admin">
-              <Button variant="outline" size="sm" className="h-8 text-xs rounded-full">
-                Open Executive Command Center
-              </Button>
-            </Link>
-          ) : null}
         </div>
 
         {res.success && res.data ? (

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AuthUser } from "@/lib/auth/session";
-import { canAccessModule } from "@/lib/auth/rbac";
+import { canAccessModule, ModuleCode } from "@/lib/auth/rbac";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { logoutAction } from "@/lib/auth/actions";
 import type { ResolvedUserPermissions } from "@/lib/auth/permissions";
@@ -62,19 +62,21 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
   const supportAllowed =
     canAccessModule(user, "support") || canDash("support_quality");
 
-  const crmHref = canDash("crm_department")
-    ? "/crm/dashboard"
-    : canAccessModule(user, "crm")
-      ? "/crm/leads"
-      : canDash("accounts_payments")
-        ? "/crm/payments"
-        : canDash("operations_handover")
-          ? "/crm/operations"
-          : "/crm/sales-reports";
+  const crmHref = isAdminOrSuperAdmin || canDash("super_admin_command")
+    ? "/admin"
+    : canDash("crm_department")
+      ? "/crm/dashboard"
+      : canAccessModule(user, "crm")
+        ? "/crm/leads"
+        : canDash("accounts_payments")
+          ? "/crm/payments"
+          : canDash("operations_handover")
+            ? "/crm/operations"
+            : "/crm/sales-reports";
 
   const gateways = [
     {
-      code: "crm",
+      code: "crm" as ModuleCode,
       title: "CRM",
       subtitle: "Customer Relationship Management",
       description: "Deals, pipelines, and revenue workflows",
@@ -87,7 +89,7 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
       requiredRoles: "Admin, CRM",
     },
     {
-      code: "hrms",
+      code: "hrms" as ModuleCode,
       title: "HRMS",
       subtitle: "Human Resource Management",
       description: "Directory, attendance, and employee operations",
@@ -100,7 +102,7 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
       requiredRoles: "Admin, HRMS",
     },
     {
-      code: "support",
+      code: "support" as ModuleCode,
       title: "Support Desk",
       subtitle: "Quality & Ticketing Desk",
       description: "Ticketing queues, resolution SLA, and quality audits",
@@ -113,7 +115,7 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
       requiredRoles: "Admin, Support",
     },
     {
-      code: "chat",
+      code: "chat" as ModuleCode,
       title: "Team Chat",
       subtitle: "Internal Messaging & Collab",
       description: "Direct messages, group discussions, and rich file sharing",
