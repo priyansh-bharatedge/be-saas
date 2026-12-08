@@ -230,8 +230,8 @@ export function WorkforceAttendanceView({
         </div>
 
         {/* Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[1040px] text-left text-xs">
             <thead>
               <tr className="border-b border-slate-100 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                 <th className="py-2.5 px-3">Employee</th>

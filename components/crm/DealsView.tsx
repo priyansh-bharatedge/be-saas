@@ -686,7 +686,7 @@ export default function DealsView({
 
         {/* 2. DYNAMIC WORKFLOW TABS */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200/80 pb-2 gap-2">
-          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none py-1">
+          <div className="w-full overflow-x-auto flex items-center gap-1.5 whitespace-nowrap py-1">
             {/* If user is Legal or explicitly viewing Legal mode */}
             {isLegalUser && !canManageAll ? (
               <>
@@ -756,17 +756,6 @@ export default function DealsView({
                     }`}
                 >
                   Pending Accounts ({deals.filter((d) => d.accountsStatus === "PENDING_ACCOUNTS").length})
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("ACCOUNTS_VERIFIED")}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${activeTab === "ACCOUNTS_VERIFIED"
-                    ? "bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-2xs"
-                    : "text-slate-600 hover:bg-slate-100"
-                    }`}
-                >
-                  Accounts Verified ({deals.filter((d) => d.accountsStatus === "ACCOUNTS_VERIFIED").length})
                 </button>
 
                 <button
@@ -1014,8 +1003,8 @@ export default function DealsView({
 
           {/* 4. DEALS DATA TABLE */}
           <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-600">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[1160px] text-left text-xs text-slate-600">
                 <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
                   <tr>
                     {canBulkDeleteDeal && (

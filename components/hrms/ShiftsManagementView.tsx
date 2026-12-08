@@ -504,10 +504,7 @@ export default function ShiftsManagementView({
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
               Shifts &amp; Attendance Timing Rules
             </h1>
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200/80 px-2.5 py-0.5 text-[11px] font-bold text-amber-700">
-              <Clock className="h-3 w-3" />
-              IST (Asia/Kolkata)
-            </span>
+
           </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Dynamic shift timings, reporting flexibility compensation, 3/mo Late
@@ -702,11 +699,10 @@ export default function ShiftsManagementView({
           {shifts.map((shift) => (
             <div
               key={shift.id}
-              className={`rounded-3xl border p-5 transition-all ${
-                shift.isActive
-                  ? "bg-white border-slate-200/80 shadow-sm hover:shadow-md"
-                  : "bg-slate-50/80 border-slate-200/50 opacity-75"
-              }`}
+              className={`rounded-3xl border p-5 transition-all ${shift.isActive
+                ? "bg-white border-slate-200/80 shadow-sm hover:shadow-md"
+                : "bg-slate-50/80 border-slate-200/50 opacity-75"
+                }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -714,16 +710,7 @@ export default function ShiftsManagementView({
                     <h4 className="text-sm font-bold text-slate-900">
                       {shift.name}
                     </h4>
-                    {shift.isDefault && (
-                      <span className="rounded-full bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                        Default
-                      </span>
-                    )}
-                    {shift.applyToAll ? (
-                      <span className="rounded-full bg-emerald-50 border border-emerald-200/80 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                        Org-Wide
-                      </span>
-                    ) : (
+                    {!shift.applyToAll && (
                       <span className="rounded-full bg-amber-50 border border-amber-200/80 px-2 py-0.5 text-[10px] font-bold text-amber-700">
                         Targeted ({shift.assignments.length})
                       </span>
@@ -751,11 +738,10 @@ export default function ShiftsManagementView({
                   return (
                     <span
                       key={day}
-                      className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
-                        active
-                          ? "bg-slate-900 text-white"
-                          : "bg-slate-100 text-slate-400"
-                      }`}
+                      className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${active
+                        ? "bg-slate-900 text-white"
+                        : "bg-slate-100 text-slate-400"
+                        }`}
                     >
                       {DAY_LABELS[day]}
                     </span>
@@ -1092,11 +1078,10 @@ export default function ShiftsManagementView({
                       key={day}
                       type="button"
                       onClick={() => toggleDay(day)}
-                      className={`rounded-xl px-3 py-1.5 text-xs font-bold border transition-all ${
-                        selected
-                          ? "bg-slate-900 text-white border-slate-900"
-                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                      }`}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-bold border transition-all ${selected
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
                     >
                       {DAY_LABELS[day]}
                     </button>
@@ -1112,11 +1097,10 @@ export default function ShiftsManagementView({
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
                   IST Attendance Enforcement Windows
                   <span
-                    className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      hasCustomWindows
-                        ? "bg-amber-100 text-amber-800"
-                        : "bg-emerald-100 text-emerald-800"
-                    }`}
+                    className={`ml-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${hasCustomWindows
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-emerald-100 text-emerald-800"
+                      }`}
                   >
                     {hasCustomWindows ? "Custom" : "Auto"}
                   </span>

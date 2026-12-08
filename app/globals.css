@@ -153,3 +153,58 @@
 .group:hover .animate-soar-up-5 {
   animation-duration: 5.2s;
 }
+
+/* Global Visible Styled Scrollbar for Wide Tables, Tab Bars, and Horizontal Scrollers */
+.overflow-x-auto,
+.be-hscroll {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(88, 133, 148, 0.65) rgba(148, 163, 184, 0.18);
+}
+
+.overflow-x-auto::-webkit-scrollbar,
+.be-hscroll::-webkit-scrollbar {
+  height: 9px;
+  width: 8px;
+}
+
+.overflow-x-auto::-webkit-scrollbar-track,
+.be-hscroll::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 9999px;
+}
+
+.overflow-x-auto::-webkit-scrollbar-thumb,
+.be-hscroll::-webkit-scrollbar-thumb {
+  background: rgba(88, 133, 148, 0.65);
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.overflow-x-auto::-webkit-scrollbar-thumb:hover,
+.be-hscroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(240, 148, 77, 0.9);
+}
+
+.dark .overflow-x-auto,
+.dark .be-hscroll {
+  scrollbar-color: rgba(172, 202, 213, 0.55) rgba(30, 41, 59, 0.6);
+}
+
+.dark .overflow-x-auto::-webkit-scrollbar-track,
+.dark .be-hscroll::-webkit-scrollbar-track {
+  background: rgba(30, 41, 59, 0.6);
+}
+
+.dark .overflow-x-auto::-webkit-scrollbar-thumb,
+.dark .be-hscroll::-webkit-scrollbar-thumb {
+  background: rgba(172, 202, 213, 0.55);
+  border: 1px solid rgba(15, 23, 42, 0.5);
+}
+
+.dark .overflow-x-auto::-webkit-scrollbar-thumb:hover,
+.dark .be-hscroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(240, 148, 77, 0.85);
+}

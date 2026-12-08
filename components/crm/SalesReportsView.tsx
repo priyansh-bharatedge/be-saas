@@ -423,8 +423,8 @@ export default function SalesReportsView({
         </div>
 
         {/* Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[1060px] text-left border-collapse text-xs">
             <thead>
               <tr className="bg-[#E7EAEF]/70 dark:bg-slate-800 text-slate-500 uppercase text-[11px] font-semibold">
                 {canBulkDeleteReport && (

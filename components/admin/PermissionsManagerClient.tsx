@@ -1023,8 +1023,8 @@ export function PermissionsManagerClient() {
               Loading role permission matrix...
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-separate border-spacing-0 text-xs">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[1080px] text-left border-separate border-spacing-0 text-xs">
                 <thead>
                   <tr className="bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
                     <th className="py-3 px-4 rounded-l-xl font-semibold">

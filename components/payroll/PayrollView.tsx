@@ -613,8 +613,8 @@ export default function PayrollView({
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[1040px] text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100/80 dark:bg-slate-800 text-[10px] uppercase text-slate-500 font-semibold">
                     <th className="py-2.5 px-3 rounded-l-xl">Employee</th>

@@ -35,7 +35,7 @@ export default async function DashboardLayout({
             <Navbar user={user} />
 
             {/* Flexible, Scrollable Content Canvas (strictly lower stacking context than top header) */}
-            <main className="relative z-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-7 bg-transparent text-slate-900 dark:text-slate-100 transition-colors">
+            <main className="relative z-0 flex-1 min-w-0 w-full overflow-y-auto overflow-x-auto p-4 sm:p-6 lg:p-7 bg-transparent text-slate-900 dark:text-slate-100 transition-colors">
               {children}
             </main>
           </div>

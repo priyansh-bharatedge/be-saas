@@ -820,8 +820,8 @@ export default function AttendanceReportView({
         </div>
 
         {/* Data Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[1100px] text-left border-collapse">
             {/* Table Header: shaded row matching reference aesthetic */}
             <thead>
               <tr className="bg-[#E7EAEF]/60 rounded-xl text-[11px] font-semibold text-slate-500 uppercase tracking-wider">

@@ -50,6 +50,36 @@ export interface ActionResult<T = unknown> {
   count?: number;
 }
 
+/**
+ * Strictly restricts inline Bank Entity switching (BSPL <-> BSAPL) to
+ * Accounts department (DEPT-ACCOUNTS / "Account" / "Accounts") and SUPER_ADMIN.
+ */
+function isStrictAccountsOrSuperAdmin(
+  user:
+    | {
+        role?: unknown;
+        systemRole?: SystemRole;
+        department?: string | null;
+      }
+    | null
+    | undefined
+): boolean {
+  if (!user) return false;
+  if (
+    user.systemRole === SystemRole.SUPER_ADMIN ||
+    isSuperAdminUser(user as Parameters<typeof isSuperAdminUser>[0])
+  ) {
+    return true;
+  }
+  const dept = (user.department || "").trim().toLowerCase();
+  return (
+    dept === "account" ||
+    dept === "accounts" ||
+    dept === "dept-accounts" ||
+    dept.includes("account")
+  );
+}
+
 function serializePaymentRecord(r: {
   id: string;
   receiptNumber: string;
@@ -133,6 +163,7 @@ export async function getPaymentRecordsAction(params: {
   ActionResult<{
     payments: SerializedPaymentRecord[];
     isAccountsUser: boolean;
+    canSwitchBankEntity: boolean;
     canManageAll: boolean;
     currentUserId: string;
   }>
@@ -145,9 +176,9 @@ export async function getPaymentRecordsAction(params: {
     if (!perm.allowed) return { success: false, error: perm.error };
 
     const scope = await getCrmUserScope(user, "payment_records");
+    const canSwitchBankEntity = isStrictAccountsOrSuperAdmin(user);
     const isAccountsUser =
-      user.department?.toLowerCase() === "account" ||
-      user.department?.toLowerCase() === "accounts" ||
+      canSwitchBankEntity ||
       scope.canManageAll;
 
     const { tab = "ALL", search = "", bankType = "ALL" } = params;
@@ -233,6 +264,7 @@ export async function getPaymentRecordsAction(params: {
       data: {
         payments: serialized,
         isAccountsUser,
+        canSwitchBankEntity,
         canManageAll: scope.canManageAll,
         currentUserId: user.id,
       },
@@ -511,6 +543,7 @@ async function createDraftDealForPaymentTx(
       amountReceived: new Prisma.Decimal(amount),
       amountPending: new Prisma.Decimal(0),
       bookingDate: parseIstBusinessDate(payment.paymentDate) || payment.paymentDate,
+      bankEntity: payment.bankType,
       assignedEmployeeId:
         payment.recordedById || payment.client.assignedEmployeeId || fallbackUserId,
       stage: DealStage.LEAD,
@@ -909,6 +942,88 @@ function authorizePaymentModification(
 }
 
 /**
+ * Role-restricted inline update for Payment Bank Entity (BSPL <-> BSAPL).
+ * Allowed strictly for DEPT-ACCOUNTS and SUPER_ADMIN; returns 403 Forbidden otherwise.
+ */
+export async function updatePaymentBankEntityAction(
+  paymentId: string,
+  rawBankEntity: unknown
+): Promise<ActionResult<SerializedPaymentRecord> & { statusCode?: number }> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return { success: false, error: "Unauthorized.", statusCode: 401 };
+    }
+
+    if (!isStrictAccountsOrSuperAdmin(user)) {
+      return {
+        success: false,
+        error: "Forbidden: Only Accounts Department (DEPT-ACCOUNTS) or Super Admin can modify Bank Entity.",
+        statusCode: 403,
+      };
+    }
+
+    const normalized = String(rawBankEntity || "").trim().toUpperCase();
+    if (normalized !== SalaryEntity.BSPL && normalized !== SalaryEntity.BSAPL) {
+      return {
+        success: false,
+        error: "Invalid Bank Entity. Must be BSPL or BSAPL.",
+        statusCode: 400,
+      };
+    }
+    const nextBankType = normalized as SalaryEntity;
+
+    const updated = await db.$transaction(async (tx) => {
+      const existing = await tx.paymentRecord.findUnique({
+        where: { id: paymentId },
+        select: { id: true, dealId: true, bankType: true },
+      });
+
+      if (!existing) {
+        throw new Error("NOT_FOUND:Payment record not found.");
+      }
+
+      const row = await tx.paymentRecord.update({
+        where: { id: paymentId },
+        data: { bankType: nextBankType },
+        include: {
+          client: { select: { name: true, phone: true, email: true } },
+          deal: { select: { id: true, dealNumber: true, title: true } },
+          recordedBy: { select: { firstName: true, lastName: true } },
+          verifiedBy: { select: { firstName: true, lastName: true } },
+        },
+      });
+
+      if (existing.dealId) {
+        await tx.deal.update({
+          where: { id: existing.dealId },
+          data: { bankEntity: nextBankType },
+        });
+      }
+
+      return row;
+    });
+
+    revalidatePath("/crm/payments");
+    revalidatePath("/crm/deals");
+    revalidatePath("/crm/dashboard");
+    revalidatePath("/admin");
+
+    return {
+      success: true,
+      data: serializePaymentRecord(updated),
+    };
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Failed to update Bank Entity.";
+    if (msg.startsWith("NOT_FOUND:")) {
+      return { success: false, error: msg.slice("NOT_FOUND:".length), statusCode: 404 };
+    }
+    console.error("[updatePaymentBankEntityAction Error]:", error);
+    return { success: false, error: msg, statusCode: 400 };
+  }
+}
+
+/**
  * Updates an existing Payment Record cleanly.
  * Allowed for SUPER_ADMIN on any record, or for the creator/BDM while status is UNVERIFIED (Pending Accounts).
  */
@@ -964,6 +1079,15 @@ export async function updatePaymentRecordAction(
       const auth = authorizePaymentModification(user, existing);
       if (!auth.allowed) {
         throw new Error(`FORBIDDEN:${auth.error || "Forbidden."}`);
+      }
+
+      if (
+        parsed.bankType !== existing.bankType &&
+        !isStrictAccountsOrSuperAdmin(user)
+      ) {
+        throw new Error(
+          "FORBIDDEN:Only Accounts Department (DEPT-ACCOUNTS) or Super Admin can modify Bank Entity."
+        );
       }
 
       // Check phone conflict only if phone actually changed
@@ -1055,6 +1179,13 @@ export async function updatePaymentRecordAction(
           verifiedBy: { select: { firstName: true, lastName: true } },
         },
       });
+
+      if (nextDealId && (parsed.bankType !== existing.bankType || isStrictAccountsOrSuperAdmin(user))) {
+        await tx.deal.update({
+          where: { id: nextDealId },
+          data: { bankEntity: parsed.bankType },
+        });
+      }
 
       return row;
     });

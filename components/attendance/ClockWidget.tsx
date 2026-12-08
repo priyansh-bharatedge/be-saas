@@ -1090,18 +1090,10 @@ export default function ClockWidget({
             </div>
           ) : (
             <>
-          {/* Live Branch 100m Geofence Status Indicator / Admin-HR Location Exemption Pill */}
-          <div className="flex items-center justify-between gap-2 w-full">
-            <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
-            {isGeoLocationExempt ? (
-              <div className="max-w-full px-3 py-1.5 rounded-xl bg-emerald-50/95 dark:bg-emerald-950/40 backdrop-blur-md border border-emerald-200 dark:border-emerald-800/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 shadow-2xs">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                <span>
-                  Location Exemption Active (Approved by Admin/HR) • Ready to Punch
-                </span>
-              </div>
-            ) : (
-              <>
+          {/* Live Branch 100m Geofence Status Indicator (hidden when Location Exemption is active) */}
+          {!isGeoLocationExempt && (
+            <div className="flex items-center justify-between gap-2 w-full">
+              <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">
                 {gpsStatus === "LOADING" && (
                   <div className="max-w-full px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-900/70 backdrop-blur-md border border-slate-200/80 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5 shadow-2xs">
                     <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[#588594]" />
@@ -1145,11 +1137,8 @@ export default function ClockWidget({
                     </span>
                   </div>
                 )}
-              </>
-            )}
-            </div>
+              </div>
 
-            {!isGeoLocationExempt && (
               <button
                 type="button"
                 onClick={() => requestGpsPosition()}
@@ -1160,8 +1149,8 @@ export default function ClockWidget({
                   className={`h-3.5 w-3.5 ${gpsStatus === "LOADING" ? "animate-spin text-[#588594]" : ""}`}
                 />
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {!isGeoLocationExempt && isSuperAdmin && !isInsideGeofence && !isOfficeNetworkVerified && (
             <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">

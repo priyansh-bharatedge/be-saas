@@ -68,6 +68,7 @@ interface PaymentsViewProps {
   initialPayments: SerializedPaymentRecord[];
   masterData: PaymentMasterData;
   isAccountsUser: boolean;
+  canSwitchBankEntity?: boolean;
   canManageAll: boolean;
   currentUserId?: string;
 }
@@ -76,6 +77,7 @@ export default function PaymentsView({
   initialPayments,
   masterData,
   isAccountsUser,
+  canSwitchBankEntity = false,
   canManageAll,
   currentUserId = "",
 }: PaymentsViewProps) {
@@ -122,8 +124,10 @@ export default function PaymentsView({
     runBulkDelete: runPaymentBulkDelete,
   } = useSuperAdminBulkSelect();
 
-  // Convert to deal loading
+  // Convert to deal loading & inline Bank Entity switching
   const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [bankSwitchingId, setBankSwitchingId] = useState<string | null>(null);
+  const allowBankEntitySwitch = Boolean(canSwitchBankEntity || isSuperAdmin);
 
   // Transitions
   const [isPending, startTransition] = useTransition();
@@ -293,6 +297,39 @@ export default function PaymentsView({
     }
   };
 
+  // Inline Bank Entity switch (Accounts / Super Admin only)
+  const handleBankEntitySwitch = async (
+    payment: SerializedPaymentRecord,
+    nextBankType: SalaryEntity
+  ) => {
+    if (!allowBankEntitySwitch || payment.bankType === nextBankType || bankSwitchingId) {
+      return;
+    }
+    setBankSwitchingId(payment.id);
+    try {
+      const response = await fetch(`/api/crm/payments/${payment.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bankType: nextBankType }),
+      });
+      const res = await response.json();
+      if (response.ok && res.success && res.data) {
+        setPayments((prev) =>
+          prev.map((item) => (item.id === payment.id ? res.data! : item))
+        );
+        setViewPayment((prev) => (prev?.id === payment.id ? res.data! : prev));
+        toast.success(`Bank Entity updated to ${nextBankType} for ${payment.receiptNumber}.`);
+        router.refresh();
+      } else {
+        toast.error(res.error || "Failed to update Bank Entity.");
+      }
+    } catch {
+      toast.error("Network error while updating Bank Entity.");
+    } finally {
+      setBankSwitchingId(null);
+    }
+  };
+
   // Handle Delete via DELETE /api/crm/payments/[id]
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
@@ -425,8 +462,8 @@ export default function PaymentsView({
       </div>
 
       {/* 2. DYNAMIC 3-TAB NAVIGATION (ACCOUNTS VIEW) */}
-      <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200/80 pb-2 gap-2">
+        <div className="w-full overflow-x-auto flex items-center gap-2 whitespace-nowrap py-0.5">
           <button
             type="button"
             onClick={() => setActiveTab("ALL")}
@@ -544,8 +581,8 @@ export default function PaymentsView({
 
       {/* 4. PAYMENTS DATA TABLE */}
       <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-600">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[1200px] text-left text-xs text-slate-600">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
               <tr>
                 {canBulkDeletePayment && (
@@ -571,13 +608,14 @@ export default function PaymentsView({
                 <th className="px-4 py-3.5">Status</th>
                 <th className="px-4 py-3.5">Proof</th>
                 <th className="px-4 py-3.5">Staff / BDM</th>
+                <th className="px-4 py-3.5">Remarks</th>
                 <th className="px-4 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredPayments.length === 0 ? (
                 <tr>
-                  <td colSpan={canBulkDeletePayment ? 10 : 9} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={canBulkDeletePayment ? 11 : 10} className="px-4 py-12 text-center text-slate-400">
                     <IndianRupee className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                     <p className="font-medium text-slate-600">No payment receipts found</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">
@@ -636,7 +674,24 @@ export default function PaymentsView({
 
                     {/* Bank Entity */}
                     <td className="px-4 py-3.5">
-                      {p.bankType === SalaryEntity.BSPL ? (
+                      {allowBankEntitySwitch ? (
+                        <select
+                          aria-label={`Bank Entity for ${p.receiptNumber}`}
+                          value={p.bankType}
+                          disabled={bankSwitchingId === p.id}
+                          onChange={(e) =>
+                            handleBankEntitySwitch(p, e.target.value as SalaryEntity)
+                          }
+                          className={`h-7 rounded-md border px-2 text-[11px] font-semibold shadow-2xs focus:outline-none focus:ring-2 cursor-pointer transition-colors disabled:opacity-60 ${
+                            p.bankType === SalaryEntity.BSPL
+                              ? "bg-amber-50 text-amber-800 border-amber-200 focus:ring-amber-300"
+                              : "bg-sky-50 text-sky-800 border-sky-200 focus:ring-sky-300"
+                          }`}
+                        >
+                          <option value={SalaryEntity.BSPL}>BSPL</option>
+                          <option value={SalaryEntity.BSAPL}>BSAPL</option>
+                        </select>
+                      ) : p.bankType === SalaryEntity.BSPL ? (
                         <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-200">
                           BSPL
                         </Badge>
@@ -722,6 +777,20 @@ export default function PaymentsView({
                           </span>
                         )}
                       </div>
+                    </td>
+
+                    {/* Remarks */}
+                    <td className="px-4 py-3.5 max-w-[200px]">
+                      {p.remarks?.trim() ? (
+                        <p
+                          className="text-[11px] text-slate-600 truncate"
+                          title={p.remarks}
+                        >
+                          {p.remarks}
+                        </p>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 italic">—</span>
+                      )}
                     </td>
 
                     {/* Actions */}
@@ -878,6 +947,7 @@ export default function PaymentsView({
         payment={editTarget}
         masterData={masterDataState}
         isSuperAdmin={isSuperAdmin}
+        canSwitchBankEntity={allowBankEntitySwitch}
         onSuccess={(updated) => {
           setPayments((prev) =>
             prev.map((item) => (item.id === updated.id ? updated : item))

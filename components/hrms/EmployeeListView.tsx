@@ -558,8 +558,8 @@ export function EmployeeListView({
         )}
 
         {/* 2 & 3. Data Table with Shaded Header & Clean Rows (per Reference Image 1) */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-separate border-spacing-0 text-xs">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[1080px] text-left border-separate border-spacing-0 text-xs">
             {/* Table Header (thead): Shaded translucent gray row with sentence case typography */}
             <thead>
               <tr className="bg-[#E7EAEF]/90 text-slate-600">

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import {
   deletePaymentRecordAction,
+  updatePaymentBankEntityAction,
   updatePaymentRecordAction,
 } from "@/lib/actions/payments";
 
@@ -19,7 +20,18 @@ export async function PATCH(
 
     const { id } = await params;
     const body = await req.json();
-    const res = await updatePaymentRecordAction(id, body);
+
+    // Lightweight inline Bank Entity switch (Accounts / Super Admin only)
+    const isInlineBankEntityPatch =
+      body &&
+      typeof body === "object" &&
+      ("bankType" in body || "bankEntity" in body) &&
+      !("amount" in body) &&
+      !("clientName" in body);
+
+    const res = isInlineBankEntityPatch
+      ? await updatePaymentBankEntityAction(id, body.bankType ?? body.bankEntity)
+      : await updatePaymentRecordAction(id, body);
 
     if (!res.success) {
       return NextResponse.json(

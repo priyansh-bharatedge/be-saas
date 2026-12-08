@@ -46,6 +46,7 @@ interface EditPaymentModalProps {
   payment: SerializedPaymentRecord | null;
   masterData: PaymentMasterData;
   isSuperAdmin?: boolean;
+  canSwitchBankEntity?: boolean;
   onSuccess: (updated: SerializedPaymentRecord) => void;
 }
 
@@ -64,6 +65,7 @@ export default function EditPaymentModal({
   payment,
   masterData,
   isSuperAdmin = false,
+  canSwitchBankEntity = false,
   onSuccess,
 }: EditPaymentModalProps) {
   const [clientName, setClientName] = useState("");
@@ -440,12 +442,18 @@ export default function EditPaymentModal({
               </Label>
               <select
                 value={bankType}
+                disabled={!(canSwitchBankEntity || isSuperAdmin)}
                 onChange={(e) => setBankType(e.target.value as SalaryEntity)}
-                className="w-full mt-1 h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#F0944D]/20"
+                className="w-full mt-1 h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#F0944D]/20 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
               >
                 <option value={SalaryEntity.BSPL}>BSPL</option>
                 <option value={SalaryEntity.BSAPL}>BSAPL</option>
               </select>
+              {!(canSwitchBankEntity || isSuperAdmin) && (
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  Only Accounts / Super Admin can change Bank Entity.
+                </p>
+              )}
             </div>
 
             <div>
