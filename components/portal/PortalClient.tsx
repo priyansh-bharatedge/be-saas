@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AuthUser } from "@/lib/auth/session";
-import { canAccessModule, ModuleCode } from "@/lib/auth/rbac";
+import { canAccessModule } from "@/lib/auth/rbac";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { logoutAction } from "@/lib/auth/actions";
 import type { ResolvedUserPermissions } from "@/lib/auth/permissions";
@@ -18,6 +18,7 @@ import {
   LogOut,
   AlertOctagon,
   MessageSquare,
+  LayoutDashboard,
 } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -62,21 +63,38 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
   const supportAllowed =
     canAccessModule(user, "support") || canDash("support_quality");
 
-  const crmHref = isAdminOrSuperAdmin || canDash("super_admin_command")
-    ? "/admin"
-    : canDash("crm_department")
-      ? "/crm/dashboard"
-      : canAccessModule(user, "crm")
-        ? "/crm/leads"
-        : canDash("accounts_payments")
-          ? "/crm/payments"
-          : canDash("operations_handover")
-            ? "/crm/operations"
-            : "/crm/sales-reports";
+  const execAllowed = canDash("super_admin_command");
+
+  const crmHref = canDash("crm_department")
+    ? "/crm/dashboard"
+    : canAccessModule(user, "crm")
+      ? "/crm/leads"
+      : canDash("accounts_payments")
+        ? "/crm/payments"
+        : canDash("operations_handover")
+          ? "/crm/operations"
+          : "/crm/sales-reports";
 
   const gateways = [
+    ...(execAllowed
+      ? [
+          {
+            code: "admin",
+            title: "Executive Command",
+            subtitle: "Super Admin Control Center",
+            description: "Enterprise revenue, funnel, operations & workforce KPIs",
+            href: "/admin",
+            isAllowed: true,
+            icon: LayoutDashboard,
+            accentColor: "#1E293B",
+            iconBg: "bg-gradient-to-br from-slate-900 to-slate-700 text-white border border-slate-800/30",
+            hoverBorder: "hover:border-slate-900/40 hover:shadow-slate-900/10",
+            requiredRoles: "Executive Command",
+          },
+        ]
+      : []),
     {
-      code: "crm" as ModuleCode,
+      code: "crm",
       title: "CRM",
       subtitle: "Customer Relationship Management",
       description: "Deals, pipelines, and revenue workflows",
@@ -89,7 +107,7 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
       requiredRoles: "Admin, CRM",
     },
     {
-      code: "hrms" as ModuleCode,
+      code: "hrms",
       title: "HRMS",
       subtitle: "Human Resource Management",
       description: "Directory, attendance, and employee operations",
@@ -102,7 +120,7 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
       requiredRoles: "Admin, HRMS",
     },
     {
-      code: "support" as ModuleCode,
+      code: "support",
       title: "Support Desk",
       subtitle: "Quality & Ticketing Desk",
       description: "Ticketing queues, resolution SLA, and quality audits",
@@ -115,7 +133,7 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
       requiredRoles: "Admin, Support",
     },
     {
-      code: "chat" as ModuleCode,
+      code: "chat",
       title: "Team Chat",
       subtitle: "Internal Messaging & Collab",
       description: "Direct messages, group discussions, and rich file sharing",
@@ -207,7 +225,11 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
         </div>
 
         {/* Sleek Rounded Square Grid Cards (Ref: Modern Bento/Squircle Layout) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto w-full">
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            gateways.length > 4 ? "lg:grid-cols-5 max-w-7xl" : "lg:grid-cols-4 max-w-6xl"
+          } gap-5 mx-auto w-full`}
+        >
           {gateways.map((gate, index) => {
             const Icon = gate.icon;
 

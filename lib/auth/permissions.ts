@@ -1,4 +1,4 @@
-import { PermissionDataScope, Role, SystemRole } from "@prisma/client";
+import { PermissionDataScope, Prisma, Role, SystemRole } from "@prisma/client";
 import type { AuthUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { isSuperAdminUser, resolveEffectiveLegacyRole } from "@/lib/auth/role-utils";
@@ -491,5 +491,123 @@ export async function requireDashboardAccess(
     dataScope: check.dataScope,
     source: check.source,
     permission: check.permission,
+  };
+}
+
+export interface ExecutiveScopeFilters {
+  scopedIds: string[];
+  employee: Prisma.EmployeeWhereInput;
+  salesTarget: Prisma.SalesTargetWhereInput;
+  deal: Prisma.DealWhereInput;
+  payment: Prisma.PaymentRecordWhereInput;
+  quotation: Prisma.QuotationWhereInput;
+  operation: Prisma.InternalOperationWhereInput;
+  lead: Prisma.LeadWhereInput;
+  prospect: Prisma.ProspectRowWhereInput;
+  ticket: Prisma.TicketWhereInput;
+  auditLog: Prisma.AuditLogWhereInput;
+  attendance: Prisma.AttendanceWhereInput;
+  leave: Prisma.LeaveRequestWhereInput;
+  leaveBalance: Prisma.LeaveBalanceWhereInput;
+}
+
+/**
+ * Resolves the employee ID scope for Executive Command (/admin) queries.
+ * Returns `null` when full enterprise visibility (`ALL` or `SUPER_ADMIN`) applies,
+ * or a non-empty array of scoped employee IDs for `DEPARTMENT`, `TEAM`, or `OWN`.
+ */
+export async function resolveExecutiveScopeEmployeeIds(
+  user: AuthUser,
+  dataScope: PermissionDataScope
+): Promise<string[] | null> {
+  if (isSuperAdminUser(user) || dataScope === PermissionDataScope.ALL) {
+    return null;
+  }
+
+  if (dataScope === PermissionDataScope.OWN) {
+    return [user.id];
+  }
+
+  const orConditions: Prisma.EmployeeWhereInput[] = [
+    { id: user.id },
+    { teamLeaderId: user.id },
+    { reportingManagerId: user.id },
+    { branchManagerId: user.id },
+  ];
+
+  const normalizedDept = user.department?.trim();
+  if (normalizedDept) {
+    orConditions.push({
+      department: {
+        equals: normalizedDept,
+        mode: "insensitive",
+      },
+    });
+  }
+
+  const scopedEmployees = await db.employee.findMany({
+    where: {
+      OR: orConditions,
+    },
+    select: { id: true },
+  });
+
+  const ids = new Set<string>([user.id]);
+  for (const row of scopedEmployees) {
+    ids.add(row.id);
+  }
+  return Array.from(ids);
+}
+
+/**
+ * Builds typed Prisma filter snippets for Executive Command queries when
+ * `dataScope` restricts visibility to `DEPARTMENT`, `TEAM`, or `OWN`.
+ */
+export function buildExecutiveScopeFilters(
+  scopedIds: string[] | null
+): ExecutiveScopeFilters | null {
+  if (!scopedIds) return null;
+
+  const dealOwnerScope: Prisma.DealWhereInput = {
+    OR: [
+      { assignedEmployeeId: { in: scopedIds } },
+      { partnerBdmId: { in: scopedIds } },
+    ],
+  };
+
+  return {
+    scopedIds,
+    employee: { id: { in: scopedIds } },
+    salesTarget: { bdmId: { in: scopedIds } },
+    deal: dealOwnerScope,
+    payment: {
+      OR: [
+        { recordedById: { in: scopedIds } },
+        { deal: dealOwnerScope },
+      ],
+    },
+    quotation: { preparedById: { in: scopedIds } },
+    operation: {
+      OR: [
+        { assignedTlId: { in: scopedIds } },
+        { assignedTmId: { in: scopedIds } },
+        { caCs1Id: { in: scopedIds } },
+        { caCs2Id: { in: scopedIds } },
+        { assignedEmployeeIds: { hasSome: scopedIds } },
+        { deal: dealOwnerScope },
+      ],
+    },
+    lead: {
+      OR: [
+        { assignedEmployeeId: { in: scopedIds } },
+        { createdById: { in: scopedIds } },
+      ],
+    },
+    prospect: { assignedBdmId: { in: scopedIds } },
+    ticket: { assignedEmployeeId: { in: scopedIds } },
+    auditLog: { auditorId: { in: scopedIds } },
+    attendance: { employeeId: { in: scopedIds } },
+    leave: { employeeId: { in: scopedIds } },
+    leaveBalance: { employeeId: { in: scopedIds } },
   };
 }

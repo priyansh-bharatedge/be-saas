@@ -2,7 +2,11 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { hasDashboardAccess } from "@/lib/auth/permissions";
+import {
+  buildExecutiveScopeFilters,
+  hasDashboardAccess,
+  resolveExecutiveScopeEmployeeIds,
+} from "@/lib/auth/permissions";
 import {
   Role,
   SystemRole,
@@ -269,6 +273,10 @@ export async function getSuperAdminHierarchyData(params?: {
     throw new Error("Forbidden: Executive Command dashboard access required.");
   }
 
+  const scope = buildExecutiveScopeFilters(
+    await resolveExecutiveScopeEmployeeIds(currentUser, access.dataScope)
+  );
+
   const bounds = await resolveDateFilter(
     params?.range || "monthly",
     params?.from,
@@ -277,6 +285,8 @@ export async function getSuperAdminHierarchyData(params?: {
   const { startDate, endDate, label, effectiveRange, monthsInRange } = bounds;
 
   const todayBounds = getIstBoundsForRange("daily");
+  const effectiveDealWhere = getEffectiveDealWhere(bounds);
+  const effectivePaymentWhere = getEffectivePaymentWhere(bounds);
 
   // Parallel Database Queries for maximum speed
   const [
@@ -287,12 +297,22 @@ export async function getSuperAdminHierarchyData(params?: {
     paymentsInPeriod,
     attendancesToday,
   ] = await Promise.all([
-    // 1. All active non-Super-Admin employees across all departments
+    // 1. All active non-Super-Admin employees across all departments (or scoped subset)
     db.employee.findMany({
-      where: {
-        status: "ACTIVE",
-        systemRole: { not: SystemRole.SUPER_ADMIN },
-      },
+      where: scope
+        ? {
+            AND: [
+              {
+                status: "ACTIVE",
+                systemRole: { not: SystemRole.SUPER_ADMIN },
+              },
+              scope.employee,
+            ],
+          }
+        : {
+            status: "ACTIVE",
+            systemRole: { not: SystemRole.SUPER_ADMIN },
+          },
       select: {
         id: true,
         employeeId: true,
@@ -318,9 +338,16 @@ export async function getSuperAdminHierarchyData(params?: {
 
     // 1b. Period-aligned monthly SalesTargets
     db.salesTarget.findMany({
-      where: {
-        OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })),
-      },
+      where: scope
+        ? {
+            AND: [
+              { OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })) },
+              scope.salesTarget,
+            ],
+          }
+        : {
+            OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })),
+          },
       select: {
         bdmId: true,
         month: true,
@@ -331,7 +358,7 @@ export async function getSuperAdminHierarchyData(params?: {
 
     // 2. Deals in period filtered strictly by effective bookingDate in IST
     db.deal.findMany({
-      where: getEffectiveDealWhere(bounds),
+      where: scope ? { AND: [effectiveDealWhere, scope.deal] } : effectiveDealWhere,
       select: {
         id: true,
         dealNumber: true,
@@ -361,9 +388,9 @@ export async function getSuperAdminHierarchyData(params?: {
 
     // 3. Quotations prepared in period
     db.quotation.findMany({
-      where: {
-        createdAt: { gte: startDate, lte: endDate },
-      },
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.quotation] }
+        : { createdAt: { gte: startDate, lte: endDate } },
       select: {
         id: true,
         preparedById: true,
@@ -372,7 +399,7 @@ export async function getSuperAdminHierarchyData(params?: {
 
     // 4. Payment records in period filtered strictly by paymentDate
     db.paymentRecord.findMany({
-      where: getEffectivePaymentWhere(bounds),
+      where: scope ? { AND: [effectivePaymentWhere, scope.payment] } : effectivePaymentWhere,
       select: {
         id: true,
         receiptNumber: true,
@@ -390,9 +417,9 @@ export async function getSuperAdminHierarchyData(params?: {
 
     // 5. Today's attendance records in IST
     db.attendance.findMany({
-      where: {
-        date: todayBounds.dateColStart,
-      },
+      where: scope
+        ? { AND: [{ date: todayBounds.dateColStart }, scope.attendance] }
+        : { date: todayBounds.dateColStart },
       select: {
         employeeId: true,
         currentStatus: true,

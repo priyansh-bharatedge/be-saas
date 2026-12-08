@@ -426,7 +426,7 @@ export function Sidebar({ user }: SidebarProps) {
     // Default / Global Fallback (including /settings/permissions)
     const fallbackMain: NavItem[] = [];
     if (canSeeDashboard("super_admin_command")) {
-      fallbackMain.push({ title: "Dashboard", href: "/admin", icon: LayoutDashboard });
+      fallbackMain.push({ title: "Executive Command", href: "/admin", icon: LayoutDashboard });
     }
     if (canSeeDashboard("central_hub")) {
       fallbackMain.push({ title: "Overview", href: "/portal", icon: Compass });

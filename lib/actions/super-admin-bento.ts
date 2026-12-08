@@ -2,7 +2,11 @@
 
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
-import { hasDashboardAccess } from "@/lib/auth/permissions";
+import {
+  buildExecutiveScopeFilters,
+  hasDashboardAccess,
+  resolveExecutiveScopeEmployeeIds,
+} from "@/lib/auth/permissions";
 import {
   Role,
   SystemRole,
@@ -484,6 +488,10 @@ export async function getSuperAdminBentoData(params?: {
     throw new Error("Forbidden: Executive Command dashboard access required.");
   }
 
+  const scope = buildExecutiveScopeFilters(
+    await resolveExecutiveScopeEmployeeIds(user, access.dataScope)
+  );
+
   const bounds = await resolveDateFilter(
     params?.range || "monthly",
     params?.from,
@@ -512,6 +520,19 @@ export async function getSuperAdminBentoData(params?: {
   const effectivePaymentWhere = getEffectivePaymentWhere(bounds);
   const effectiveOperationWhere = getEffectiveOperationWhere(bounds);
 
+  const recentDealsWhere = getEffectiveDealWhere(
+    getIstBoundsForRange(
+      "custom",
+      addDaysToIstDate(
+        Number(todayBounds.endDateStr.slice(0, 4)),
+        Number(todayBounds.endDateStr.slice(5, 7)),
+        Number(todayBounds.endDateStr.slice(8, 10)),
+        -35
+      ).dateStr,
+      todayBounds.endDateStr
+    )
+  );
+
   // Parallel fetch from PostgreSQL Prisma (IST business dates)
   const [
     allEmployeesRoster,
@@ -537,10 +558,20 @@ export async function getSuperAdminBentoData(params?: {
     leaveRequestsInPeriod,
   ] = await Promise.all([
     db.employee.findMany({
-      where: {
-        systemRole: { not: SystemRole.SUPER_ADMIN },
-        status: "ACTIVE",
-      },
+      where: scope
+        ? {
+            AND: [
+              {
+                systemRole: { not: SystemRole.SUPER_ADMIN },
+                status: "ACTIVE",
+              },
+              scope.employee,
+            ],
+          }
+        : {
+            systemRole: { not: SystemRole.SUPER_ADMIN },
+            status: "ACTIVE",
+          },
       select: {
         id: true,
         employeeId: true,
@@ -567,6 +598,7 @@ export async function getSuperAdminBentoData(params?: {
     }),
 
     db.employee.findMany({
+      where: scope ? scope.employee : undefined,
       select: {
         id: true,
         branch: true,
@@ -575,7 +607,7 @@ export async function getSuperAdminBentoData(params?: {
     }),
 
     db.deal.findMany({
-      where: effectiveDealWhere,
+      where: scope ? { AND: [effectiveDealWhere, scope.deal] } : effectiveDealWhere,
       include: {
         services: true,
         payments: {
@@ -593,18 +625,7 @@ export async function getSuperAdminBentoData(params?: {
     }),
 
     db.deal.findMany({
-      where: getEffectiveDealWhere(
-        getIstBoundsForRange(
-          "custom",
-          addDaysToIstDate(
-            Number(todayBounds.endDateStr.slice(0, 4)),
-            Number(todayBounds.endDateStr.slice(5, 7)),
-            Number(todayBounds.endDateStr.slice(8, 10)),
-            -35
-          ).dateStr,
-          todayBounds.endDateStr
-        )
-      ),
+      where: scope ? { AND: [recentDealsWhere, scope.deal] } : recentDealsWhere,
       orderBy: [{ bookingDate: "desc" }, { createdAt: "desc" }],
       select: {
         id: true,
@@ -623,14 +644,14 @@ export async function getSuperAdminBentoData(params?: {
     }),
 
     db.paymentRecord.findMany({
-      where: effectivePaymentWhere,
+      where: scope ? { AND: [effectivePaymentWhere, scope.payment] } : effectivePaymentWhere,
       orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
     }),
 
     db.attendance.findMany({
-      where: {
-        date: todayBounds.dateColStart,
-      },
+      where: scope
+        ? { AND: [{ date: todayBounds.dateColStart }, scope.attendance] }
+        : { date: todayBounds.dateColStart },
       include: {
         sessions: { select: { startTime: true, endTime: true, status: true } },
         breaks: { select: { breakInAt: true, breakOutAt: true, durationMinutes: true } },
@@ -638,13 +659,16 @@ export async function getSuperAdminBentoData(params?: {
     }),
 
     db.attendance.findMany({
-      where: {
-        date: { gte: dateColStart, lte: dateColEnd },
-      },
+      where: scope
+        ? { AND: [{ date: { gte: dateColStart, lte: dateColEnd } }, scope.attendance] }
+        : { date: { gte: dateColStart, lte: dateColEnd } },
     }),
 
-    db.leaveBalance.findMany(),
+    db.leaveBalance.findMany({
+      where: scope ? scope.leaveBalance : undefined,
+    }),
     db.paymentRecord.findMany({
+      where: scope ? scope.payment : undefined,
       include: {
         deal: {
           select: {
@@ -658,23 +682,47 @@ export async function getSuperAdminBentoData(params?: {
       },
       orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
     }),
-    db.lead.count({ where: { createdAt: { gte: startDate, lte: endDate } } }),
-    db.prospectRow.count({ where: { createdAt: { gte: startDate, lte: endDate } } }),
-    db.quotation.count({ where: { createdAt: { gte: startDate, lte: endDate } } }),
-    db.paymentRecord.count({ where: effectivePaymentWhere }),
-    db.deal.count({ where: effectiveDealWhere }),
-    db.internalOperation.count({
-      where: {
-        AND: [
-          effectiveOperationWhere,
-          { status: { in: ["COMPLETED", "EXECUTED"] } },
-        ],
-      },
+    db.lead.count({
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.lead] }
+        : { createdAt: { gte: startDate, lte: endDate } },
+    }),
+    db.prospectRow.count({
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.prospect] }
+        : { createdAt: { gte: startDate, lte: endDate } },
+    }),
+    db.quotation.count({
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.quotation] }
+        : { createdAt: { gte: startDate, lte: endDate } },
+    }),
+    db.paymentRecord.count({
+      where: scope ? { AND: [effectivePaymentWhere, scope.payment] } : effectivePaymentWhere,
     }),
     db.deal.count({
-      where: {
-        AND: [effectiveDealWhere, { isQualityPassed: true }],
-      },
+      where: scope ? { AND: [effectiveDealWhere, scope.deal] } : effectiveDealWhere,
+    }),
+    db.internalOperation.count({
+      where: scope
+        ? {
+            AND: [
+              effectiveOperationWhere,
+              { status: { in: ["COMPLETED", "EXECUTED"] } },
+              scope.operation,
+            ],
+          }
+        : {
+            AND: [
+              effectiveOperationWhere,
+              { status: { in: ["COMPLETED", "EXECUTED"] } },
+            ],
+          },
+    }),
+    db.deal.count({
+      where: scope
+        ? { AND: [effectiveDealWhere, { isQualityPassed: true }, scope.deal] }
+        : { AND: [effectiveDealWhere, { isQualityPassed: true }] },
     }),
     getAggregatedSalesCallStats({
       month: targetMonth,
@@ -683,16 +731,25 @@ export async function getSuperAdminBentoData(params?: {
       endDate,
     }),
     db.salesTarget.findMany({
-      where: {
-        OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })),
-      },
+      where: scope
+        ? {
+            AND: [
+              { OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })) },
+              scope.salesTarget,
+            ],
+          }
+        : {
+            OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })),
+          },
     }),
     db.quotation.findMany({
-      where: { createdAt: { gte: startDate, lte: endDate } },
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.quotation] }
+        : { createdAt: { gte: startDate, lte: endDate } },
       select: { id: true, preparedById: true, createdAt: true },
     }),
     db.internalOperation.findMany({
-      where: effectiveOperationWhere,
+      where: scope ? { AND: [effectiveOperationWhere, scope.operation] } : effectiveOperationWhere,
       select: {
         id: true,
         stage: true,
@@ -707,7 +764,9 @@ export async function getSuperAdminBentoData(params?: {
       },
     }),
     db.leaveRequest.findMany({
-      where: { createdAt: { gte: startDate, lte: endDate } },
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.leave] }
+        : { createdAt: { gte: startDate, lte: endDate } },
       select: {
         id: true,
         finalStatus: true,

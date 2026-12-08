@@ -3,7 +3,11 @@
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
-import { hasDashboardAccess } from "@/lib/auth/permissions";
+import {
+  buildExecutiveScopeFilters,
+  hasDashboardAccess,
+  resolveExecutiveScopeEmployeeIds,
+} from "@/lib/auth/permissions";
 import {
   Role,
   SystemRole,
@@ -304,7 +308,7 @@ export async function assertSuperAdmin() {
   return user;
 }
 
-export async function assertExecutiveDashboardAccess() {
+async function resolveExecutiveDashboardContext() {
   const user = await getCurrentUser();
   if (!user) {
     throw new Error("UNAUTHORIZED");
@@ -315,6 +319,15 @@ export async function assertExecutiveDashboardAccess() {
     throw new Error("FORBIDDEN");
   }
 
+  const scopedIds = await resolveExecutiveScopeEmployeeIds(user, access.dataScope);
+  return {
+    user,
+    scope: buildExecutiveScopeFilters(scopedIds),
+  };
+}
+
+export async function assertExecutiveDashboardAccess() {
+  const { user } = await resolveExecutiveDashboardContext();
   return user;
 }
 
@@ -324,7 +337,7 @@ export async function assertExecutiveDashboardAccess() {
 export async function getSuperAdminDashboardData(
   params?: SuperAdminDashboardParams
 ): Promise<SuperAdminDashboardData> {
-  await assertExecutiveDashboardAccess();
+  const { scope } = await resolveExecutiveDashboardContext();
 
   const bounds = await resolveDateFilter(
     params?.range,
@@ -353,7 +366,9 @@ export async function getSuperAdminDashboardData(
     currentMonthDeals,
   ] = await Promise.all([
     db.employee.findMany({
-      where: { status: EmployeeStatus.ACTIVE },
+      where: scope
+        ? { AND: [{ status: EmployeeStatus.ACTIVE }, scope.employee] }
+        : { status: EmployeeStatus.ACTIVE },
       include: {
         teamLeader: {
           select: { id: true, firstName: true, lastName: true },
@@ -362,12 +377,19 @@ export async function getSuperAdminDashboardData(
       orderBy: { firstName: "asc" },
     }),
     db.salesTarget.findMany({
-      where: {
-        OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })),
-      },
+      where: scope
+        ? {
+            AND: [
+              { OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })) },
+              scope.salesTarget,
+            ],
+          }
+        : {
+            OR: monthsInRange.map((m) => ({ month: m.month, year: m.year })),
+          },
     }),
     db.deal.findMany({
-      where: effectiveDealWhere,
+      where: scope ? { AND: [effectiveDealWhere, scope.deal] } : effectiveDealWhere,
       include: {
         services: true,
         payments: {
@@ -391,7 +413,7 @@ export async function getSuperAdminDashboardData(
       orderBy: [{ bookingDate: "desc" }, { createdAt: "desc" }],
     }),
     db.deal.findMany({
-      where: effectiveDealWhere,
+      where: scope ? { AND: [effectiveDealWhere, scope.deal] } : effectiveDealWhere,
       select: {
         id: true,
         totalValue: true,
@@ -401,7 +423,7 @@ export async function getSuperAdminDashboardData(
       },
     }),
     db.paymentRecord.findMany({
-      where: effectivePaymentWhere,
+      where: scope ? { AND: [effectivePaymentWhere, scope.payment] } : effectivePaymentWhere,
       include: {
         client: { select: { id: true, name: true } },
         deal: { select: { id: true, dealNumber: true, title: true } },
@@ -415,7 +437,9 @@ export async function getSuperAdminDashboardData(
       orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
     }),
     db.quotation.findMany({
-      where: { createdAt: { gte: startDate, lte: endDate } },
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.quotation] }
+        : { createdAt: { gte: startDate, lte: endDate } },
       include: {
         services: true,
         preparedBy: {
@@ -426,7 +450,7 @@ export async function getSuperAdminDashboardData(
       orderBy: { createdAt: "desc" },
     }),
     db.internalOperation.findMany({
-      where: effectiveOperationWhere,
+      where: scope ? { AND: [effectiveOperationWhere, scope.operation] } : effectiveOperationWhere,
       include: {
         dealService: { select: { serviceName: true } },
         assignedTl: {
@@ -439,6 +463,7 @@ export async function getSuperAdminDashboardData(
       orderBy: { updatedAt: "desc" },
     }),
     db.internalOperation.findMany({
+      where: scope ? scope.operation : undefined,
       include: {
         deal: {
           select: {
@@ -464,7 +489,9 @@ export async function getSuperAdminDashboardData(
       orderBy: { createdAt: "desc" },
     }),
     db.deal.findMany({
-      where: getEffectiveDealWhere(monthlyBounds),
+      where: scope
+        ? { AND: [getEffectiveDealWhere(monthlyBounds), scope.deal] }
+        : getEffectiveDealWhere(monthlyBounds),
       include: { services: true },
     }),
   ]);
@@ -483,7 +510,9 @@ export async function getSuperAdminDashboardData(
     todayLeads,
   ] = await Promise.all([
     db.lead.findMany({
-      where: { createdAt: { gte: startDate, lte: endDate } },
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.lead] }
+        : { createdAt: { gte: startDate, lte: endDate } },
       include: {
         createdBy: {
           select: { id: true, firstName: true, lastName: true, workEmail: true, department: true },
@@ -492,16 +521,30 @@ export async function getSuperAdminDashboardData(
       orderBy: { createdAt: "desc" },
     }),
     db.prospectRow.findMany({
-      where: { createdAt: { gte: startDate, lte: endDate } },
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.prospect] }
+        : { createdAt: { gte: startDate, lte: endDate } },
       select: { id: true, assignedBdmId: true, createdAt: true },
     }),
     db.ticket.findMany({
-      where: {
-        OR: [
-          { createdAt: { gte: startDate, lte: endDate } },
-          { updatedAt: { gte: startDate, lte: endDate } },
-        ],
-      },
+      where: scope
+        ? {
+            AND: [
+              {
+                OR: [
+                  { createdAt: { gte: startDate, lte: endDate } },
+                  { updatedAt: { gte: startDate, lte: endDate } },
+                ],
+              },
+              scope.ticket,
+            ],
+          }
+        : {
+            OR: [
+              { createdAt: { gte: startDate, lte: endDate } },
+              { updatedAt: { gte: startDate, lte: endDate } },
+            ],
+          },
       include: {
         assignedEmployee: {
           select: { id: true, firstName: true, lastName: true, workEmail: true, department: true },
@@ -510,7 +553,9 @@ export async function getSuperAdminDashboardData(
       orderBy: { createdAt: "desc" },
     }),
     db.auditLog.findMany({
-      where: { createdAt: { gte: startDate, lte: endDate } },
+      where: scope
+        ? { AND: [{ createdAt: { gte: startDate, lte: endDate } }, scope.auditLog] }
+        : { createdAt: { gte: startDate, lte: endDate } },
       include: {
         auditor: {
           select: { id: true, firstName: true, lastName: true, workEmail: true, department: true },
@@ -520,7 +565,9 @@ export async function getSuperAdminDashboardData(
       orderBy: { createdAt: "desc" },
     }),
     db.attendance.findMany({
-      where: { date: todayBounds.dateColStart },
+      where: scope
+        ? { AND: [{ date: todayBounds.dateColStart }, scope.attendance] }
+        : { date: todayBounds.dateColStart },
       include: {
         employee: {
           select: {
@@ -544,7 +591,9 @@ export async function getSuperAdminDashboardData(
       },
     }),
     db.attendance.findMany({
-      where: { date: { gte: dateColStart, lte: dateColEnd } },
+      where: scope
+        ? { AND: [{ date: { gte: dateColStart, lte: dateColEnd } }, scope.attendance] }
+        : { date: { gte: dateColStart, lte: dateColEnd } },
       include: {
         employee: {
           select: {
@@ -569,15 +618,28 @@ export async function getSuperAdminDashboardData(
       take: 200,
     }),
     db.leaveRequest.findMany({
-      where: {
-        finalStatus: "APPROVED",
-        startDate: { lte: todayBounds.dateColEnd },
-        endDate: { gte: todayBounds.dateColStart },
-      },
+      where: scope
+        ? {
+            AND: [
+              {
+                finalStatus: "APPROVED",
+                startDate: { lte: todayBounds.dateColEnd },
+                endDate: { gte: todayBounds.dateColStart },
+              },
+              scope.leave,
+            ],
+          }
+        : {
+            finalStatus: "APPROVED",
+            startDate: { lte: todayBounds.dateColEnd },
+            endDate: { gte: todayBounds.dateColStart },
+          },
       select: { employeeId: true },
     }),
     db.deal.findMany({
-      where: getEffectiveDealWhere(todayBounds),
+      where: scope
+        ? { AND: [getEffectiveDealWhere(todayBounds), scope.deal] }
+        : getEffectiveDealWhere(todayBounds),
       select: {
         id: true,
         totalValue: true,
@@ -587,11 +649,25 @@ export async function getSuperAdminDashboardData(
       },
     }),
     db.quotation.findMany({
-      where: { createdAt: { gte: todayBounds.startDate, lte: todayBounds.endDate } },
+      where: scope
+        ? {
+            AND: [
+              { createdAt: { gte: todayBounds.startDate, lte: todayBounds.endDate } },
+              scope.quotation,
+            ],
+          }
+        : { createdAt: { gte: todayBounds.startDate, lte: todayBounds.endDate } },
       select: { id: true, preparedById: true },
     }),
     db.lead.findMany({
-      where: { createdAt: { gte: todayBounds.startDate, lte: todayBounds.endDate } },
+      where: scope
+        ? {
+            AND: [
+              { createdAt: { gte: todayBounds.startDate, lte: todayBounds.endDate } },
+              scope.lead,
+            ],
+          }
+        : { createdAt: { gte: todayBounds.startDate, lte: todayBounds.endDate } },
       select: { id: true, createdById: true },
     }),
   ]);

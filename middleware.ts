@@ -148,7 +148,7 @@ export async function middleware(request: NextRequest) {
     };
 
     if (
-      (pathname.startsWith("/admin") || pathname.startsWith("/settings/permissions")) &&
+      pathname.startsWith("/settings/permissions") &&
       !isSuperAdminUser(authUser)
     ) {
       const portalUrl = new URL("/portal", request.url);
