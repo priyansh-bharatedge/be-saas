@@ -112,6 +112,23 @@ export function calculateNetWorkingDuration(
       }
     }
     shiftMs = sumMergedIntervalsMs(sessionIntervals);
+  } else if (
+    isClockedOut &&
+    typeof input.storedTotalActiveHours === "number" &&
+    Number.isFinite(input.storedTotalActiveHours) &&
+    input.storedTotalActiveHours > 0
+  ) {
+    const fallbackMs = Math.round(input.storedTotalActiveHours * 3_600_000);
+    return {
+      shiftMs: fallbackMs,
+      breakMs: 0,
+      stoppedMs: 0,
+      stoppedMinutes: 0,
+      netMs: fallbackMs,
+      netSeconds: Math.floor(fallbackMs / 1000),
+      netMinutes: fallbackMs / 60_000,
+      netHours: Number(input.storedTotalActiveHours.toFixed(2)),
+    };
   } else if (clockInMs !== null && (!isClockedOut || clockOutMs !== null)) {
     shiftMs = Math.max(0, endRefMs - clockInMs);
   } else if (

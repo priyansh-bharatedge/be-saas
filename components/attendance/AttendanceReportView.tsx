@@ -19,10 +19,13 @@ import {
   ArrowDown,
   RotateCcw,
   CheckSquare,
+  Pencil,
+  Plus,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import AttendanceDetailModal from "@/components/attendance/AttendanceDetailModal";
+import AdminAttendanceOverrideModal from "@/components/attendance/AdminAttendanceOverrideModal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
@@ -49,6 +52,51 @@ import {
   sanitizeAttendanceColumnKeys,
 } from "@/lib/hrms/attendance-columns";
 import { toast } from "sonner";
+
+function getAttendanceStatusBadge(r: AttendanceRecordRow): {
+  label: string;
+  className: string;
+  isDefaultPresent: boolean;
+} {
+  if (r.arrivalCategory === "WEEK_OFF") {
+    return {
+      label: "WEEK OFF",
+      className: "bg-slate-100 text-slate-700 border border-slate-200",
+      isDefaultPresent: false,
+    };
+  }
+  if (r.arrivalCategory === "HOLIDAY") {
+    return {
+      label: "HOLIDAY",
+      className: "bg-indigo-50 text-indigo-700 border border-indigo-200",
+      isDefaultPresent: false,
+    };
+  }
+  if (r.arrivalCategory === "SHORT_LEAVE") {
+    return {
+      label: "SHORT LEAVE",
+      className: "bg-amber-50 text-amber-700 border border-amber-200",
+      isDefaultPresent: false,
+    };
+  }
+  if (r.attendanceStatus && r.attendanceStatus !== "PRESENT") {
+    return {
+      label: r.attendanceStatus.replace(/_/g, " "),
+      className:
+        r.attendanceStatus === "HALF_DAY"
+          ? "bg-rose-50 text-rose-700 border border-rose-200"
+          : r.attendanceStatus === "LATE_COMING" || r.attendanceStatus === "LATE"
+          ? "bg-amber-50 text-amber-700 border border-amber-200"
+          : "bg-slate-100 text-slate-600 border border-slate-200",
+      isDefaultPresent: false,
+    };
+  }
+  return {
+    label: "Present",
+    className: "bg-emerald-50 text-emerald-700 border border-emerald-200/80",
+    isDefaultPresent: true,
+  };
+}
 
 function getIstDateString(date = new Date()): string {
   return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -97,6 +145,7 @@ export default function AttendanceReportView({
   const [datePreset, setDatePreset] = useState<"today" | "yesterday" | "last7" | "all">("today");
   const [startDate, setStartDate] = useState(() => getIstDateString());
   const [endDate, setEndDate] = useState(() => getIstDateString());
+  const [selectedMonth, setSelectedMonth] = useState("");
 
   const router = useRouter();
   const isSuperAdmin = useIsSuperAdmin();
@@ -120,6 +169,8 @@ export default function AttendanceReportView({
   } = useSuperAdminBulkSelect();
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [viewRecord, setViewRecord] = useState<AttendanceRecordRow | null>(null);
+  const [editRecord, setEditRecord] = useState<AttendanceRecordRow | null>(null);
+  const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
   const pageSize = 10;
   const [isPending, startTransition] = useTransition();
 
@@ -307,6 +358,7 @@ export default function AttendanceReportView({
   // Date preset handler (IST calendar boundaries)
   const handleDatePresetChange = (preset: "today" | "yesterday" | "last7" | "all") => {
     setDatePreset(preset);
+    setSelectedMonth("");
     const today = new Date();
     let start = "";
     let end = getIstDateString(today);
@@ -325,6 +377,21 @@ export default function AttendanceReportView({
       end = "";
     }
 
+    setStartDate(start);
+    setEndDate(end);
+    refetchData(1, selectedDept, selectedStatus, search, start, end);
+  };
+
+  const handleMonthChange = (monthVal: string) => {
+    setSelectedMonth(monthVal);
+    if (!monthVal || !/^\d{4}-\d{2}$/.test(monthVal)) return;
+    const [yStr, mStr] = monthVal.split("-");
+    const year = Number(yStr);
+    const month = Number(mStr);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const start = `${yStr}-${mStr}-01`;
+    const end = `${yStr}-${mStr}-${String(lastDay).padStart(2, "0")}`;
+    setDatePreset("all");
     setStartDate(start);
     setEndDate(end);
     refetchData(1, selectedDept, selectedStatus, search, start, end);
@@ -739,6 +806,22 @@ export default function AttendanceReportView({
                 Import Logs
               </Button>
             )}
+
+            {isSuperAdmin && !isSelfService && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setEditRecord(null);
+                  setIsOverrideModalOpen(true);
+                }}
+                className="rounded-full text-xs gap-1.5 h-9 border-slate-900/15 text-slate-900 bg-white/90 hover:bg-slate-900 hover:text-white shadow-2xs font-semibold cursor-pointer transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Log / Edit Attendance
+              </Button>
+            )}
           </div>
         </div>
 
@@ -803,19 +886,32 @@ export default function AttendanceReportView({
             </select>
           </div>
 
-          {/* Custom Date Input */}
+          {/* Custom Date & Month Picker */}
           <div className={`${isSelfService ? "md:col-span-3" : "md:col-span-2"} flex items-center gap-1.5 text-xs text-slate-500`}>
             <CalendarIcon className="h-3.5 w-3.5 text-slate-400 shrink-0" />
             <input
               type="date"
               value={startDate}
+              title="Filter by Date (IST)"
               onChange={(e) => {
-                setStartDate(e.target.value);
-                setDatePreset("today");
-                refetchData(1, selectedDept, selectedStatus, search, e.target.value, endDate);
+                const val = e.target.value;
+                setStartDate(val);
+                setEndDate(val);
+                setSelectedMonth("");
+                setDatePreset(val === getIstDateString() ? "today" : "all");
+                refetchData(1, selectedDept, selectedStatus, search, val, val);
               }}
-              className="w-full h-10 px-3 rounded-2xl bg-white/80 border border-slate-200/80 text-xs text-slate-700 font-medium cursor-pointer"
+              className="w-full h-10 px-2.5 rounded-2xl bg-white/80 border border-slate-200/80 text-xs text-slate-700 font-medium cursor-pointer"
             />
+            {isSuperAdmin && !isSelfService && (
+              <input
+                type="month"
+                value={selectedMonth}
+                title="Filter by Month & Year"
+                onChange={(e) => handleMonthChange(e.target.value)}
+                className="w-28 h-10 px-2 rounded-2xl bg-white/80 border border-slate-200/80 text-[11px] text-slate-700 font-medium cursor-pointer shrink-0"
+              />
+            )}
           </div>
         </div>
 
@@ -947,24 +1043,19 @@ export default function AttendanceReportView({
                             )}
                           </td>
                         );
-                      case "totalWorkingHours":
+                      case "totalWorkingHours": {
+                        const statusBadge = getAttendanceStatusBadge(r);
                         return (
                           <td key={colKey} className="py-4 px-3 font-bold text-slate-900">
                             <div>{formatHoursDisplay(r.totalActiveHours)}</div>
                             {!visibleColumnSet.has("lateStatus") && (
                               <>
-                                {r.attendanceStatus && r.attendanceStatus !== "PRESENT" && (
+                                {!statusBadge.isDefaultPresent && (
                                   <div
-                                    className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                      r.attendanceStatus === "HALF_DAY"
-                                        ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                        : r.attendanceStatus === "LATE_COMING" || r.attendanceStatus === "LATE"
-                                        ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                        : "bg-slate-100 text-slate-600 border border-slate-200"
-                                    }`}
+                                    className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadge.className}`}
                                     title={r.lateReason || undefined}
                                   >
-                                    {r.attendanceStatus.replace(/_/g, " ")}
+                                    {statusBadge.label}
                                   </div>
                                 )}
                                 {r.lateReason && (
@@ -987,22 +1078,18 @@ export default function AttendanceReportView({
                             )}
                           </td>
                         );
-                      case "lateStatus":
+                      }
+                      case "lateStatus": {
+                        const statusBadge = getAttendanceStatusBadge(r);
                         return (
                           <td key={colKey} className="py-4 px-3">
-                            {r.attendanceStatus && r.attendanceStatus !== "PRESENT" ? (
+                            {!statusBadge.isDefaultPresent ? (
                               <div className="space-y-0.5">
                                 <div
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    r.attendanceStatus === "HALF_DAY"
-                                      ? "bg-rose-50 text-rose-700 border border-rose-200"
-                                      : r.attendanceStatus === "LATE_COMING" || r.attendanceStatus === "LATE"
-                                      ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                      : "bg-slate-100 text-slate-600 border border-slate-200"
-                                  }`}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadge.className}`}
                                   title={r.lateReason || undefined}
                                 >
-                                  {r.attendanceStatus.replace(/_/g, " ")}
+                                  {statusBadge.label}
                                 </div>
                                 {r.lateReason && (
                                   <div
@@ -1023,8 +1110,8 @@ export default function AttendanceReportView({
                               </div>
                             ) : (
                               <div className="space-y-0.5">
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                                  Present
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${statusBadge.className}`}>
+                                  {statusBadge.label}
                                 </span>
                                 {r.shiftName && (
                                   <div className="text-[10px] font-semibold text-indigo-600/90 max-w-[200px] truncate">
@@ -1038,6 +1125,7 @@ export default function AttendanceReportView({
                             )}
                           </td>
                         );
+                      }
                       case "totalBreakMinutes":
                         return (
                           <td key={colKey} className="py-4 px-3 font-medium text-slate-700">
@@ -1139,16 +1227,32 @@ export default function AttendanceReportView({
                       {visibleColumnKeys.map((colKey) => renderCell(colKey))}
 
                       {/* Actions */}
-                      <td className="py-4 px-3 text-right">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => setViewRecord(r)}
-                          className="h-7 w-7 text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition-colors"
-                          title="View Attendance Details"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </Button>
+                      <td className="py-4 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {isSuperAdmin && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => {
+                                setEditRecord(r);
+                                setIsOverrideModalOpen(true);
+                              }}
+                              className="h-7 w-7 text-slate-400 hover:text-[#C66318] hover:bg-amber-50 transition-colors"
+                              title="Edit Attendance"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setViewRecord(r)}
+                            className="h-7 w-7 text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition-colors"
+                            title="View Attendance Details"
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1217,7 +1321,34 @@ export default function AttendanceReportView({
         open={Boolean(viewRecord)}
         onOpenChange={(open) => !open && setViewRecord(null)}
         record={viewRecord}
+        isSuperAdmin={isSuperAdmin}
+        onEdit={
+          isSuperAdmin && viewRecord
+            ? () => {
+                const target = viewRecord;
+                setViewRecord(null);
+                setEditRecord(target);
+                setIsOverrideModalOpen(true);
+              }
+            : undefined
+        }
       />
+
+      {isSuperAdmin && (
+        <AdminAttendanceOverrideModal
+          open={isOverrideModalOpen}
+          onOpenChange={(open) => {
+            setIsOverrideModalOpen(open);
+            if (!open) setEditRecord(null);
+          }}
+          record={editRecord}
+          defaultDate={startDate || getIstDateString()}
+          onSaved={() => {
+            refetchData(currentPage);
+            router.refresh();
+          }}
+        />
+      )}
 
       {/* Bulk Import Attendance Logs */}
       {canImportAttendance && (

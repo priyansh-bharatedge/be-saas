@@ -1897,13 +1897,16 @@ export async function getAttendanceReportAction(
       });
       const computedHours = durationInfo.netHours;
 
-      const totalBreakMinutes = (r.breaks || []).reduce((acc, b) => {
-        if (b.durationMinutes) return acc + b.durationMinutes;
-        if (b.breakInAt && !b.breakOutAt) {
-          return acc + Math.max(0, Math.round((Date.now() - b.breakInAt.getTime()) / (1000 * 60)));
-        }
-        return acc;
-      }, 0);
+      const totalBreakMinutes =
+        r.breaks && r.breaks.length > 0
+          ? r.breaks.reduce((acc, b) => {
+              if (b.durationMinutes) return acc + b.durationMinutes;
+              if (b.breakInAt && !b.breakOutAt) {
+                return acc + Math.max(0, Math.round((Date.now() - b.breakInAt.getTime()) / (1000 * 60)));
+              }
+              return acc;
+            }, 0)
+          : (r.totalBreakMinutes ?? 0);
 
       return {
         id: r.id,

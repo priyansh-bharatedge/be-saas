@@ -19,6 +19,7 @@ import {
   PauseCircle,
   LogOut,
   Mail,
+  Pencil,
 } from "lucide-react";
 
 interface AttendanceRecord {
@@ -46,12 +47,16 @@ interface AttendanceDetailModalProps {
   record: AttendanceRecord | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  isSuperAdmin?: boolean;
+  onEdit?: () => void;
 }
 
 export default function AttendanceDetailModal({
   record,
   open,
   onOpenChange,
+  isSuperAdmin = false,
+  onEdit,
 }: AttendanceDetailModalProps) {
   if (!record) return null;
 
@@ -185,6 +190,16 @@ export default function AttendanceDetailModal({
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100 mt-3">
+          {isSuperAdmin && onEdit && (
+            <Button
+              type="button"
+              onClick={onEdit}
+              className="text-xs bg-slate-900 hover:bg-slate-800 text-white gap-1.5"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Edit Attendance
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
