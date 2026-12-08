@@ -102,7 +102,7 @@ export function Navbar({ user }: NavbarProps) {
       return { parent: "HRMS", title: "Lifecycle Checklists", icon: ShieldCheck };
     }
     if (pathname.startsWith("/hrms/leave")) {
-      return { parent: "HRMS", title: "Leave & Off", icon: CalendarCheck };
+      return { parent: "HRMS", title: "Leave", icon: CalendarCheck };
     }
     if (pathname.startsWith("/hrms/directory/new")) {
       return { parent: "HRMS", title: "New Employee", icon: Users };

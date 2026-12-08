@@ -312,7 +312,7 @@ export function Sidebar({ user }: SidebarProps) {
       if (canViewModule("HRMS", "social_wall")) hrmsItems.push({ title: "Social Wall", href: "/hrms/social", icon: Award });
       if (canViewModule("HRMS", "employees")) hrmsItems.push({ title: "Directory", href: "/hrms/directory", icon: Users });
       if (canSeeDashboard("hrms_attendance")) hrmsItems.push({ title: "Attendance", href: "/hrms/attendance", icon: Clock });
-      if (canViewModule("HRMS", "leaves")) hrmsItems.push({ title: "Leave & Off", href: "/hrms/leave", icon: CalendarCheck });
+      if (canViewModule("HRMS", "leaves")) hrmsItems.push({ title: "Leave", href: "/hrms/leave", icon: CalendarCheck });
       if (canViewModule("HRMS", "shifts")) hrmsItems.push({ title: "Shifts", href: "/hrms/shifts", icon: CalendarClock });
       if (canViewModule("HRMS", "reimbursements")) hrmsItems.push({ title: "Reimbursements", href: "/hrms/reimbursements", icon: Receipt });
       if (canViewModule("HRMS", "helpdesk")) hrmsItems.push({ title: "Helpdesk", href: "/hrms/helpdesk", icon: MessageSquare });
