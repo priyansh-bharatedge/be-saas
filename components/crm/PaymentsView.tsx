@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -49,6 +49,7 @@ import {
   SerializedPaymentRecord,
   PaymentRecordFormData,
   PaymentMasterData,
+  PaymentDealOption,
   normalizePaymentScreenshots,
 } from "@/lib/validations/payment";
 import {
@@ -80,7 +81,12 @@ export default function PaymentsView({
 }: PaymentsViewProps) {
   const router = useRouter();
   const [payments, setPayments] = useState<SerializedPaymentRecord[]>(initialPayments);
+  const [masterDataState, setMasterDataState] = useState<PaymentMasterData>(masterData);
   const [activeTab, setActiveTab] = useState<"ALL" | "VERIFIED" | "PENDING">("ALL");
+
+  useEffect(() => {
+    setMasterDataState(masterData);
+  }, [masterData]);
   const [search, setSearch] = useState("");
   const [bankFilter, setBankFilter] = useState<string>("ALL");
 
@@ -204,8 +210,13 @@ export default function PaymentsView({
         setPayments((prev) =>
           prev.map((item) => (item.id === paymentId ? res.data! : item))
         );
-        toast.success(`Receipt ${res.data.receiptNumber} verified under ${bankType}!`);
+        toast.success(
+          res.data.dealNumber
+            ? `Receipt ${res.data.receiptNumber} verified under ${bankType}! Linked to Deal ${res.data.dealNumber}.`
+            : `Receipt ${res.data.receiptNumber} verified under ${bankType}!`
+        );
         setVerifyTarget(null);
+        router.refresh();
       } else {
         toast.error(res.error || "Verification failed.");
       }
@@ -865,7 +876,7 @@ export default function PaymentsView({
         open={Boolean(editTarget)}
         onOpenChange={(open) => !open && setEditTarget(null)}
         payment={editTarget}
-        masterData={masterData}
+        masterData={masterDataState}
         isSuperAdmin={isSuperAdmin}
         onSuccess={(updated) => {
           setPayments((prev) =>
@@ -879,8 +890,20 @@ export default function PaymentsView({
       <PaymentRecordFormModal
         open={isFormOpen}
         onOpenChange={setIsFormOpen}
-        masterData={masterData}
+        masterData={masterDataState}
         onSubmit={handleCreatePayment}
+        onClientCreated={(newClient) => {
+          setMasterDataState((prev) => ({
+            ...prev,
+            clients: [newClient, ...prev.clients.filter((c) => c.id !== newClient.id)],
+          }));
+        }}
+        onDealCreated={(newDeal: PaymentDealOption) => {
+          setMasterDataState((prev) => ({
+            ...prev,
+            deals: [newDeal, ...prev.deals.filter((d) => d.id !== newDeal.id)],
+          }));
+        }}
         isSubmitting={isSubmitting}
       />
 

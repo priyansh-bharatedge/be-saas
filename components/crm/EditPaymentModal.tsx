@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -28,10 +28,15 @@ import {
   SalaryEntity,
 } from "@prisma/client";
 import {
+  PaymentDealOption,
   PaymentMasterData,
   SerializedPaymentRecord,
   normalizePaymentScreenshots,
 } from "@/lib/validations/payment";
+import {
+  matchClientDealCriteria,
+  formatLinkedDealOptionLabel,
+} from "@/lib/crm/phone-utils";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import { toast } from "sonner";
 
@@ -78,6 +83,7 @@ export default function EditPaymentModal({
   const [remarks, setRemarks] = useState("");
   const [screenshots, setScreenshots] = useState<string[]>([]);
   const [primaryKey, setPrimaryKey] = useState<string>("");
+  const [liveMatchedDeals, setLiveMatchedDeals] = useState<PaymentDealOption[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -103,13 +109,75 @@ export default function EditPaymentModal({
     }
   }, [open, payment]);
 
+  useEffect(() => {
+    if (!open || !payment?.clientId) {
+      setLiveMatchedDeals([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const loadDeals = async () => {
+      try {
+        const clientRecord = masterData.clients.find((c) => c.id === payment.clientId);
+        const params = new URLSearchParams({
+          matchClient: "true",
+          clientId: payment.clientId,
+        });
+        if (clientRecord?.companyId) params.set("companyId", clientRecord.companyId);
+        if (payment.clientPhone || clientRecord?.phone) {
+          params.set("phone", payment.clientPhone || clientRecord?.phone || "");
+        }
+        if (payment.clientEmail || clientRecord?.email) {
+          params.set("email", payment.clientEmail || clientRecord?.email || "");
+        }
+        if (clientRecord?.companyName) params.set("companyName", clientRecord.companyName);
+
+        const res = await fetch(`/api/crm/deals?${params.toString()}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        const json = await res.json();
+        if (!cancelled && res.ok && json.success && Array.isArray(json.data?.deals)) {
+          setLiveMatchedDeals(json.data.deals);
+        }
+      } catch {
+        // Ignore abort/transient errors; local matching remains active
+      }
+    };
+
+    loadDeals();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [open, payment?.clientId, payment?.clientPhone, payment?.clientEmail, masterData.clients]);
+
+  const clientDeals = useMemo(() => {
+    if (!payment) return [];
+    const clientRecord = masterData.clients.find((c) => c.id === payment.clientId);
+    const clientCandidate = {
+      id: payment.clientId,
+      phone: payment.clientPhone || clientRecord?.phone || null,
+      email: payment.clientEmail || clientRecord?.email || null,
+      companyId: clientRecord?.companyId || null,
+      companyName: clientRecord?.companyName || null,
+    };
+
+    const byId = new Map<string, PaymentDealOption>();
+    for (const d of liveMatchedDeals) byId.set(d.id, d);
+    for (const d of masterData.deals) {
+      if (d.id === dealId || matchClientDealCriteria(d, clientCandidate)) {
+        if (!byId.has(d.id)) byId.set(d.id, d);
+      }
+    }
+    return Array.from(byId.values());
+  }, [payment, masterData.clients, masterData.deals, liveMatchedDeals, dealId]);
+
   if (!payment) return null;
 
   const isPdfUrl = (url: string) => /\.pdf($|\?)/i.test(url);
-
-  const clientDeals = masterData.deals.filter(
-    (d) => d.clientId === payment.clientId || d.id === dealId
-  );
 
   const employees = masterData.employees || [];
   const hasCurrentBdm =
@@ -473,7 +541,7 @@ export default function EditPaymentModal({
                       <option value="">No linked deal</option>
                       {clientDeals.map((d) => (
                         <option key={d.id} value={d.id}>
-                          {d.dealNumber || "Deal"} — {d.title}
+                          {formatLinkedDealOptionLabel(d)}
                         </option>
                       ))}
                     </select>

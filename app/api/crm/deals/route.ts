@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { requirePermission } from "@/lib/auth/rbac";
+import { checkPermission, requirePermission } from "@/lib/auth/rbac";
 import { createDealAction, getDealsAction } from "@/lib/actions/deals";
+import { findDealsForClientAction } from "@/lib/actions/payments";
 
 export const dynamic = "force-dynamic";
 
@@ -12,12 +13,58 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
     }
 
+    const { searchParams } = new URL(req.url);
+    const matchClient = searchParams.get("matchClient") === "true";
+    const clientId = searchParams.get("clientId")?.trim() || "";
+    const companyId = searchParams.get("companyId")?.trim() || "";
+    const phone = searchParams.get("phone")?.trim() || "";
+    const email = searchParams.get("email")?.trim() || "";
+    const companyName = searchParams.get("companyName")?.trim() || "";
+
+    // Client-Deal OR matching mode for /crm/payments Remaining Payment linkage
+    if (matchClient || clientId) {
+      const [dealsPerm, payViewPerm, payCreatePerm, payEditPerm] = await Promise.all([
+        checkPermission(user, "CRM", "deals", "canView"),
+        checkPermission(user, "CRM", "payment_records", "canView"),
+        checkPermission(user, "CRM", "payment_records", "canCreate"),
+        checkPermission(user, "CRM", "payment_records", "canEdit"),
+      ]);
+
+      if (
+        !dealsPerm.allowed &&
+        !payViewPerm.allowed &&
+        !payCreatePerm.allowed &&
+        !payEditPerm.allowed
+      ) {
+        return NextResponse.json(
+          { success: false, error: "Forbidden: Permission denied." },
+          { status: 403 }
+        );
+      }
+
+      const clientRes = await findDealsForClientAction({
+        clientId,
+        companyId: companyId || null,
+        phone: phone || null,
+        email: email || null,
+        companyName: companyName || null,
+      });
+
+      if (!clientRes.success) {
+        return NextResponse.json(
+          { success: false, error: clientRes.error },
+          { status: 400 }
+        );
+      }
+
+      return NextResponse.json({ success: true, data: clientRes.data });
+    }
+
     const perm = await requirePermission(user, "CRM", "deals", "canView");
     if (!perm.allowed) {
       return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
     }
 
-    const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") || "";
     const stage = searchParams.get("stage") || "ALL";
 

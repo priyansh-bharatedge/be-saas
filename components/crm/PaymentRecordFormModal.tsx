@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -28,6 +28,9 @@ import {
   Eye,
   Image as ImageIcon,
   X,
+  AlertTriangle,
+  Sparkles,
+  Briefcase,
 } from "lucide-react";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import {
@@ -36,10 +39,21 @@ import {
   PaymentRecordFormData,
   QuickClientFormData,
   PaymentMasterData,
+  PaymentDealOption,
+  UnconvertedFirstPaymentOption,
   SerializedPaymentRecord,
 } from "@/lib/validations/payment";
-import { createQuickClientAction } from "@/lib/actions/payments";
-import { SalaryEntity, PaymentType } from "@prisma/client";
+import {
+  createQuickClientAction,
+  createQuickDealForClientAction,
+  convertPaymentToDraftDealAction,
+} from "@/lib/actions/payments";
+import {
+  matchClientDealCriteria,
+  formatLinkedDealOptionLabel,
+  normalizePhoneLast10,
+} from "@/lib/crm/phone-utils";
+import { SalaryEntity, PaymentType, PaymentVerificationStatus } from "@prisma/client";
 import { toast } from "sonner";
 
 interface PaymentRecordFormModalProps {
@@ -47,6 +61,8 @@ interface PaymentRecordFormModalProps {
   onOpenChange: (open: boolean) => void;
   masterData: PaymentMasterData;
   onSubmit: (data: PaymentRecordFormData) => Promise<void>;
+  onClientCreated?: (client: PaymentMasterData["clients"][number]) => void;
+  onDealCreated?: (deal: PaymentDealOption) => void;
   isSubmitting?: boolean;
 }
 
@@ -55,6 +71,8 @@ export default function PaymentRecordFormModal({
   onOpenChange,
   masterData,
   onSubmit,
+  onClientCreated,
+  onDealCreated,
   isSubmitting = false,
 }: PaymentRecordFormModalProps) {
   // Quick client modal state
@@ -63,6 +81,23 @@ export default function PaymentRecordFormModal({
   const [quickClientPhone, setQuickClientPhone] = useState("");
   const [quickClientEmail, setQuickClientEmail] = useState("");
   const [isCreatingQuickClient, setIsCreatingQuickClient] = useState(false);
+
+  // Live matched deals + unconverted first payments for selected client
+  const [liveMatchedDeals, setLiveMatchedDeals] = useState<PaymentDealOption[]>([]);
+  const [unconvertedFirstPayments, setUnconvertedFirstPayments] = useState<
+    UnconvertedFirstPaymentOption[]
+  >([]);
+  const [isLoadingClientDeals, setIsLoadingClientDeals] = useState(false);
+
+  // Inline Quick Deal / Convert First Payment modal state (never clears parent form fields)
+  const [isCreateDealModalOpen, setIsCreateDealModalOpen] = useState(false);
+  const [quickDealTitle, setQuickDealTitle] = useState("");
+  const [quickDealCompanyName, setQuickDealCompanyName] = useState("");
+  const [quickDealTotalValue, setQuickDealTotalValue] = useState("");
+  const [quickDealServiceName, setQuickDealServiceName] = useState("");
+  const [quickDealBookingDate, setQuickDealBookingDate] = useState("");
+  const [isCreatingQuickDeal, setIsCreatingQuickDeal] = useState(false);
+  const [convertingPaymentId, setConvertingPaymentId] = useState<string | null>(null);
 
   // File upload state for screenshot(s)
   const [isUploadingScreenshot, setIsUploadingScreenshot] = useState(false);
@@ -102,6 +137,7 @@ export default function PaymentRecordFormModal({
   const selectedPaymentType = watch("paymentType");
   const selectedClientId = watch("clientId");
   const selectedBankType = watch("bankType");
+  const selectedDealId = watch("dealId");
 
   useEffect(() => {
     if (open) {
@@ -124,24 +160,128 @@ export default function PaymentRecordFormModal({
       });
       setUploadedScreenshots([]);
       setClientSearchTerm("");
+      setLiveMatchedDeals([]);
+      setUnconvertedFirstPayments([]);
+      setIsCreateDealModalOpen(false);
     }
   }, [open, reset]);
 
-  // Filter clients by search
-  const filteredClients = masterData.clients.filter((c) => {
-    if (!clientSearchTerm.trim()) return true;
-    const q = clientSearchTerm.toLowerCase();
-    return (
-      c.name.toLowerCase().includes(q) ||
-      c.phone.includes(q) ||
-      (c.email && c.email.toLowerCase().includes(q))
-    );
-  });
-
-  // Filter deals for selected client
-  const clientDeals = masterData.deals.filter(
-    (d) => d.clientId === selectedClientId
+  const selectedClient = useMemo(
+    () => masterData.clients.find((c) => c.id === selectedClientId) || null,
+    [masterData.clients, selectedClientId]
   );
+
+  // Filter clients by search (name, phone with normalized digits, email, companyName)
+  const filteredClients = useMemo(() => {
+    if (!clientSearchTerm.trim()) return masterData.clients;
+    const q = clientSearchTerm.toLowerCase().trim();
+    const qDigits = normalizePhoneLast10(clientSearchTerm);
+    return masterData.clients.filter((c) => {
+      const phoneDigits = normalizePhoneLast10(c.phone);
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        (qDigits.length >= 4 && phoneDigits.includes(qDigits)) ||
+        (c.email && c.email.toLowerCase().includes(q)) ||
+        (c.companyName && c.companyName.toLowerCase().includes(q))
+      );
+    });
+  }, [masterData.clients, clientSearchTerm]);
+
+  // Synchronous local OR match from masterData.deals + live PostgreSQL lookup results
+  const clientDeals = useMemo(() => {
+    const localMatches = selectedClient
+      ? masterData.deals.filter((d) => matchClientDealCriteria(d, selectedClient))
+      : [];
+
+    const byId = new Map<string, PaymentDealOption>();
+    for (const d of liveMatchedDeals) byId.set(d.id, d);
+    for (const d of localMatches) {
+      if (!byId.has(d.id)) byId.set(d.id, d);
+    }
+    return Array.from(byId.values());
+  }, [masterData.deals, selectedClient, liveMatchedDeals]);
+
+  // Live lookup against GET /api/crm/deals whenever selected client changes
+  useEffect(() => {
+    if (!open || !selectedClient) {
+      setLiveMatchedDeals([]);
+      setUnconvertedFirstPayments([]);
+      setIsLoadingClientDeals(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const loadClientDeals = async () => {
+      setIsLoadingClientDeals(true);
+      try {
+        const params = new URLSearchParams({
+          matchClient: "true",
+          clientId: selectedClient.id,
+        });
+        if (selectedClient.companyId) params.set("companyId", selectedClient.companyId);
+        if (selectedClient.phone) params.set("phone", selectedClient.phone);
+        if (selectedClient.email) params.set("email", selectedClient.email);
+        if (selectedClient.companyName) params.set("companyName", selectedClient.companyName);
+
+        const res = await fetch(`/api/crm/deals?${params.toString()}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        const json = await res.json();
+        if (cancelled || !res.ok || !json.success || !json.data) return;
+
+        const fetchedDeals: PaymentDealOption[] = Array.isArray(json.data.deals)
+          ? json.data.deals
+          : [];
+        const firstPayments: UnconvertedFirstPaymentOption[] = Array.isArray(
+          json.data.unconvertedFirstPayments
+        )
+          ? json.data.unconvertedFirstPayments
+          : [];
+
+        setLiveMatchedDeals(fetchedDeals);
+        setUnconvertedFirstPayments(firstPayments);
+
+        // Auto-select first matched deal if none selected yet
+        if (fetchedDeals.length > 0) {
+          const current = watch("dealId");
+          const stillValid = fetchedDeals.some((d) => d.id === current);
+          if (!current || !stillValid) {
+            setValue("dealId", fetchedDeals[0].id);
+          }
+        }
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          console.warn("[Client Deals Lookup Warning]:", err);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingClientDeals(false);
+        }
+      }
+    };
+
+    loadClientDeals();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [open, selectedClient, setValue, watch]);
+
+  // Ensure switching to Remaining Payment auto-selects the first matched deal if available
+  useEffect(() => {
+    if (
+      open &&
+      selectedPaymentType === PaymentType.REMAINING_PAYMENT &&
+      clientDeals.length > 0 &&
+      !clientDeals.some((d) => d.id === selectedDealId)
+    ) {
+      setValue("dealId", clientDeals[0].id);
+    }
+  }, [open, selectedPaymentType, clientDeals, selectedDealId, setValue]);
 
   const handleSelectClient = (clientId: string) => {
     const client = masterData.clients.find((c) => c.id === clientId);
@@ -152,13 +292,113 @@ export default function PaymentRecordFormModal({
     setValue("clientPhone", client.phone);
     setValue("clientEmail", client.email || "");
 
-    // If remaining payment, auto-select first active deal if available
-    const deals = masterData.deals.filter((d) => d.clientId === client.id);
+    // Match immediately across all 5 OR criteria from masterData.deals
+    const deals = masterData.deals.filter((d) => matchClientDealCriteria(d, client));
     if (deals.length > 0) {
       setValue("dealId", deals[0].id);
     } else {
       setValue("dealId", "");
     }
+  };
+
+  // Open nested Create Deal / Convert First Payment modal without clearing parent form fields
+  const handleOpenCreateDealFallback = () => {
+    if (!selectedClient) {
+      toast.error("Please select a client first.");
+      return;
+    }
+    const enteredAmount = Number(watch("amount")) || 10000;
+    const enteredDate = watch("paymentDate") || new Date().toISOString().split("T")[0];
+    const company = selectedClient.companyName || selectedClient.name;
+    setQuickDealCompanyName(company);
+    setQuickDealTitle(`${company} - Engagement Deal`);
+    setQuickDealTotalValue(String(enteredAmount));
+    setQuickDealServiceName("");
+    setQuickDealBookingDate(enteredDate);
+    setIsCreateDealModalOpen(true);
+  };
+
+  const handleQuickDealCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedClient || isCreatingQuickDeal) return;
+
+    const totalNum = Number(quickDealTotalValue);
+    if (!Number.isFinite(totalNum) || totalNum <= 0) {
+      toast.error("Please enter a valid positive Total Deal Value (₹).");
+      return;
+    }
+
+    setIsCreatingQuickDeal(true);
+    try {
+      const res = await createQuickDealForClientAction({
+        clientId: selectedClient.id,
+        title: quickDealTitle.trim() || `${selectedClient.name} - Engagement Deal`,
+        companyName: quickDealCompanyName.trim() || selectedClient.name,
+        totalValue: totalNum,
+        bookingDate: quickDealBookingDate,
+        bankEntity: selectedBankType,
+        serviceName: quickDealServiceName.trim() || undefined,
+      });
+
+      if (res.success && res.data) {
+        const newDeal = res.data;
+        setLiveMatchedDeals((prev) => [newDeal, ...prev.filter((d) => d.id !== newDeal.id)]);
+        onDealCreated?.(newDeal);
+        setValue("dealId", newDeal.id);
+        setIsCreateDealModalOpen(false);
+        toast.success(`Deal ${newDeal.dealNumber || ""} created and linked! Your payment details are preserved.`);
+      } else {
+        toast.error(res.error || "Failed to create deal.");
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to create deal.");
+    } finally {
+      setIsCreatingQuickDeal(false);
+    }
+  };
+
+  const handleConvertFirstPaymentAndLink = async (firstPaymentId: string) => {
+    if (convertingPaymentId) return;
+    setConvertingPaymentId(firstPaymentId);
+    try {
+      const res = await convertPaymentToDraftDealAction(firstPaymentId);
+      if (res.success && res.data?.dealId) {
+        const dealOption: PaymentDealOption = res.data.deal || {
+          id: res.data.dealId,
+          dealNumber: res.data.dealNumber || null,
+          title: `${selectedClient?.name || "Client"} - Engagement Deal`,
+          clientId: selectedClient?.id || null,
+          companyName: selectedClient?.companyName || selectedClient?.name || null,
+          totalValue: 0,
+          amountReceived: 0,
+          amountPending: 0,
+        };
+        setLiveMatchedDeals((prev) => [dealOption, ...prev.filter((d) => d.id !== dealOption.id)]);
+        setUnconvertedFirstPayments((prev) => prev.filter((p) => p.id !== firstPaymentId));
+        onDealCreated?.(dealOption);
+        setValue("dealId", dealOption.id);
+        setIsCreateDealModalOpen(false);
+        toast.success(
+          `Converted to Deal ${dealOption.dealNumber || ""} and linked cleanly!`
+        );
+      } else {
+        toast.error(res.error || "Could not convert First Payment to Deal.");
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to convert First Payment.");
+    } finally {
+      setConvertingPaymentId(null);
+    }
+  };
+
+  const handleValidatedSubmit = async (data: PaymentRecordFormData) => {
+    if (data.paymentType === PaymentType.REMAINING_PAYMENT && !data.dealId?.trim()) {
+      toast.error(
+        "Please select a Linked Client Deal or click '+ Create Deal / Convert First Payment' first."
+      );
+      return;
+    }
+    await onSubmit(data);
   };
 
   // Quick Client Creation handler
@@ -179,11 +419,12 @@ export default function PaymentRecordFormModal({
 
       if (res.success && res.data) {
         toast.success(`Client ${res.data.name} created successfully!`);
-        masterData.clients.unshift({
+        onClientCreated?.({
           id: res.data.id,
           name: res.data.name,
           phone: res.data.phone,
           email: res.data.email,
+          companyId: null,
           companyName: null,
         });
 
@@ -192,6 +433,7 @@ export default function PaymentRecordFormModal({
         setValue("clientName", res.data.name);
         setValue("clientPhone", res.data.phone);
         setValue("clientEmail", res.data.email || "");
+        setValue("dealId", "");
 
         setIsQuickClientOpen(false);
         setQuickClientName("");
@@ -291,7 +533,7 @@ export default function PaymentRecordFormModal({
           </div>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit(onSubmit as any)} className="space-y-5 pt-3">
+        <form onSubmit={handleSubmit(handleValidatedSubmit as any)} className="space-y-5 pt-3">
           {/* SECTION 1: CLIENT SELECTION & QUICK CREATION */}
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-slate-200/60 pb-2">
@@ -395,28 +637,94 @@ export default function PaymentRecordFormModal({
 
           {/* If Remaining Payment, select existing Deal */}
           {selectedPaymentType === PaymentType.REMAINING_PAYMENT && (
-            <div className="p-3 rounded-xl border border-sky-200 bg-sky-50/50 space-y-2">
-              <Label className="text-xs font-semibold text-sky-900">
-                Linked Client Deal (Required for Remaining Payment) *
-              </Label>
-              {clientDeals.length > 0 ? (
-                <select
-                  {...register("dealId")}
-                  className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-sky-300"
-                >
-                  <option value="" disabled>
-                    Select client deal to credit...
-                  </option>
-                  {clientDeals.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.dealNumber || "Deal"} — {d.title} (Pending: ₹{d.amountPending.toLocaleString("en-IN")})
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <p className="text-xs text-amber-700">
-                  No existing deals found for this client. Please convert a First Payment into a Deal first.
+            <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50/50 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs font-semibold text-sky-900">
+                  Linked Client Deal (Required for Remaining Payment) *
+                </Label>
+                {selectedClientId && (
+                  <button
+                    type="button"
+                    onClick={handleOpenCreateDealFallback}
+                    className="text-[11px] font-semibold text-[#C66318] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Create / Link Deal
+                  </button>
+                )}
+              </div>
+
+              {!selectedClientId ? (
+                <p className="text-xs text-slate-600">
+                  Please select a client above first to view matching Client Deals.
                 </p>
+              ) : isLoadingClientDeals && clientDeals.length === 0 ? (
+                <div className="flex items-center gap-2 text-xs text-sky-700 py-1">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Searching deals matching client, phone, email, and company...</span>
+                </div>
+              ) : clientDeals.length > 0 ? (
+                <div className="space-y-1.5">
+                  <select
+                    {...register("dealId")}
+                    value={selectedDealId || ""}
+                    onChange={(e) => setValue("dealId", e.target.value)}
+                    className="w-full h-9 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-700 shadow-2xs focus:outline-none focus:ring-2 focus:ring-sky-300"
+                  >
+                    <option value="" disabled>
+                      Select client deal to credit...
+                    </option>
+                    {clientDeals.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {formatLinkedDealOptionLabel(d)}
+                      </option>
+                    ))}
+                  </select>
+                  {isLoadingClientDeals && (
+                    <p className="text-[10px] text-sky-600 flex items-center gap-1">
+                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      Syncing full PostgreSQL deal registry...
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-amber-300/80 bg-amber-50/90 p-3 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold text-amber-900">
+                        No existing deals found for this client.
+                      </p>
+                      <p className="text-[11px] text-amber-800/90">
+                        Create a Deal on the spot, convert an existing First Payment, or switch this entry to First Payment (Advance) without losing any entered details.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleOpenCreateDealFallback}
+                      className="h-7 text-[11px] font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 hover:opacity-95 gap-1 cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Create Deal / Convert First Payment
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setValue("paymentType", PaymentType.FIRST_PAYMENT);
+                        setValue("dealId", "");
+                        toast.info("Switched to First Payment (Advance). All entered payment details kept intact.");
+                      }}
+                      className="h-7 text-[11px] font-medium border-amber-300 bg-white text-amber-900 hover:bg-amber-100/60 cursor-pointer"
+                    >
+                      Switch to First Payment (Advance)
+                    </Button>
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -680,6 +988,171 @@ export default function PaymentRecordFormModal({
                 </Button>
               </div>
             </form>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* INLINE POPUP MODAL: CREATE DEAL OR CONVERT FIRST PAYMENT ON THE SPOT */}
+      {isCreateDealModalOpen && selectedClient && (
+        <Dialog open={isCreateDealModalOpen} onOpenChange={setIsCreateDealModalOpen}>
+          <DialogContent className="max-w-lg bg-white border border-slate-200 shadow-2xl rounded-2xl p-5">
+            <DialogHeader className="border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-[#ACCAD5]/30 to-[#F0944D]/25 flex items-center justify-center text-slate-800">
+                  <Briefcase className="h-4 w-4 text-[#C66318]" />
+                </div>
+                <div>
+                  <DialogTitle className="text-sm font-bold text-slate-900">
+                    Create Deal or Convert First Payment
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-slate-500">
+                    For {selectedClient.name} ({selectedClient.phone}). All entered payment details remain preserved.
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+
+            <div className="space-y-4 pt-2 max-h-[75vh] overflow-y-auto">
+              {unconvertedFirstPayments.length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                    Existing Unconverted First Payment Receipts
+                  </div>
+                  <div className="space-y-1.5">
+                    {unconvertedFirstPayments.map((fp) => {
+                      const isVerified = fp.status === PaymentVerificationStatus.VERIFIED;
+                      return (
+                        <div
+                          key={fp.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-2.5 py-2 text-xs"
+                        >
+                          <div>
+                            <p className="font-semibold text-slate-800">
+                              {fp.receiptNumber} — ₹{fp.amount.toLocaleString("en-IN")} ({fp.bankType})
+                            </p>
+                            <p className="text-[10px] text-slate-500">
+                              Date: {fp.paymentDate} •{" "}
+                              {isVerified ? "Accounts Verified" : "Pending Accounts Verification"}
+                            </p>
+                          </div>
+                          {isVerified ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={Boolean(convertingPaymentId)}
+                              onClick={() => handleConvertFirstPaymentAndLink(fp.id)}
+                              className="h-7 text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 text-white"
+                            >
+                              {convertingPaymentId === fp.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                "Convert & Link"
+                              )}
+                            </Button>
+                          ) : (
+                            <span className="text-[10px] font-medium text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
+                              Verify first
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleQuickDealCreateSubmit} className="space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Quick Create New Deal & Link
+                </div>
+
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">Deal Title *</Label>
+                  <Input
+                    required
+                    value={quickDealTitle}
+                    onChange={(e) => setQuickDealTitle(e.target.value)}
+                    placeholder="e.g. Company Registration - Engagement Deal"
+                    className="mt-1 text-xs h-9"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700">Company / Entity Name *</Label>
+                    <Input
+                      required
+                      value={quickDealCompanyName}
+                      onChange={(e) => setQuickDealCompanyName(e.target.value)}
+                      placeholder="Client company name"
+                      className="mt-1 text-xs h-9"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700">Total Deal Value (₹) *</Label>
+                    <Input
+                      type="number"
+                      step="any"
+                      min={1}
+                      required
+                      value={quickDealTotalValue}
+                      onChange={(e) => setQuickDealTotalValue(e.target.value)}
+                      placeholder="10000"
+                      className="mt-1 text-xs h-9 font-semibold"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700">Primary Service (Optional)</Label>
+                    <Input
+                      value={quickDealServiceName}
+                      onChange={(e) => setQuickDealServiceName(e.target.value)}
+                      placeholder="e.g. GST / Incorporation"
+                      className="mt-1 text-xs h-9"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs font-semibold text-slate-700">Booking Date</Label>
+                    <Input
+                      type="date"
+                      value={quickDealBookingDate}
+                      onChange={(e) => setQuickDealBookingDate(e.target.value)}
+                      className="mt-1 text-xs h-9"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsCreateDealModalOpen(false)}
+                    className="text-xs"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={isCreatingQuickDeal}
+                    className="text-xs font-semibold bg-gradient-to-r from-[#ACCAD5] to-[#F0944D] text-slate-900 hover:opacity-95"
+                  >
+                    {isCreatingQuickDeal ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                        Creating Deal...
+                      </>
+                    ) : (
+                      "Create Deal & Link"
+                    )}
+                  </Button>
+                </div>
+              </form>
+            </div>
           </DialogContent>
         </Dialog>
       )}

@@ -146,24 +146,42 @@ export interface SerializedPaymentRecord {
   updatedAt: string;
 }
 
+export interface PaymentDealOption {
+  id: string;
+  dealNumber: string | null;
+  title: string;
+  clientId: string | null;
+  companyId?: string | null;
+  companyName?: string | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
+  clientName?: string | null;
+  totalValue: number;
+  amountReceived: number;
+  amountPending: number;
+  stage?: string;
+  accountsStatus?: string;
+}
+
+export interface UnconvertedFirstPaymentOption {
+  id: string;
+  receiptNumber: string;
+  amount: number;
+  bankType: SalaryEntity;
+  paymentDate: string;
+  status: PaymentVerificationStatus;
+}
+
 export interface PaymentMasterData {
   clients: {
     id: string;
     name: string;
     phone: string;
     email: string | null;
+    companyId?: string | null;
     companyName: string | null;
   }[];
-  deals: {
-    id: string;
-    dealNumber: string | null;
-    title: string;
-    clientId: string | null;
-    clientName?: string | null;
-    totalValue: number;
-    amountReceived: number;
-    amountPending: number;
-  }[];
+  deals: PaymentDealOption[];
   employees?: {
     id: string;
     name: string;
