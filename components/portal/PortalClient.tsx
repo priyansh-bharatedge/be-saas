@@ -18,7 +18,6 @@ import {
   LogOut,
   AlertOctagon,
   MessageSquare,
-  LayoutDashboard,
 } from "lucide-react";
 import { motion } from "framer-motion";
 
@@ -63,8 +62,6 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
   const supportAllowed =
     canAccessModule(user, "support") || canDash("support_quality");
 
-  const execAllowed = canDash("super_admin_command");
-
   const crmHref = canDash("crm_department")
     ? "/crm/dashboard"
     : canAccessModule(user, "crm")
@@ -76,23 +73,6 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
           : "/crm/sales-reports";
 
   const gateways = [
-    ...(execAllowed
-      ? [
-          {
-            code: "admin",
-            title: "Executive Command",
-            subtitle: "Super Admin Control Center",
-            description: "Enterprise revenue, funnel, operations & workforce KPIs",
-            href: "/admin",
-            isAllowed: true,
-            icon: LayoutDashboard,
-            accentColor: "#1E293B",
-            iconBg: "bg-gradient-to-br from-slate-900 to-slate-700 text-white border border-slate-800/30",
-            hoverBorder: "hover:border-slate-900/40 hover:shadow-slate-900/10",
-            requiredRoles: "Executive Command",
-          },
-        ]
-      : []),
     {
       code: "crm",
       title: "CRM",
@@ -225,11 +205,7 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
         </div>
 
         {/* Sleek Rounded Square Grid Cards (Ref: Modern Bento/Squircle Layout) */}
-        <div
-          className={`grid grid-cols-1 sm:grid-cols-2 ${
-            gateways.length > 4 ? "lg:grid-cols-5 max-w-7xl" : "lg:grid-cols-4 max-w-6xl"
-          } gap-5 mx-auto w-full`}
-        >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 max-w-6xl mx-auto w-full">
           {gateways.map((gate, index) => {
             const Icon = gate.icon;
 

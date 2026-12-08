@@ -174,7 +174,7 @@ export function Sidebar({ user }: SidebarProps) {
       }
     }
     const extraGranted: NavItem[] = SYSTEM_DASHBOARDS.filter((dash) => {
-      if (dash.moduleKey === "central_hub") return false;
+      if (dash.moduleKey === "central_hub" || dash.moduleKey === "super_admin_command") return false;
       const mod = getModule("DASHBOARDS", dash.moduleKey);
       return mod?.source === "USER_OVERRIDE" && canSeeDashboard(dash.moduleKey) && !existingHrefs.has(dash.href);
     }).map((dash) => ({
@@ -243,14 +243,6 @@ export function Sidebar({ user }: SidebarProps) {
 
     if (isCRM) {
       const crmItems: NavItem[] = [];
-      if (canSeeDashboard("super_admin_command")) {
-        crmItems.push({
-          title: "Executive Command",
-          href: "/admin",
-          icon: LayoutDashboard,
-          shortcut: "⌘D",
-        });
-      }
       if (canSeeDashboard("crm_department")) {
         crmItems.push({
           title: isSuperAdmin ? "Dept Dashboard" : "Dashboard",
@@ -294,13 +286,6 @@ export function Sidebar({ user }: SidebarProps) {
 
     if (isHRMS) {
       const hrmsItems: NavItem[] = [];
-      if (canSeeDashboard("super_admin_command")) {
-        hrmsItems.push({
-          title: "Executive Command",
-          href: "/admin",
-          icon: LayoutDashboard,
-        });
-      }
       if (isHrAdmin || can("HRMS", "inbox", "canView")) {
         hrmsItems.push({
           title: "Inbox",
@@ -355,13 +340,6 @@ export function Sidebar({ user }: SidebarProps) {
 
     if (isSupport) {
       const supportItems: NavItem[] = [];
-      if (canSeeDashboard("super_admin_command")) {
-        supportItems.push({
-          title: "Executive Command",
-          href: "/admin",
-          icon: LayoutDashboard,
-        });
-      }
       if (canSeeDashboard("support_quality")) {
         supportItems.push(
           { title: "Overview", href: "/support", icon: Compass },
@@ -384,13 +362,6 @@ export function Sidebar({ user }: SidebarProps) {
 
     if (isChat) {
       const enterpriseModules: NavItem[] = [];
-      if (canSeeDashboard("super_admin_command")) {
-        enterpriseModules.push({
-          title: "Executive Command",
-          href: "/admin",
-          icon: LayoutDashboard,
-        });
-      }
       if (!isSuperAdmin && (canSeeDashboard("crm_department") || canViewModule("CRM", "leads"))) {
         enterpriseModules.push({
           title: "CRM Suite",
@@ -425,9 +396,6 @@ export function Sidebar({ user }: SidebarProps) {
 
     // Default / Global Fallback (including /settings/permissions)
     const fallbackMain: NavItem[] = [];
-    if (canSeeDashboard("super_admin_command")) {
-      fallbackMain.push({ title: "Executive Command", href: "/admin", icon: LayoutDashboard });
-    }
     if (canSeeDashboard("central_hub")) {
       fallbackMain.push({ title: "Overview", href: "/portal", icon: Compass });
     }
