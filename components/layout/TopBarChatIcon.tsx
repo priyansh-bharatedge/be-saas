@@ -8,6 +8,7 @@ import {
   emitAttendanceStatusUpdated,
   getSharedPortalLastActivityAt,
   recordSharedPortalActivity,
+  startBackgroundSafeTicker,
 } from "@/lib/hrms/portal-activity";
 
 const ACTIVE_HEARTBEAT_THROTTLE_MS = 15_000;
@@ -73,10 +74,25 @@ export function TopBarChatIcon() {
     // 2. Poll unread messages every 8 seconds
     const unreadInterval = setInterval(fetchUnread, 8000);
 
-    // 3. Periodic presence ping every 25 seconds; only marks IDLE after >= 20m zero portal activity
-    const presenceInterval = setInterval(() => {
+    // 3. Background-safe Web Worker heartbeat every 25s; suppresses idle while working in external apps or other tabs
+    const stopPresenceTicker = startBackgroundSafeTicker(25000, (tickNowMs) => {
+      const isTabVisible = document.visibilityState === "visible";
+      const isWindowFocused =
+        typeof document.hasFocus === "function" ? document.hasFocus() : true;
+
+      if (!isTabVisible || !isWindowFocused) {
+        const refreshedTs = recordSharedPortalActivity(tickNowMs);
+        idleNotifiedForActivityTsRef.current = 0;
+        lastActivePingSentAtRef.current = refreshedTs;
+        pingPresence("online", {
+          activeInteraction: false,
+          lastInteractionAtMs: refreshedTs,
+        });
+        return;
+      }
+
       const lastActivityTs = getSharedPortalLastActivityAt();
-      const idleElapsedMs = Date.now() - lastActivityTs;
+      const idleElapsedMs = tickNowMs - lastActivityTs;
 
       if (idleElapsedMs >= PORTAL_IDLE_TIMEOUT_MS) {
         if (idleNotifiedForActivityTsRef.current !== lastActivityTs) {
@@ -90,7 +106,7 @@ export function TopBarChatIcon() {
         activeInteraction: false,
         lastInteractionAtMs: lastActivityTs,
       });
-    }, 25000);
+    });
 
     // 4. Send an immediate active heartbeat whenever the user clicks, types, scrolls, moves, or focuses
     const handlePortalInteraction = (forceImmediate = false) => {
@@ -156,7 +172,7 @@ export function TopBarChatIcon() {
 
     return () => {
       clearInterval(unreadInterval);
-      clearInterval(presenceInterval);
+      stopPresenceTicker();
       interactionEvents.forEach((evt) => {
         window.removeEventListener(evt, onPassiveInteraction);
       });

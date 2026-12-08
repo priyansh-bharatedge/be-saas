@@ -97,6 +97,7 @@ import {
   emitAttendanceStatusUpdated,
   getSharedPortalLastActivityAt,
   recordSharedPortalActivity,
+  startBackgroundSafeTicker,
 } from "@/lib/hrms/portal-activity";
 
 interface ClockWidgetProps {
@@ -382,16 +383,24 @@ export default function ClockWidget({
       startTransition(async () => {
         const res = await getTodayAttendanceAction(employeeId);
         if (res.success && res.data) {
+          const live = computeLiveDuration(res.data);
           setData(res.data);
-          setLiveActiveSeconds(computeLiveSeconds(res.data));
+          setLiveActiveSeconds(live.netSeconds);
+          setLiveStoppedMinutes(live.stoppedMinutes);
+          emitAttendanceStatusUpdated({
+            status: res.data.currentStatus,
+            totalActiveSeconds: live.netSeconds,
+            totalStoppedMinutes: live.stoppedMinutes,
+            state: res.data,
+          });
         }
       });
     }
-  }, [employeeId, initialData, computeLiveSeconds]);
+  }, [employeeId, initialData, computeLiveDuration]);
 
   const currentStatus = data?.currentStatus || "CLOCKED_OUT";
 
-  // Timestamp-driven live ticker: immune to Chrome background tab throttling, IDLE status, or tab switches
+  // Timestamp-driven Web Worker live ticker: immune to Chrome background tab throttling or app switches
   useEffect(() => {
     const initialLive = computeLiveDuration(data);
     setLiveActiveSeconds(initialLive.netSeconds);
@@ -406,7 +415,7 @@ export default function ClockWidget({
       setLiveStoppedMinutes(live.stoppedMinutes);
     };
 
-    const interval = setInterval(syncNow, 1000);
+    const stopTicker = startBackgroundSafeTicker(1000, syncNow);
     window.addEventListener("focus", syncNow);
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
@@ -416,7 +425,7 @@ export default function ClockWidget({
     document.addEventListener("visibilitychange", onVisibility);
 
     return () => {
-      clearInterval(interval);
+      stopTicker();
       window.removeEventListener("focus", syncNow);
       document.removeEventListener("visibilitychange", onVisibility);
     };
@@ -427,13 +436,25 @@ export default function ClockWidget({
     const refreshFromServer = async () => {
       const res = await getTodayAttendanceAction(employeeId);
       if (res.success && res.data) {
+        const live = computeLiveDuration(res.data);
         setData(res.data);
-        setLiveActiveSeconds(computeLiveSeconds(res.data));
+        setLiveActiveSeconds(live.netSeconds);
+        setLiveStoppedMinutes(live.stoppedMinutes);
+        emitAttendanceStatusUpdated({
+          status: res.data.currentStatus,
+          totalActiveSeconds: live.netSeconds,
+          totalStoppedMinutes: live.stoppedMinutes,
+          state: res.data,
+        });
       }
     };
 
-    const onStatusUpdated = () => {
-      refreshFromServer();
+    const onStatusUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ state?: unknown }>).detail;
+      // Only re-fetch when an external component (like TopBarChatIcon) triggers a transition
+      if (!detail?.state) {
+        refreshFromServer();
+      }
     };
     window.addEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, onStatusUpdated);
 
@@ -453,7 +474,7 @@ export default function ClockWidget({
       window.removeEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, onStatusUpdated);
       document.removeEventListener("visibilitychange", onVisibilityRefresh);
     };
-  }, [employeeId, computeLiveSeconds]);
+  }, [employeeId, computeLiveDuration]);
 
   // Real-time ticking break counter (when ON_BREAK)
   useEffect(() => {
@@ -473,7 +494,23 @@ export default function ClockWidget({
     return () => clearInterval(interval);
   }, [currentStatus, data?.currentBreak]);
 
-  // Handle Idle Detection via custom hook (only after >= 20m zero portal activity)
+  const applyUpdatedAttendanceState = useCallback(
+    (nextState: TodayAttendanceState) => {
+      const live = computeLiveDuration(nextState);
+      setData(nextState);
+      setLiveActiveSeconds(live.netSeconds);
+      setLiveStoppedMinutes(live.stoppedMinutes);
+      emitAttendanceStatusUpdated({
+        status: nextState.currentStatus,
+        totalActiveSeconds: live.netSeconds,
+        totalStoppedMinutes: live.stoppedMinutes,
+        state: nextState,
+      });
+    },
+    [computeLiveDuration]
+  );
+
+  // Handle Idle Detection via custom hook (only after >= 30m zero focused portal activity)
   const handleIdleTransition = async () => {
     if (readOnly || !data || currentStatus !== "ACTIVE") return;
 
@@ -482,9 +519,7 @@ export default function ClockWidget({
         lastInteractionAtMs: getSharedPortalLastActivityAt(),
       });
       if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(computeLiveSeconds(res.data));
-        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+        applyUpdatedAttendanceState(res.data);
       }
     });
   };
@@ -497,9 +532,7 @@ export default function ClockWidget({
         force: true,
       });
       if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(computeLiveSeconds(res.data));
-        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+        applyUpdatedAttendanceState(res.data);
       }
     });
   };
@@ -512,9 +545,7 @@ export default function ClockWidget({
     startTransition(async () => {
       const res = await updateTrackerStatusAction(data.employeeId, "ACTIVE");
       if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(computeLiveSeconds(res.data));
-        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+        applyUpdatedAttendanceState(res.data);
       }
     });
   };
@@ -525,9 +556,7 @@ export default function ClockWidget({
     startTransition(async () => {
       const res = await startMeetingModeAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(computeLiveSeconds(res.data));
-        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+        applyUpdatedAttendanceState(res.data);
       }
     });
   };
@@ -537,9 +566,7 @@ export default function ClockWidget({
     startTransition(async () => {
       const res = await stopMeetingModeAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(computeLiveSeconds(res.data));
-        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+        applyUpdatedAttendanceState(res.data);
       }
     });
   };
@@ -550,9 +577,7 @@ export default function ClockWidget({
     startTransition(async () => {
       const res = await breakInAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(computeLiveSeconds(res.data));
-        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+        applyUpdatedAttendanceState(res.data);
       }
     });
   };
@@ -562,16 +587,14 @@ export default function ClockWidget({
     startTransition(async () => {
       const res = await breakOutAction(data?.employeeId || employeeId);
       if (res.success && res.data) {
-        setData(res.data);
-        setLiveActiveSeconds(computeLiveSeconds(res.data));
-        emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+        applyUpdatedAttendanceState(res.data);
       }
     });
   };
 
   const { simulateIdle } = useIdleTracker({
     status: readOnly ? "CLOCKED_OUT" : currentStatus,
-    idleTimeoutMs: PORTAL_IDLE_TIMEOUT_MS, // 20 minutes across all portal interactions
+    idleTimeoutMs: PORTAL_IDLE_TIMEOUT_MS, // 30 minutes of focused portal inactivity
     onIdle: handleIdleTransition,
     onAutoResume: handleAutoResume,
     onSimulateIdle: handleSimulateIdle,
@@ -686,9 +709,7 @@ export default function ClockWidget({
         const res = await response.json();
         if (response.ok && res.success && res.data) {
           recordSharedPortalActivity(Date.now());
-          setData(res.data);
-          setLiveActiveSeconds(computeLiveSeconds(res.data));
-          emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+          applyUpdatedAttendanceState(res.data);
           if (res.data.lateReason) {
             toast.warning(res.data.lateReason);
           } else {
@@ -740,9 +761,7 @@ export default function ClockWidget({
         const res = await response.json();
         if (response.ok && res.success && res.data) {
           recordSharedPortalActivity(Date.now());
-          setData(res.data);
-          setLiveActiveSeconds(computeLiveSeconds(res.data));
-          emitAttendanceStatusUpdated({ status: res.data.currentStatus });
+          applyUpdatedAttendanceState(res.data);
           setEarlyOutModalOpen(false);
           toast.success(
             isSuperAdmin && remoteOverride
@@ -1225,7 +1244,7 @@ export default function ClockWidget({
                   title={
                     currentStatus === "ON_BREAK"
                       ? "Cannot start Meeting Mode while on break. End break first."
-                      : "Enable Meeting Mode during client meetings to bypass 20m idle pause"
+                      : "Enable Meeting Mode during client meetings to bypass 30m idle pause"
                   }
                   className="border border-emerald-300 bg-emerald-50/90 hover:bg-emerald-100/90 text-emerald-800 font-semibold text-xs px-4 py-5 rounded-2xl flex items-center gap-1.5 transition-all shadow-2xs disabled:opacity-40"
                 >
@@ -1275,7 +1294,7 @@ export default function ClockWidget({
                 <Button
                   onClick={simulateIdle}
                   variant="outline"
-                  title="Simulates 20-minute inactivity timeout immediately for testing"
+                  title="Simulates 30-minute inactivity timeout immediately for testing"
                   className="border border-[#ACCAD5]/60 bg-[#EBF3F6]/80 hover:bg-[#EBF3F6] text-[#3D6472] font-medium text-xs px-4 py-5 rounded-2xl flex items-center gap-1.5 transition-all shadow-2xs"
                 >
                   <Coffee className="h-3.5 w-3.5 text-[#588594]" />
@@ -1384,7 +1403,7 @@ export default function ClockWidget({
                     </span>
                   </div>
                   <div className="text-[11px] text-amber-700 mt-0.5">
-                    Working hours continue counting from First Clock-In minus break duration while 20-minute idle auto-pause is suppressed.
+                    Working hours continue counting from First Clock-In minus break duration while 30-minute idle auto-pause is suppressed.
                   </div>
                 </div>
               </div>
@@ -1417,7 +1436,7 @@ export default function ClockWidget({
               <div className="flex items-center gap-2.5">
                 <Briefcase className="h-4 w-4 text-emerald-600 shrink-0" />
                 <div>
-                  <strong className="text-emerald-950 font-semibold">Meeting Mode Active:</strong> In physical client meeting. The 20-minute idle pause is bypassed and working hours continue uninterrupted.
+                  <strong className="text-emerald-950 font-semibold">Meeting Mode Active:</strong> In physical client meeting. The 30-minute idle pause is bypassed and working hours continue uninterrupted.
                   <div className="text-[11px] text-emerald-700 mt-0.5">
                     HR Admins and your assigned Team Leader have been notified.
                   </div>
@@ -1452,7 +1471,7 @@ export default function ClockWidget({
               <div className="flex items-center gap-2.5">
                 <AlertTriangle className="h-4 w-4 text-[#F0944D] shrink-0" />
                 <div>
-                  <strong className="text-slate-900">Idle (Paused):</strong> No portal interaction heartbeat detected for 20 minutes. Net working hours still track accurately from your shift timestamps.
+                  <strong className="text-slate-900">Idle (Paused):</strong> No portal interaction heartbeat detected for 30 minutes while portal tab was active. Net working hours still track accurately from your shift timestamps.
                   <div className="text-[11px] text-[#A64F10] mt-0.5">
                     Move mouse, type on keyboard, or scroll anywhere to <strong className="text-[#C66318]">Auto-Resume</strong>.
                   </div>

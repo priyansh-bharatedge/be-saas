@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   UserCheck,
@@ -27,6 +28,11 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import ClockWidget from "@/components/attendance/ClockWidget";
 import { TodayAttendanceState } from "@/lib/actions/attendance";
+import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
+import {
+  ATTENDANCE_STATUS_UPDATED_EVENT,
+  startBackgroundSafeTicker,
+} from "@/lib/hrms/portal-activity";
 import { LeaveType, ApprovalStatus, TrackerStatus } from "@prisma/client";
 
 interface LeaveBalanceItem {
@@ -100,6 +106,82 @@ export function EmployeePersonalDashboard({
   const isMyBirthdayToday = todaysBirthdays.some((b) => b.id === employee.id);
   const { hour: initialIstHour } = getIstDateClockInfo();
   const initialQuoteIndex = getDailyQuoteIndex();
+
+  // Single source of truth synced live with ClockWidget & calculateNetWorkingDuration
+  const [liveClockState, setLiveClockState] = useState<TodayAttendanceState | null>(
+    initialClockData || null
+  );
+  const [liveLoggedSeconds, setLiveLoggedSeconds] = useState<number>(() => {
+    if (!initialClockData) return 0;
+    return calculateNetWorkingDuration({
+      clockInTime: initialClockData.clockInTime,
+      clockOutTime: initialClockData.clockOutTime,
+      currentStatus: initialClockData.currentStatus,
+      sessions: initialClockData.sessions,
+      breaks: initialClockData.breaks,
+      totalBreakMinutes: initialClockData.totalBreakMinutes,
+      storedTotalActiveHours: initialClockData.totalActiveHours,
+      now: Date.now(),
+    }).netSeconds;
+  });
+
+  useEffect(() => {
+    setLiveClockState(initialClockData || null);
+  }, [initialClockData]);
+
+  useEffect(() => {
+    const onStatusUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ state?: TodayAttendanceState }>).detail;
+      if (detail?.state) {
+        setLiveClockState(detail.state);
+      }
+    };
+    window.addEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, onStatusUpdated);
+    return () => {
+      window.removeEventListener(ATTENDANCE_STATUS_UPDATED_EVENT, onStatusUpdated);
+    };
+  }, []);
+
+  useEffect(() => {
+    const computeSeconds = () => {
+      if (!liveClockState) {
+        setLiveLoggedSeconds(0);
+        return;
+      }
+      const res = calculateNetWorkingDuration({
+        clockInTime: liveClockState.clockInTime,
+        clockOutTime: liveClockState.clockOutTime,
+        currentStatus: liveClockState.currentStatus,
+        sessions: liveClockState.sessions,
+        breaks: liveClockState.breaks,
+        totalBreakMinutes: liveClockState.totalBreakMinutes,
+        storedTotalActiveHours: liveClockState.totalActiveHours,
+        now: Date.now(),
+      });
+      setLiveLoggedSeconds(res.netSeconds);
+    };
+
+    computeSeconds();
+    if (!liveClockState || liveClockState.currentStatus === "CLOCKED_OUT") {
+      return;
+    }
+
+    const stopTicker = startBackgroundSafeTicker(1000, computeSeconds);
+    const onFocus = () => computeSeconds();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") computeSeconds();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      stopTicker();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [liveClockState]);
+
+  const activeClockData = liveClockState || initialClockData;
   // Extract specific leave balances for Paid Leave and Short Leave
   const paidBal = leaveBalances.find((b) => b.leaveType === "PAID_LEAVE")?.remainingDays ?? 12;
   const shortBal = leaveBalances.find((b) => b.leaveType === "SHORT_LEAVE")?.remainingDays ?? 0;
@@ -359,22 +441,38 @@ export function EmployeePersonalDashboard({
                 </div>
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold text-slate-900">
-                  {initialClockData?.totalActiveHours
-                    ? `${initialClockData.totalActiveHours.toFixed(2)} hrs`
+                <div className="text-2xl font-bold text-slate-900 tabular-nums">
+                  {activeClockData
+                    ? `${(liveLoggedSeconds / 3600).toFixed(2)} hrs`
                     : "0.00 hrs"}
                 </div>
                 <div className="mt-1 flex flex-col gap-0.5 text-xs">
                   <div>
-                    {initialClockData && initialClockData.currentStatus !== "CLOCKED_OUT" ? (
-                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-600">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    {activeClockData && activeClockData.currentStatus !== "CLOCKED_OUT" ? (
+                      <span
+                        className={`inline-flex items-center gap-1 font-semibold ${
+                          activeClockData.currentStatus === "IDLE"
+                            ? "text-amber-600"
+                            : activeClockData.currentStatus === "ON_BREAK"
+                            ? "text-amber-600"
+                            : "text-emerald-600"
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                            activeClockData.currentStatus === "IDLE"
+                              ? "bg-amber-500"
+                              : activeClockData.currentStatus === "ON_BREAK"
+                              ? "bg-amber-500"
+                              : "bg-emerald-500"
+                          }`}
+                        />
                         Clocked In •{" "}
-                        {initialClockData.currentStatus === "MEETING_MODE"
+                        {activeClockData.currentStatus === "MEETING_MODE"
                           ? "Meeting Mode"
-                          : initialClockData.currentStatus === "ON_BREAK"
+                          : activeClockData.currentStatus === "ON_BREAK"
                           ? "On Break"
-                          : initialClockData.currentStatus === "IDLE"
+                          : activeClockData.currentStatus === "IDLE"
                           ? "Idle (Paused)"
                           : "Active (Working)"}
                       </span>
@@ -385,11 +483,11 @@ export function EmployeePersonalDashboard({
                       </span>
                     )}
                   </div>
-                  {initialClockData?.activeShift && (
+                  {activeClockData?.activeShift && (
                     <span className="text-[10px] font-semibold text-indigo-600 truncate">
-                      {initialClockData.activeShift.name}
-                      {initialClockData.requiredShiftEndIST
-                        ? ` • Target Out ${initialClockData.requiredShiftEndIST}`
+                      {activeClockData.activeShift.name}
+                      {activeClockData.requiredShiftEndIST
+                        ? ` • Target Out ${activeClockData.requiredShiftEndIST}`
                         : ""}
                     </span>
                   )}

@@ -31,6 +31,7 @@ import {
   verifyBranchOfficeIp,
 } from "@/lib/hrms/office-network";
 import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
+import { SERVER_RECENT_HEARTBEAT_GUARD_MS } from "@/lib/hrms/portal-activity";
 import {
   evaluateShiftEarlyLock,
   formatHHMMToIst12h,
@@ -964,12 +965,12 @@ export async function updateTrackerStatusAction(
       return await getTodayAttendanceAction(employee.id);
     }
 
-    // Never transition to IDLE if recent portal interaction occurred within 15 minutes (unless forced)
+    // Never transition to IDLE if recent portal interaction occurred within guard window (unless forced)
     if (
       newStatus === "IDLE" &&
       !options?.force &&
       typeof options?.lastInteractionAtMs === "number" &&
-      now.getTime() - options.lastInteractionAtMs < 15 * 60 * 1000
+      now.getTime() - options.lastInteractionAtMs < SERVER_RECENT_HEARTBEAT_GUARD_MS
     ) {
       return await getTodayAttendanceAction(employee.id);
     }

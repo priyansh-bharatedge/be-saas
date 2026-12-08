@@ -77,8 +77,9 @@ function sumMergedIntervalsMs(intervals: Array<{ start: number; end: number }>):
 }
 
 /**
- * Computes net working duration from server shift timestamps minus completed/active breaks.
- * Never freezes or subtracts time when switching tabs/apps or passing through IDLE sessions.
+ * Single source of truth for net working duration:
+ *   Total Elapsed Since First Clock-In − Total Break Duration − Verified Stopped Time
+ * Merged intervals avoid double-subtracting overlapping break and stopped intervals.
  */
 export function calculateNetWorkingDuration(
   input: NetWorkingDurationInput
@@ -131,7 +132,12 @@ export function calculateNetWorkingDuration(
     };
   }
 
-  // Compute cumulative stopped/idle duration from IDLE tracker intervals + any unlogged gaps during the shift
+  const totalClockSpanMs =
+    clockInMs !== null && (!isClockedOut || clockOutMs !== null)
+      ? Math.max(0, endRefMs - clockInMs)
+      : shiftMs;
+
+  // Verified stopped intervals (IDLE sessions + any unlogged gaps within the clock-in span)
   const idleIntervals: Array<{ start: number; end: number }> = [];
   let idleFallbackMs = 0;
   for (const session of sessions) {
@@ -147,10 +153,6 @@ export function calculateNetWorkingDuration(
     }
   }
   const idleIntervalsMs = sumMergedIntervalsMs(idleIntervals) + idleFallbackMs;
-  const totalClockSpanMs =
-    clockInMs !== null && (!isClockedOut || clockOutMs !== null)
-      ? Math.max(0, endRefMs - clockInMs)
-      : 0;
   const unloggedShiftGapMs =
     sessions.length > 0 && totalClockSpanMs > shiftMs
       ? Math.max(0, totalClockSpanMs - shiftMs)
@@ -159,11 +161,10 @@ export function calculateNetWorkingDuration(
   const stoppedMinutes = Math.max(0, Math.round(stoppedMs / 60_000));
 
   let breakMs = 0;
+  const breakIntervals: Array<{ start: number; end: number }> = [];
+  let breakFallbackMs = 0;
   const breaks = input.breaks ?? [];
   if (breaks.length > 0) {
-    const breakIntervals: Array<{ start: number; end: number }> = [];
-    let durationFallbackMs = 0;
-
     for (const b of breaks) {
       const bIn = toTimestampMs(b.breakInAt);
       const bOut = toTimestampMs(b.breakOutAt);
@@ -173,22 +174,29 @@ export function calculateNetWorkingDuration(
           breakIntervals.push({ start: bIn, end: effectiveOut });
         }
       } else if (typeof b.durationMinutes === "number" && b.durationMinutes > 0) {
-        durationFallbackMs += b.durationMinutes * 60_000;
+        breakFallbackMs += b.durationMinutes * 60_000;
       }
     }
 
-    breakMs = sumMergedIntervalsMs(breakIntervals) + durationFallbackMs;
+    breakMs = sumMergedIntervalsMs(breakIntervals) + breakFallbackMs;
   } else if (typeof input.totalBreakMinutes === "number" && input.totalBreakMinutes > 0) {
     breakMs = input.totalBreakMinutes * 60_000;
+    breakFallbackMs = breakMs;
   }
 
-  const netMs = Math.max(0, shiftMs - breakMs);
+  // Net Working Time = Total Elapsed Since First Clock-In - Total Break Duration - Verified Stopped Time
+  const mergedNonActiveMs =
+    sumMergedIntervalsMs([...breakIntervals, ...idleIntervals]) +
+    breakFallbackMs +
+    idleFallbackMs +
+    unloggedShiftGapMs;
+  const netMs = Math.max(0, totalClockSpanMs - mergedNonActiveMs);
   const netSeconds = Math.floor(netMs / 1000);
   const netMinutes = netMs / 60_000;
   const netHours = Number((netMs / 3_600_000).toFixed(2));
 
   return {
-    shiftMs,
+    shiftMs: totalClockSpanMs,
     breakMs,
     stoppedMs,
     stoppedMinutes,

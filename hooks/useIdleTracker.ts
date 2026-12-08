@@ -7,6 +7,7 @@ import {
   PORTAL_LAST_ACTIVITY_STORAGE_KEY,
   getSharedPortalLastActivityAt,
   recordSharedPortalActivity,
+  startBackgroundSafeTicker,
 } from "@/lib/hrms/portal-activity";
 
 export interface UseIdleTrackerOptions {
@@ -105,11 +106,18 @@ export function useIdleTracker({
       }
     };
 
-    // Only treat visibilitychange === "visible" as active return; NEVER mark hidden as idle
+    // Only treat visibilitychange === "visible" as active return; never mark hidden or external app work as idle
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         handleActivity();
       }
+    };
+
+    const onWindowBlur = () => {
+      // Refresh activity timestamp when switching to external desktop apps (IDE/terminal/calls)
+      const synced = recordSharedPortalActivity(Date.now());
+      lastActivityRef.current = synced;
+      idleDispatchedRef.current = false;
     };
 
     const onStorageSync = (e: StorageEvent) => {
@@ -151,16 +159,31 @@ export function useIdleTracker({
     });
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("storage", onStorageSync);
+    window.addEventListener("blur", onWindowBlur);
 
-    const interval = setInterval(() => {
+    // Web Worker-backed ticker avoids Chrome background tab timer throttling
+    const stopTicker = startBackgroundSafeTicker(1000, (tickNowMs) => {
       if (statusRef.current !== "ACTIVE") {
+        return;
+      }
+
+      const isTabVisible = document.visibilityState === "visible";
+      const isWindowFocused =
+        typeof document.hasFocus === "function" ? document.hasFocus() : true;
+
+      // External app / background tab guard: keep session continuously active while working outside portal tab
+      if (!isTabVisible || !isWindowFocused) {
+        const refreshed = recordSharedPortalActivity(tickNowMs);
+        lastActivityRef.current = refreshed;
+        idleDispatchedRef.current = false;
+        setSecondsUntilIdle(Math.round(idleTimeoutMs / 1000));
         return;
       }
 
       const sharedLatest = Math.max(lastActivityRef.current, getSharedPortalLastActivityAt());
       lastActivityRef.current = sharedLatest;
 
-      const elapsedMs = Date.now() - sharedLatest;
+      const elapsedMs = tickNowMs - sharedLatest;
       const remainingSec = Math.max(0, Math.ceil((idleTimeoutMs - elapsedMs) / 1000));
       setSecondsUntilIdle(remainingSec);
 
@@ -169,7 +192,7 @@ export function useIdleTracker({
         setIsIdleState(true);
         onIdleRef.current();
       }
-    }, 1000);
+    });
 
     return () => {
       events.forEach((evt) => {
@@ -177,8 +200,9 @@ export function useIdleTracker({
       });
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("storage", onStorageSync);
+      window.removeEventListener("blur", onWindowBlur);
       channel?.close();
-      clearInterval(interval);
+      stopTicker();
     };
   }, [status, idleTimeoutMs, handleActivity]);
 

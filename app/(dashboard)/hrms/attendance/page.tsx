@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Time & Attendance Logs • BharatEdge HRMS",
   description:
-    "Real-time clock-in/out tracking with 20-minute portal inactivity detection and administration reporting",
+    "Real-time clock-in/out tracking with 30-minute focused portal inactivity detection and administration reporting",
 };
 
 export default async function HRMSAttendancePage() {
