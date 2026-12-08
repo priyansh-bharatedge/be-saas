@@ -98,9 +98,9 @@ export function calculateNetWorkingDuration(
 
   let shiftMs = 0;
   const sessions = input.sessions ?? [];
+  const sessionIntervals: Array<{ start: number; end: number }> = [];
 
   if (sessions.length > 0) {
-    const sessionIntervals: Array<{ start: number; end: number }> = [];
     for (const session of sessions) {
       const sStart = toTimestampMs(session.startTime);
       const sEnd =
@@ -154,29 +154,6 @@ export function calculateNetWorkingDuration(
       ? Math.max(0, endRefMs - clockInMs)
       : shiftMs;
 
-  // Verified stopped intervals (IDLE sessions + any unlogged gaps within the clock-in span)
-  const idleIntervals: Array<{ start: number; end: number }> = [];
-  let idleFallbackMs = 0;
-  for (const session of sessions) {
-    if (session.status !== "IDLE") continue;
-    const sStart = toTimestampMs(session.startTime);
-    const sEnd =
-      toTimestampMs(session.endTime) ??
-      (isClockedOut ? clockOutMs ?? nowMs : nowMs);
-    if (sStart !== null && sEnd !== null && sEnd > sStart) {
-      idleIntervals.push({ start: sStart, end: sEnd });
-    } else if (typeof session.durationMinutes === "number" && session.durationMinutes > 0) {
-      idleFallbackMs += session.durationMinutes * 60_000;
-    }
-  }
-  const idleIntervalsMs = sumMergedIntervalsMs(idleIntervals) + idleFallbackMs;
-  const unloggedShiftGapMs =
-    sessions.length > 0 && totalClockSpanMs > shiftMs
-      ? Math.max(0, totalClockSpanMs - shiftMs)
-      : 0;
-  const stoppedMs = idleIntervalsMs + unloggedShiftGapMs;
-  const stoppedMinutes = Math.max(0, Math.round(stoppedMs / 60_000));
-
   let breakMs = 0;
   const breakIntervals: Array<{ start: number; end: number }> = [];
   let breakFallbackMs = 0;
@@ -201,13 +178,33 @@ export function calculateNetWorkingDuration(
     breakFallbackMs = breakMs;
   }
 
-  // Net Working Time = Total Elapsed Since First Clock-In - Total Break Duration - Verified Stopped Time
-  const mergedNonActiveMs =
-    sumMergedIntervalsMs([...breakIntervals, ...idleIntervals]) +
-    breakFallbackMs +
-    idleFallbackMs +
-    unloggedShiftGapMs;
-  const netMs = Math.max(0, totalClockSpanMs - mergedNonActiveMs);
+  // Verified stopped intervals (IDLE sessions + genuinely unlogged gaps; breaks count as covered shift time)
+  const idleIntervals: Array<{ start: number; end: number }> = [];
+  let idleFallbackMs = 0;
+  for (const session of sessions) {
+    if (session.status !== "IDLE") continue;
+    const sStart = toTimestampMs(session.startTime);
+    const sEnd =
+      toTimestampMs(session.endTime) ??
+      (isClockedOut ? clockOutMs ?? nowMs : nowMs);
+    if (sStart !== null && sEnd !== null && sEnd > sStart) {
+      idleIntervals.push({ start: sStart, end: sEnd });
+    } else if (typeof session.durationMinutes === "number" && session.durationMinutes > 0) {
+      idleFallbackMs += session.durationMinutes * 60_000;
+    }
+  }
+  const idleIntervalsMs = sumMergedIntervalsMs(idleIntervals) + idleFallbackMs;
+  const coveredShiftMs = sumMergedIntervalsMs([...sessionIntervals, ...breakIntervals]);
+  const unloggedShiftGapMs =
+    sessions.length > 0 && totalClockSpanMs > coveredShiftMs
+      ? Math.max(0, totalClockSpanMs - coveredShiftMs)
+      : 0;
+  const stoppedMs = idleIntervalsMs + unloggedShiftGapMs;
+  const stoppedMinutes = Math.max(0, Math.round(stoppedMs / 60_000));
+
+  // Net Working Time = Total Elapsed Since First Clock-In - Verified Stopped Time
+  // (Scheduled/logged breaks are included in total shift hours and NOT deducted)
+  const netMs = Math.max(0, totalClockSpanMs - stoppedMs);
   const netSeconds = Math.floor(netMs / 1000);
   const netMinutes = netMs / 60_000;
   const netHours = Number((netMs / 3_600_000).toFixed(2));

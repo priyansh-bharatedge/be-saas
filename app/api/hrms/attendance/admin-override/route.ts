@@ -233,8 +233,7 @@ export async function PATCH(req: NextRequest) {
         ? clockOutDate.getTime()
         : clockInDate.getTime();
       const elapsedMins = Math.max(0, (endRefMs - clockInDate.getTime()) / 60_000);
-      const netMins = Math.max(0, elapsedMins - breakMinutes);
-      computedHours = Number((netMins / 60).toFixed(2));
+      computedHours = Number((elapsedMins / 60).toFixed(2));
     }
 
     const finalTotalActiveHours =

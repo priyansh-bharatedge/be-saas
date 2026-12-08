@@ -207,9 +207,8 @@ export default function AdminAttendanceOverrideModal({
     }
 
     const elapsedMins = Math.max(0, (outMs - inDate.getTime()) / 60_000);
-    const netMins = Math.max(0, elapsedMins - Math.max(0, totalBreakMinutes || 0));
-    return Number((netMins / 60).toFixed(2));
-  }, [clockInTime, clockOutTime, dateStr, isShiftOngoing, totalBreakMinutes]);
+    return Number((elapsedMins / 60).toFixed(2));
+  }, [clockInTime, clockOutTime, dateStr, isShiftOngoing]);
 
   const displayedWorkingHours = manualHoursOverride
     ? Number(manualWorkingHours || 0)
