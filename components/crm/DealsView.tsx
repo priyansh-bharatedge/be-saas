@@ -64,8 +64,6 @@ import {
   updateDealAction,
   deleteDealAction,
   sendDealToAccountsAction,
-  verifyDealByAccountsAction,
-  sendDealToLegalAction,
   sendDealToOperationAction,
 } from "@/lib/actions/deals";
 import { DealStage, LegalStatus } from "@prisma/client";
@@ -401,52 +399,42 @@ export default function DealsView({
     }
   };
 
-  // Accounts Action: Verify Deal
-  const handleVerifyDeal = async (dealId: string) => {
+  // Accounts / Super Admin Unified Action: Verify Deal & Hand Over to Legal atomically
+  const handleVerifyAndSendToLegal = async (dealId: string) => {
     setActionPendingId(dealId);
     try {
-      const res = await verifyDealByAccountsAction(dealId);
-      if (res.success) {
-        setDeals((prev) =>
-          prev.map((d) =>
-            d.id === dealId ? { ...d, accountsStatus: "ACCOUNTS_VERIFIED", stage: DealStage.NEGOTIATION } : d
-          )
-        );
-        toast.success("Deal verified by Accounts! Ready for Legal handover.");
-      } else {
-        toast.error(res.error || "Failed to verify deal.");
-      }
-    } catch (err: any) {
-      toast.error(err.message || "An error occurred.");
-    } finally {
-      setActionPendingId(null);
-    }
-  };
+      const res = await fetch(
+        `/api/crm/deals/${encodeURIComponent(dealId)}/verify-and-send-legal`,
+        { method: "POST" }
+      );
+      const data = await res.json();
+      if (res.ok && data.success) {
+        const nextAccountsStatus = data.deal?.accountsStatus || "SENT_TO_LEGAL";
+        const nextLegalStatus = data.deal?.internalLegalStatus || LegalStatus.UNDER_REVIEW;
+        const nextStage = data.deal?.stage || DealStage.CLOSED_WON;
 
-  // Accounts Action: Send to Legal
-  const handleSendToLegal = async (dealId: string) => {
-    setActionPendingId(dealId);
-    try {
-      const res = await sendDealToLegalAction(dealId);
-      if (res.success) {
-        setDeals((prev) =>
-          prev.map((d) =>
-            d.id === dealId
-              ? {
-                ...d,
-                accountsStatus: "SENT_TO_LEGAL",
-                internalLegalStatus: LegalStatus.UNDER_REVIEW,
-                stage: DealStage.CLOSED_WON,
-              }
-              : d
-          )
-        );
-        toast.success("Deal successfully handed over to Legal Department!");
+        const applyUpdate = (d: SerializedDeal): SerializedDeal => ({
+          ...d,
+          accountsStatus: nextAccountsStatus,
+          internalLegalStatus: nextLegalStatus,
+          stage: nextStage,
+          ...(typeof data.deal?.amountReceived === "number"
+            ? { amountReceived: data.deal.amountReceived }
+            : {}),
+          ...(typeof data.deal?.amountPending === "number"
+            ? { amountPending: data.deal.amountPending }
+            : {}),
+        });
+
+        setDeals((prev) => prev.map((d) => (d.id === dealId ? applyUpdate(d) : d)));
+        setViewDeal((prev) => (prev && prev.id === dealId ? applyUpdate(prev) : prev));
+        toast.success("Deal verified and sent to Legal successfully");
+        router.refresh();
       } else {
-        toast.error(res.error || "Failed to hand over deal to legal.");
+        toast.error(data.error || "Failed to verify and send deal to Legal.");
       }
     } catch (err: any) {
-      toast.error(err.message || "An error occurred.");
+      toast.error(err?.message || "An error occurred.");
     } finally {
       setActionPendingId(null);
     }
@@ -1224,41 +1212,44 @@ export default function DealsView({
                                       </Button>
                                     )}
 
-                                    {/* Accounts: Verify Deal Button */}
-                                    {isAccountsUser && canApproveDeal && d.accountsStatus === "PENDING_ACCOUNTS" && (
-                                      <Button
-                                        size="sm"
-                                        disabled={actionPendingId === d.id}
-                                        onClick={() => handleVerifyDeal(d.id)}
-                                        className="h-7 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
-                                        title="Confirm verified payments match deal"
-                                      >
-                                        {actionPendingId === d.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <ShieldCheck className="h-3 w-3" />
-                                        )}
-                                        Verify Deal
-                                      </Button>
-                                    )}
+                                    {/* Accounts / Super Admin: Unified Verify & Send to Legal Button */}
+                                    {(isAccountsUser || isSuperAdmin) &&
+                                      (canApproveDeal || canEditDeal || isSuperAdmin) &&
+                                      (d.accountsStatus === "PENDING_ACCOUNTS" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
+                                        <Button
+                                          size="sm"
+                                          disabled={actionPendingId === d.id}
+                                          onClick={() => handleVerifyAndSendToLegal(d.id)}
+                                          className="h-7 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1 shadow-xs whitespace-nowrap"
+                                          title="Verify linked payments & hand over Deal to Legal"
+                                        >
+                                          {actionPendingId === d.id ? (
+                                            <>
+                                              <Loader2 className="h-3 w-3 animate-spin" />
+                                              Verifying & Sending...
+                                            </>
+                                          ) : (
+                                            <>
+                                              <ShieldCheck className="h-3 w-3" />
+                                              Verify & Send to Legal
+                                            </>
+                                          )}
+                                        </Button>
+                                      )}
 
-                                    {/* Accounts: Send to Legal Button */}
-                                    {isAccountsUser && (canApproveDeal || canEditDeal) && d.accountsStatus === "ACCOUNTS_VERIFIED" && (
-                                      <Button
-                                        size="sm"
-                                        disabled={actionPendingId === d.id}
-                                        onClick={() => handleSendToLegal(d.id)}
-                                        className="h-7 text-[11px] font-semibold bg-sky-600 hover:bg-sky-700 text-white gap-1 shadow-xs"
-                                        title="Advance Deal to Legal Department"
-                                      >
-                                        {actionPendingId === d.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <ArrowRight className="h-3 w-3" />
-                                        )}
-                                        Send to Legal
-                                      </Button>
-                                    )}
+                                    {/* Completed badge for Accounts-only users once sent to Legal */}
+                                    {isAccountsUser &&
+                                      !isLegalUser &&
+                                      !canManageAll &&
+                                      d.accountsStatus === "SENT_TO_LEGAL" && (
+                                        <Badge
+                                          variant="outline"
+                                          className="h-7 px-2.5 text-[11px] font-semibold bg-sky-50 text-sky-800 border-sky-200 gap-1 whitespace-nowrap"
+                                        >
+                                          <CheckCircle2 className="h-3 w-3 text-sky-600" />
+                                          Verified & Sent to Legal
+                                        </Badge>
+                                      )}
 
                                     {/* Legal / Admin: Send to Operation Button */}
                                     {(isLegalUser || canManageAll) && (canApproveDeal || canEditDeal) && (d.accountsStatus === "SENT_TO_LEGAL" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
@@ -1349,6 +1340,11 @@ export default function DealsView({
           onSelectOperation={handleOpenChildOperation}
           canEdit={canEditDeal}
           isSalesUser={isSalesUser}
+          canVerifyAndSendToLegal={
+            (isAccountsUser || isSuperAdmin) && (canApproveDeal || canEditDeal || isSuperAdmin)
+          }
+          isVerifyAndSendPending={Boolean(viewDeal && actionPendingId === viewDeal.id)}
+          onVerifyAndSendToLegal={handleVerifyAndSendToLegal}
         />
 
           <OperationDetailModal

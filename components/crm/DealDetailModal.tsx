@@ -31,6 +31,7 @@ import {
   User,
   Users,
   X,
+  Loader2,
 } from "lucide-react";
 import { SerializedDeal } from "@/lib/validations/deal";
 import { normalizePaymentScreenshots } from "@/lib/validations/payment";
@@ -46,6 +47,9 @@ interface DealDetailModalProps {
   onSelectOperation?: (operationId: string) => void;
   canEdit?: boolean;
   isSalesUser?: boolean;
+  canVerifyAndSendToLegal?: boolean;
+  isVerifyAndSendPending?: boolean;
+  onVerifyAndSendToLegal?: (dealId: string) => void;
 }
 
 export default function DealDetailModal({
@@ -56,6 +60,9 @@ export default function DealDetailModal({
   onSelectOperation,
   canEdit = true,
   isSalesUser = false,
+  canVerifyAndSendToLegal = false,
+  isVerifyAndSendPending = false,
+  onVerifyAndSendToLegal,
 }: DealDetailModalProps) {
   if (!deal) return null;
 
@@ -555,7 +562,38 @@ export default function DealDetailModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100 mt-4">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-4 border-t border-slate-100 mt-4">
+          {canVerifyAndSendToLegal &&
+            onVerifyAndSendToLegal &&
+            (deal.accountsStatus === "PENDING_ACCOUNTS" || deal.accountsStatus === "ACCOUNTS_VERIFIED") && (
+              <Button
+                type="button"
+                disabled={isVerifyAndSendPending}
+                onClick={() => onVerifyAndSendToLegal(deal.id)}
+                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-xs gap-1.5"
+              >
+                {isVerifyAndSendPending ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Verifying & Sending...
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Verify & Send to Legal
+                  </>
+                )}
+              </Button>
+            )}
+          {canVerifyAndSendToLegal && deal.accountsStatus === "SENT_TO_LEGAL" && (
+            <Badge
+              variant="outline"
+              className="h-8 px-3 text-xs font-semibold bg-sky-50 text-sky-800 border-sky-200 gap-1.5"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-sky-600" />
+              Verified & Sent to Legal
+            </Badge>
+          )}
           <Button
             type="button"
             variant="outline"
