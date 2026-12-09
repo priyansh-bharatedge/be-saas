@@ -92,6 +92,30 @@ export const DEAL_IMPORT_FIELDS: ImportFieldDef[] = [
     sampleValue: "Gujarat",
   },
   {
+    key: "city",
+    label: "City",
+    aliases: ["city", "client city", "company city", "town"],
+    sampleValue: "Ahmedabad",
+  },
+  {
+    key: "address",
+    label: "Address",
+    aliases: ["address", "company address", "client address", "registered address", "full address"],
+    sampleValue: "SG Highway, Ahmedabad",
+  },
+  {
+    key: "companyType",
+    label: "Company Type",
+    aliases: ["company type", "entity type", "constitution", "business type"],
+    sampleValue: "LLP",
+  },
+  {
+    key: "incorporatedDate",
+    label: "Incorporation Date",
+    aliases: ["incorporation date", "incorporated date", "doi", "date of incorporation"],
+    sampleValue: "2024-05-10",
+  },
+  {
     key: "bankEntity",
     label: "Bank Entity",
     aliases: ["bank entity", "bank", "entity", "bank type", "bspl", "bsapl"],

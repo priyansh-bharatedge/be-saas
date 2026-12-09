@@ -306,7 +306,16 @@ export default function RelationalCrmImportModal({
       }
       setExecuteResult(json.result);
       setStep(4);
-      toast.success("Import completed cleanly!");
+      if (mode === "deals") {
+        const totalDeals = (json.result?.createdCount || 0) + (json.result?.updatedCount || 0);
+        const newCompanies = json.result?.newCompaniesCount || 0;
+        const newClients = json.result?.newClientsCount || 0;
+        toast.success(
+          `Imported ${totalDeals} Deals • Created ${newCompanies} New Companies & ${newClients} New Clients`
+        );
+      } else {
+        toast.success("Import completed cleanly!");
+      }
       onSuccess?.();
     } catch (err: any) {
       toast.error(err?.message || "Import execution failed.");
@@ -793,6 +802,16 @@ export default function RelationalCrmImportModal({
                 <Badge className="bg-slate-100 text-slate-700 px-3 py-1 text-xs">
                   Skipped: {executeResult.skippedCount || 0}
                 </Badge>
+                {mode === "deals" && typeof executeResult.newCompaniesCount === "number" && (
+                  <Badge className="bg-indigo-100 text-indigo-900 px-3 py-1 text-xs">
+                    New Companies: {executeResult.newCompaniesCount}
+                  </Badge>
+                )}
+                {mode === "deals" && typeof executeResult.newClientsCount === "number" && (
+                  <Badge className="bg-amber-100 text-amber-900 px-3 py-1 text-xs">
+                    New Clients: {executeResult.newClientsCount}
+                  </Badge>
+                )}
                 {typeof executeResult.orphanBlockedCount === "number" && (
                   <Badge className="bg-rose-100 text-rose-900 px-3 py-1 text-xs">
                     Orphans Blocked: {executeResult.orphanBlockedCount}

@@ -32,6 +32,10 @@ export interface AnalyzedMainDealRow {
   panNumber: string | null;
   gstNumber: string | null;
   state: string | null;
+  city: string | null;
+  address: string | null;
+  companyType: string | null;
+  incorporatedDate: Date | null;
   bankEntity: string | null;
   stage: DealStage;
   accountsStatus: string;
@@ -355,6 +359,12 @@ export async function analyzeMainDealsImport(params: {
       panNumber: cleanText(mapped.panNumber).toUpperCase() || null,
       gstNumber: cleanText(mapped.gstNumber).toUpperCase() || null,
       state: cleanText(mapped.state) || null,
+      city: cleanText(mapped.city) || null,
+      address: cleanText(mapped.address) || null,
+      companyType: cleanText(mapped.companyType) || null,
+      incorporatedDate: cleanText(mapped.incorporatedDate)
+        ? parseIstImportDate(mapped.incorporatedDate)?.date || null
+        : null,
       bankEntity,
       stage: stageMeta.stage,
       accountsStatus: stageMeta.accountsStatus,
