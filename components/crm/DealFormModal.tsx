@@ -213,7 +213,7 @@ export default function DealFormModal({
       "services",
       nextLines.map((l) => ({
         id: l.id,
-        serviceId: l.serviceId,
+        serviceId: l.serviceId === "OTHER" || l.serviceId === "CUSTOM" ? "" : l.serviceId,
         serviceName: l.serviceName,
         minimumPrice: l.minimumPrice,
         outsourceCost: l.outsourceCost,
@@ -476,6 +476,20 @@ export default function DealFormModal({
   };
 
   const handleSelectService = (index: number, serviceId: string) => {
+    if (!serviceId || serviceId === "OTHER") {
+      const nextLines = serviceLines.map((line, i) =>
+        i !== index
+          ? line
+          : {
+              ...line,
+              serviceId: serviceId === "OTHER" ? "OTHER" : "",
+              serviceName: serviceId === "" ? "" : line.serviceName,
+            }
+      );
+      commitServiceLines(nextLines);
+      return;
+    }
+
     const s = masterData.services.find((item) => item.id === serviceId);
     if (!s) return;
 
@@ -1113,7 +1127,7 @@ export default function DealFormModal({
                         onChange={(e) => handleSelectService(index, e.target.value)}
                         value={line.serviceId || ""}
                       >
-                        <option value="" disabled>
+                        <option value="">
                           Select service from catalog...
                         </option>
                         {masterData.services.map((s) => (
@@ -1121,16 +1135,22 @@ export default function DealFormModal({
                             {s.remarks ? `${s.name} — ${s.remarks}` : s.name} (Min: ₹{s.minimumPrice})
                           </option>
                         ))}
+                        <option value="OTHER">Other / Custom Service</option>
                       </select>
                     )}
-                    <Input
-                      value={line.serviceName}
-                      onChange={(e) =>
-                        handleServiceFieldChange(index, "serviceName", e.target.value)
-                      }
-                      placeholder="Select or type a service..."
-                      className="text-xs h-8"
-                    />
+                    {(masterData.services.length === 0 ||
+                      !line.serviceId ||
+                      line.serviceId === "OTHER" ||
+                      line.serviceId === "CUSTOM") && (
+                      <Input
+                        value={line.serviceName}
+                        onChange={(e) =>
+                          handleServiceFieldChange(index, "serviceName", e.target.value)
+                        }
+                        placeholder="Select or type a service..."
+                        className="text-xs h-8"
+                      />
+                    )}
                     {errors.services?.[index]?.serviceName && (
                       <p className="text-[10px] font-medium text-rose-500">
                         {errors.services[index]?.serviceName?.message}
