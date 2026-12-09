@@ -1,0 +1,1135 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Clock,
+  FolderOpen,
+  Layers,
+  Loader2,
+  RotateCcw,
+  Search,
+  UserCheck,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  OPERATIONS_TEAM_TYPES,
+  OperationsActivityPayload,
+  OperationsTeamType,
+  SerializedOpActivityRecord,
+} from "@/lib/admin/operations-activity-config";
+import { cn } from "@/lib/utils";
+import { OperationsCaseDrillDownModal } from "./OperationsCaseDrillDownModal";
+
+const AGEING_SEVERITY_STYLES: Record<
+  string,
+  { card: string; badge: string; bar: string }
+> = {
+  Optimal: {
+    card: "bg-emerald-50/70 border-emerald-200/80 hover:border-emerald-400",
+    badge: "text-emerald-700 bg-emerald-100/80",
+    bar: "#10B981",
+  },
+  Normal: {
+    card: "bg-teal-50/70 border-teal-200/80 hover:border-teal-400",
+    badge: "text-teal-700 bg-teal-100/80",
+    bar: "#14B8A6",
+  },
+  Attention: {
+    card: "bg-sky-50/70 border-sky-200/80 hover:border-sky-400",
+    badge: "text-sky-700 bg-sky-100/80",
+    bar: "#0EA5E9",
+  },
+  Elevated: {
+    card: "bg-amber-50/70 border-amber-200/80 hover:border-amber-400",
+    badge: "text-amber-700 bg-amber-100/80",
+    bar: "#F59E0B",
+  },
+  High: {
+    card: "bg-orange-50/70 border-orange-200/80 hover:border-orange-400",
+    badge: "text-orange-700 bg-orange-100/80",
+    bar: "#F97316",
+  },
+  Critical: {
+    card: "bg-rose-50/70 border-rose-200/80 hover:border-rose-400",
+    badge: "text-rose-700 bg-rose-100/80",
+    bar: "#F43F5E",
+  },
+  Severe: {
+    card: "bg-red-50/80 border-red-200/80 hover:border-red-400",
+    badge: "text-red-700 bg-red-100/80",
+    bar: "#EF4444",
+  },
+  Exceeded: {
+    card: "bg-purple-50/80 border-purple-200/80 hover:border-purple-400",
+    badge: "text-purple-800 bg-purple-100/80",
+    bar: "#7C3AED",
+  },
+};
+
+export function OperationsActivityPanel() {
+  const [teamType, setTeamType] = useState<OperationsTeamType>("Incorporation");
+  const [employeeSearchInput, setEmployeeSearchInput] = useState("");
+  const [employeeSearchQuery, setEmployeeSearchQuery] = useState("");
+  const [stageScope, setStageScope] = useState<"all" | "active">("all");
+  const [stageFrom, setStageFrom] = useState("");
+  const [stageTo, setStageTo] = useState("");
+  const [ageingFrom, setAgeingFrom] = useState("");
+  const [ageingTo, setAgeingTo] = useState("");
+
+  const [data, setData] = useState<OperationsActivityPayload | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Drill-down modal state
+  const [drillModal, setDrillModal] = useState<{
+    open: boolean;
+    title: string;
+    subtitle?: string;
+    records: SerializedOpActivityRecord[];
+  }>({
+    open: false,
+    title: "",
+    subtitle: "",
+    records: [],
+  });
+
+  // Debounce employee search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setEmployeeSearchQuery(employeeSearchInput.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [employeeSearchInput]);
+
+  const fetchOperationsActivity = useCallback(async () => {
+    setIsLoading(true);
+    setErrorMsg(null);
+    try {
+      const params = new URLSearchParams();
+      params.set("teamType", teamType);
+      if (employeeSearchQuery) params.set("employeeSearch", employeeSearchQuery);
+      params.set("stageScope", stageScope);
+      if (stageFrom) params.set("stageFrom", stageFrom);
+      if (stageTo) params.set("stageTo", stageTo);
+      if (ageingFrom) params.set("ageingFrom", ageingFrom);
+      if (ageingTo) params.set("ageingTo", ageingTo);
+
+      const res = await fetch(`/api/admin/operations-activity?${params.toString()}`, {
+        cache: "no-store",
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setErrorMsg(json.error || "Failed to load operations activity.");
+        return;
+      }
+      setData(json.data as OperationsActivityPayload);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Network error loading operations activity.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [teamType, employeeSearchQuery, stageScope, stageFrom, stageTo, ageingFrom, ageingTo]);
+
+  useEffect(() => {
+    fetchOperationsActivity();
+  }, [fetchOperationsActivity]);
+
+  const openDrillDown = (
+    title: string,
+    subtitle: string,
+    predicate: (r: SerializedOpActivityRecord) => boolean
+  ) => {
+    const allRecords = data?.records || [];
+    setDrillModal({
+      open: true,
+      title,
+      subtitle,
+      records: allRecords.filter(predicate),
+    });
+  };
+
+  // Records scoped to Section 1 (Stage-Wise) filters
+  const stageScopedPredicate = (r: SerializedOpActivityRecord) => {
+    if (stageScope === "active" && !r.isPending) return false;
+    if (stageFrom && r.projectAssignDate < stageFrom) return false;
+    if (stageTo && r.projectAssignDate > stageTo) return false;
+    return true;
+  };
+
+  // Records scoped to Section 2 & 4 (Ageing) filters
+  const ageingScopedPredicate = (r: SerializedOpActivityRecord) => {
+    if (ageingFrom && r.projectAssignDate < ageingFrom) return false;
+    if (ageingTo && r.projectAssignDate > ageingTo) return false;
+    return true;
+  };
+
+  const stageChartData = useMemo(
+    () =>
+      (data?.stageCounts || []).filter((s) => s.count > 0).map((s) => ({
+        name: s.stage,
+        shortName: s.stage.length > 22 ? `${s.stage.slice(0, 20)}...` : s.stage,
+        count: s.count,
+        isPendingStage: s.isPendingStage,
+      })),
+    [data?.stageCounts]
+  );
+
+  const schemeChartData = useMemo(
+    () =>
+      (data?.schemeSummary || []).slice(0, 12).map((s) => ({
+        schemeName: s.schemeName,
+        shortName: s.schemeName.length > 20 ? `${s.schemeName.slice(0, 18)}...` : s.schemeName,
+        Completed: s.completedCount,
+        Pending: s.pendingCount,
+      })),
+    [data?.schemeSummary]
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* =========================================================================
+          TOP TEAM SELECTOR (5 OPERATIONS TEAMS ONLY) + GLOBAL EMPLOYEE SEARCH
+         ========================================================================= */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-3xl bg-white/80 backdrop-blur-xl p-3.5 border border-slate-200/80 shadow-xs">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2">
+            Operations Team:
+          </span>
+          {OPERATIONS_TEAM_TYPES.map((team) => {
+            const active = teamType === team;
+            return (
+              <button
+                key={team}
+                type="button"
+                onClick={() => setTeamType(team)}
+                className={cn(
+                  "px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer",
+                  active
+                    ? "bg-slate-900 text-white shadow-xs"
+                    : "bg-slate-100/80 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900"
+                )}
+              >
+                {team}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full lg:w-80">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={employeeSearchInput}
+            onChange={(e) => setEmployeeSearchInput(e.target.value)}
+            placeholder="Search employee by name or ID..."
+            className="w-full h-9 pl-10 pr-8 rounded-full bg-slate-50 border border-slate-200/80 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+          />
+          {employeeSearchInput && (
+            <button
+              type="button"
+              onClick={() => {
+                setEmployeeSearchInput("");
+                setEmployeeSearchQuery("");
+              }}
+              title="Clear employee search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-4 text-xs text-rose-700 font-medium flex items-center justify-between">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={fetchOperationsActivity}
+            className="underline font-bold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* =========================================================================
+          TOP 4 KPI CARDS (DYNAMIC & CLICKABLE)
+         ========================================================================= */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Card 1: Total Active Cases */}
+        <button
+          type="button"
+          onClick={() =>
+            openDrillDown(
+              `${teamType} — Total Active Cases`,
+              "All active / in-flight internal operations cases for current filters",
+              (r) => r.isActiveCase
+            )
+          }
+          className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-blue-200/80 shadow-xs hover:border-blue-400 hover:shadow-md transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Total Active Cases
+            </span>
+            <div className="h-8 w-8 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+              <FolderOpen className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="text-3xl font-black tracking-tight tabular-nums text-slate-900">
+            {isLoading && !data ? "—" : data?.kpis.totalActiveCases ?? 0}
+          </div>
+          <div className="text-[10px] text-blue-600 font-bold uppercase tracking-wider mt-1">
+            {teamType} • Click to inspect cases
+          </div>
+        </button>
+
+        {/* Card 2: Total Pending Cases */}
+        <button
+          type="button"
+          onClick={() =>
+            openDrillDown(
+              `${teamType} — Total Pending Cases`,
+              "All pending cases matching team-specific pending stages",
+              (r) => r.isPending
+            )
+          }
+          className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-amber-200/80 shadow-xs hover:border-amber-400 hover:shadow-md transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Total Pending Cases
+            </span>
+            <div className="h-8 w-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+              <Clock className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="text-3xl font-black tracking-tight tabular-nums text-amber-600">
+            {isLoading && !data ? "—" : data?.kpis.totalPendingCases ?? 0}
+          </div>
+          <div className="text-[10px] text-amber-700 font-bold uppercase tracking-wider mt-1">
+            Stage-based pending • Click to inspect
+          </div>
+        </button>
+
+        {/* Card 3: Team Leaders */}
+        <button
+          type="button"
+          onClick={() =>
+            openDrillDown(
+              `${teamType} — Team Leaders Cases`,
+              `Cases assigned across ${data?.kpis.teamLeadersCount ?? 0} active Team Leaders`,
+              (r) => r.tlId !== "__UNASSIGNED_TL__"
+            )
+          }
+          className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-purple-200/80 shadow-xs hover:border-purple-400 hover:shadow-md transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Team Leaders
+            </span>
+            <div className="h-8 w-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+              <Users className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="text-3xl font-black tracking-tight tabular-nums text-purple-700">
+            {isLoading && !data ? "—" : data?.kpis.teamLeadersCount ?? 0}
+          </div>
+          <div className="text-[10px] text-purple-600 font-bold uppercase tracking-wider mt-1">
+            Distinct active TLs • Click to inspect
+          </div>
+        </button>
+
+        {/* Card 4: Team Members */}
+        <button
+          type="button"
+          onClick={() =>
+            openDrillDown(
+              `${teamType} — Team Members Cases`,
+              `Cases assigned across ${data?.kpis.teamMembersCount ?? 0} active Team Members`,
+              (r) => r.tmId !== "__UNASSIGNED_TM__"
+            )
+          }
+          className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-emerald-200/80 shadow-xs hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer group"
+        >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+              Team Members
+            </span>
+            <div className="h-8 w-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+              <UserCheck className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="text-3xl font-black tracking-tight tabular-nums text-emerald-700">
+            {isLoading && !data ? "—" : data?.kpis.teamMembersCount ?? 0}
+          </div>
+          <div className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider mt-1">
+            Distinct active TMs • Click to inspect
+          </div>
+        </button>
+      </div>
+
+      {/* =========================================================================
+          SECTION 1: STAGE-WISE CASE RECORD COUNTS (DYNAMIC BY TEAM TYPE)
+         ========================================================================= */}
+      <div className="rounded-3xl bg-white/85 backdrop-blur-xl p-6 border border-slate-200/80 shadow-xs space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">
+              <Layers className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Stage-Wise Case Record Counts — {teamType}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Live counts from internal_operations • Click any stage card or bar to inspect records
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Active / All Toggle */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-full">
+              {(["all", "active"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setStageScope(mode)}
+                  className={cn(
+                    "px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer",
+                    stageScope === mode
+                      ? "bg-white text-slate-900 shadow-2xs"
+                      : "text-slate-500 hover:text-slate-900"
+                  )}
+                >
+                  {mode === "all" ? "All Cases" : "Active / Pending"}
+                </button>
+              ))}
+            </div>
+
+            {/* Date Range Filter */}
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+              <input
+                type="date"
+                value={stageFrom}
+                onChange={(e) => setStageFrom(e.target.value)}
+                title="Assign Date From"
+                className="h-8 px-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
+              />
+              <span>to</span>
+              <input
+                type="date"
+                value={stageTo}
+                onChange={(e) => setStageTo(e.target.value)}
+                title="Assign Date To"
+                className="h-8 px-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
+              />
+              {(stageFrom || stageTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStageFrom("");
+                    setStageTo("");
+                  }}
+                  title="Reset stage date range"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Dynamic Stage Cards Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+          {(data?.stageCounts || []).map((st) => (
+            <button
+              key={st.stage}
+              type="button"
+              onClick={() =>
+                openDrillDown(
+                  `${teamType} — ${st.stage}`,
+                  `${st.count} matching records in stage "${st.stage}"`,
+                  (r) =>
+                    stageScopedPredicate(r) &&
+                    r.operationStage.toLowerCase() === st.stage.toLowerCase()
+                )
+              }
+              className={cn(
+                "text-left rounded-2xl border p-3.5 transition-all cursor-pointer hover:shadow-sm",
+                st.count > 0
+                  ? st.isPendingStage
+                    ? "bg-amber-50/50 border-amber-200/80 hover:border-amber-400"
+                    : "bg-slate-50/70 border-slate-200/80 hover:border-slate-400"
+                  : "bg-white border-slate-100 hover:border-slate-300 opacity-75"
+              )}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span
+                  className={cn(
+                    "text-[10px] font-bold px-2 py-0.5 rounded-full",
+                    st.isPendingStage
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-emerald-100 text-emerald-700"
+                  )}
+                >
+                  {st.isPendingStage ? "Pending" : "Completed / Other"}
+                </span>
+              </div>
+              <div className="text-2xl font-black tabular-nums text-slate-900">
+                {st.count}
+              </div>
+              <div
+                className="text-[11px] font-semibold text-slate-700 mt-1 line-clamp-2 min-h-[2rem]"
+                title={st.stage}
+              >
+                {st.stage}
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Interactive Bar Chart */}
+        {stageChartData.length > 0 && (
+          <div className="h-64 w-full pt-2">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={stageChartData} margin={{ top: 8, right: 16, left: 0, bottom: 20 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                <XAxis
+                  dataKey="shortName"
+                  tick={{ fontSize: 10, fill: "#475569" }}
+                  interval={0}
+                  angle={-15}
+                  textAnchor="end"
+                  height={48}
+                />
+                <YAxis tick={{ fontSize: 10, fill: "#64748B" }} allowDecimals={false} />
+                <Tooltip
+                  contentStyle={{
+                    borderRadius: 12,
+                    borderColor: "#E2E8F0",
+                    fontSize: 12,
+                  }}
+                />
+                <Bar
+                  dataKey="count"
+                  name="Cases"
+                  radius={[6, 6, 0, 0]}
+                  cursor="pointer"
+                  onClick={(entry) => {
+                    const row = (entry as unknown as { payload?: { name?: string } })?.payload;
+                    if (row?.name) {
+                      openDrillDown(
+                        `${teamType} — ${row.name}`,
+                        `Cases in stage "${row.name}"`,
+                        (r) =>
+                          stageScopedPredicate(r) &&
+                          r.operationStage.toLowerCase() === String(row.name).toLowerCase()
+                      );
+                    }
+                  }}
+                >
+                  {stageChartData.map((entry, idx) => (
+                    <Cell
+                      key={`stage-bar-${idx}`}
+                      fill={entry.isPendingStage ? "#F59E0B" : "#10B981"}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </div>
+
+      {/* =========================================================================
+          SECTION 2: FILE AGEING RECORD COUNTS (8 BUCKETS)
+         ========================================================================= */}
+      <div className="rounded-3xl bg-white/85 backdrop-blur-xl p-6 border border-slate-200/80 shadow-xs space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+              <Clock className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                File Ageing Record Counts
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Current IST Date − Project Assign Date • Click any bucket card or bar to inspect files
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+            <input
+              type="date"
+              value={ageingFrom}
+              onChange={(e) => setAgeingFrom(e.target.value)}
+              title="Assign Date From"
+              className="h-8 px-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
+            />
+            <span>to</span>
+            <input
+              type="date"
+              value={ageingTo}
+              onChange={(e) => setAgeingTo(e.target.value)}
+              title="Assign Date To"
+              className="h-8 px-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
+            />
+            {(ageingFrom || ageingTo) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAgeingFrom("");
+                  setAgeingTo("");
+                }}
+                title="Reset ageing date range"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+          {(data?.ageingBuckets || []).map((b) => {
+            const st = AGEING_SEVERITY_STYLES[b.severity] || AGEING_SEVERITY_STYLES.Optimal;
+            return (
+              <button
+                key={b.key}
+                type="button"
+                onClick={() =>
+                  openDrillDown(
+                    `Ageing: ${b.label} (${b.severity})`,
+                    `${teamType} files aged ${b.label}`,
+                    (r) => ageingScopedPredicate(r) && r.ageingBucketKey === b.key
+                  )
+                }
+                className={cn(
+                  "text-left rounded-2xl border p-3.5 transition-all cursor-pointer hover:shadow-sm",
+                  st.card
+                )}
+              >
+                <span className={cn("inline-block text-[10px] font-bold px-2 py-0.5 rounded-full", st.badge)}>
+                  {b.severity}
+                </span>
+                <div className="text-2xl font-black tabular-nums text-slate-900 mt-2">
+                  {b.count}
+                </div>
+                <div className="text-[11px] font-semibold text-slate-700 mt-0.5">
+                  {b.label}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="h-52 w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={data?.ageingBuckets || []}
+              margin={{ top: 8, right: 16, left: 0, bottom: 8 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+              <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#475569" }} />
+              <YAxis tick={{ fontSize: 10, fill: "#64748B" }} allowDecimals={false} />
+              <Tooltip
+                contentStyle={{ borderRadius: 12, borderColor: "#E2E8F0", fontSize: 12 }}
+              />
+              <Bar
+                dataKey="count"
+                name="Files"
+                radius={[6, 6, 0, 0]}
+                cursor="pointer"
+                onClick={(entry) => {
+                  const row = (entry as unknown as {
+                    payload?: { key?: string; label?: string; severity?: string };
+                  })?.payload;
+                  if (row?.key) {
+                    openDrillDown(
+                      `Ageing: ${row.label} (${row.severity})`,
+                      `${teamType} files aged ${row.label}`,
+                      (r) => ageingScopedPredicate(r) && r.ageingBucketKey === row.key
+                    );
+                  }
+                }}
+              >
+                {(data?.ageingBuckets || []).map((b) => {
+                  const st = AGEING_SEVERITY_STYLES[b.severity] || AGEING_SEVERITY_STYLES.Optimal;
+                  return <Cell key={b.key} fill={st.bar} />;
+                })}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      {/* =========================================================================
+          SECTION 3: PENDING CASE BY EMPLOYEE (HIERARCHICAL TL -> TM CARDS)
+         ========================================================================= */}
+      <div className="rounded-3xl bg-white/85 backdrop-blur-xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center">
+              <Users className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Pending Cases by Employee
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Team Leader → Team Member pending caseload • Click any TL badge or TM chip to inspect cases
+              </p>
+            </div>
+          </div>
+          {isLoading && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+        </div>
+
+        {(data?.pendingByTl.groups || []).length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-400">
+            No pending cases found for {teamType}.
+          </div>
+        ) : (
+          <div className="max-h-[460px] overflow-y-auto space-y-3 pr-1">
+            {(data?.pendingByTl.groups || []).map((tlGroup) => (
+              <div
+                key={tlGroup.tlId}
+                className="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4 space-y-3"
+              >
+                {/* TL Header Row */}
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/60">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDrillDown(
+                        `${tlGroup.tlName} — Pending Cases`,
+                        `All pending ${teamType} cases under Team Leader ${tlGroup.tlName}`,
+                        (r) => r.isPending && r.tlId === tlGroup.tlId
+                      )
+                    }
+                    className="flex items-center gap-2.5 text-left hover:opacity-80 cursor-pointer"
+                  >
+                    <span className="h-7 w-7 rounded-lg bg-purple-100 border border-purple-200 text-purple-700 font-bold text-[11px] flex items-center justify-center">
+                      TL
+                    </span>
+                    <span className="text-xs font-bold text-slate-900">
+                      {tlGroup.tlName}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDrillDown(
+                        `${tlGroup.tlName} — Pending Cases`,
+                        `All pending ${teamType} cases under Team Leader ${tlGroup.tlName}`,
+                        (r) => r.isPending && r.tlId === tlGroup.tlId
+                      )
+                    }
+                    className="px-3 py-1 rounded-full bg-purple-100/80 hover:bg-purple-200/80 border border-purple-200 text-purple-800 text-[11px] font-bold cursor-pointer transition-colors"
+                  >
+                    {tlGroup.pendingCount} Pending
+                  </button>
+                </div>
+
+                {/* TM Chips */}
+                <div className="flex flex-wrap gap-2">
+                  {tlGroup.teamMembers.map((tm) => (
+                    <button
+                      key={`${tlGroup.tlId}-${tm.tmId}`}
+                      type="button"
+                      onClick={() =>
+                        openDrillDown(
+                          `${tm.tmName} — Pending Cases (TL: ${tlGroup.tlName})`,
+                          `Pending ${teamType} cases assigned to ${tm.tmName}`,
+                          (r) =>
+                            r.isPending &&
+                            r.tlId === tlGroup.tlId &&
+                            r.tmId === tm.tmId
+                        )
+                      }
+                      className="inline-flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 hover:border-[#F0944D] hover:bg-orange-50/40 text-xs transition-all cursor-pointer shadow-2xs"
+                    >
+                      <span className="font-medium text-slate-800">{tm.tmName}</span>
+                      <span className="font-bold text-[#C66318] tabular-nums">
+                        {tm.pendingCount}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Footer Summary */}
+        <div className="flex items-center justify-between pt-3 border-t border-slate-100 text-xs font-mono">
+          <span className="text-slate-500">
+            {data?.pendingByTl.tlCount ?? 0} team leaders
+          </span>
+          <span className="font-bold text-purple-700">
+            {data?.pendingByTl.totalPending ?? 0} total pending
+          </span>
+        </div>
+      </div>
+
+      {/* =========================================================================
+          SECTION 4: AGEING COUNT TEAM MEMBER WISE MATRIX (ALL CELLS CLICKABLE)
+         ========================================================================= */}
+      <div className="rounded-3xl bg-white/85 backdrop-blur-xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            Ageing Count Team Member Wise
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Grouped by Team Leader (TL) → Team Member (TM) across all 8 ageing buckets • Click any non-zero cell or row total
+          </p>
+        </div>
+
+        {(data?.ageingMatrix.tlGroups || []).length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-400">
+            No operations data found for the current filters.
+          </div>
+        ) : (
+          <div className="w-full overflow-x-auto rounded-2xl border border-slate-200/80">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-50/90 border-b border-slate-200 text-[11px]">
+                {/* Row 1: TL Group Headers */}
+                <tr className="border-b border-slate-200/80">
+                  <th
+                    rowSpan={2}
+                    className="py-3 px-4 font-bold text-slate-700 uppercase tracking-wider sticky left-0 bg-slate-50 z-10 border-r border-slate-200 whitespace-nowrap"
+                  >
+                    Ageing
+                  </th>
+                  {(data?.ageingMatrix.tlGroups || []).map((tl) => (
+                    <th
+                      key={tl.tlId}
+                      colSpan={tl.teamMembers.length}
+                      className="py-2 px-3 text-center font-bold text-purple-800 bg-purple-50/60 border-r border-slate-200 whitespace-nowrap"
+                    >
+                      TL: {tl.tlName}
+                    </th>
+                  ))}
+                  <th
+                    rowSpan={2}
+                    className="py-3 px-4 text-right font-bold text-slate-900 uppercase tracking-wider bg-slate-100/80 whitespace-nowrap"
+                  >
+                    Total Counts
+                  </th>
+                </tr>
+                {/* Row 2: TM Sub-Columns */}
+                <tr>
+                  {(data?.ageingMatrix.tlGroups || []).flatMap((tl) =>
+                    tl.teamMembers.map((tm) => (
+                      <th
+                        key={tm.cellKey}
+                        className="py-2 px-3 text-center font-semibold text-slate-600 border-r border-slate-200/70 whitespace-nowrap"
+                      >
+                        {tm.tmName}
+                      </th>
+                    ))
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {(data?.ageingMatrix.rows || []).map((row) => (
+                  <tr key={row.bucketKey} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 px-4 font-semibold text-slate-800 sticky left-0 bg-white z-10 border-r border-slate-200 whitespace-nowrap">
+                      {row.label}
+                    </td>
+                    {(data?.ageingMatrix.tlGroups || []).flatMap((tl) =>
+                      tl.teamMembers.map((tm) => {
+                        const count = row.cells[tm.cellKey] || 0;
+                        return (
+                          <td
+                            key={`${row.bucketKey}-${tm.cellKey}`}
+                            className="py-2.5 px-3 text-center border-r border-slate-100 tabular-nums"
+                          >
+                            {count > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openDrillDown(
+                                    `${tm.tmName} • ${row.label}`,
+                                    `TL: ${tl.tlName} | Ageing: ${row.label} (${row.severity})`,
+                                    (r) =>
+                                      ageingScopedPredicate(r) &&
+                                      r.ageingBucketKey === row.bucketKey &&
+                                      r.tlId === tl.tlId &&
+                                      r.tmId === tm.tmId
+                                  )
+                                }
+                                className="inline-flex items-center justify-center min-w-[28px] h-6 px-2 rounded-lg bg-sky-50 hover:bg-sky-600 text-sky-800 hover:text-white font-bold transition-colors cursor-pointer"
+                              >
+                                {count}
+                              </button>
+                            ) : (
+                              <span className="text-slate-300">0</span>
+                            )}
+                          </td>
+                        );
+                      })
+                    )}
+                    <td className="py-2.5 px-4 text-right font-bold bg-slate-50/60 tabular-nums">
+                      {row.rowTotal > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openDrillDown(
+                              `Total • ${row.label}`,
+                              `All ${teamType} cases aged ${row.label}`,
+                              (r) => ageingScopedPredicate(r) && r.ageingBucketKey === row.bucketKey
+                            )
+                          }
+                          className="inline-flex items-center justify-center min-w-[32px] h-6 px-2 rounded-lg bg-slate-900 text-white hover:bg-slate-700 font-bold cursor-pointer"
+                        >
+                          {row.rowTotal}
+                        </button>
+                      ) : (
+                        <span className="text-slate-400">0</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+
+                {/* Bottom Grand Total Row */}
+                <tr className="bg-slate-100/90 font-bold border-t-2 border-slate-200">
+                  <td className="py-3 px-4 text-slate-900 sticky left-0 bg-slate-100 z-10 border-r border-slate-200 whitespace-nowrap">
+                    Grand Total
+                  </td>
+                  {(data?.ageingMatrix.tlGroups || []).flatMap((tl) =>
+                    tl.teamMembers.map((tm) => {
+                      const colTot = data?.ageingMatrix.columnTotals[tm.cellKey] || 0;
+                      return (
+                        <td
+                          key={`total-${tm.cellKey}`}
+                          className="py-3 px-3 text-center border-r border-slate-200/70 tabular-nums"
+                        >
+                          {colTot > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openDrillDown(
+                                  `${tm.tmName} — All Ageing Buckets`,
+                                  `TL: ${tl.tlName} | All ${teamType} cases`,
+                                  (r) =>
+                                    ageingScopedPredicate(r) &&
+                                    r.tlId === tl.tlId &&
+                                    r.tmId === tm.tmId
+                                )
+                              }
+                              className="text-slate-900 hover:text-sky-700 underline cursor-pointer"
+                            >
+                              {colTot}
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">0</span>
+                          )}
+                        </td>
+                      );
+                    })
+                  )}
+                  <td className="py-3 px-4 text-right tabular-nums text-slate-900">
+                    {data?.ageingMatrix.grandTotal ?? 0}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* =========================================================================
+          SECTION 5: ALL-OVER PENDING CASES SCHEME-WISE (STAGE-BASED RULES)
+         ========================================================================= */}
+      <div className="rounded-3xl bg-white/85 backdrop-blur-xl p-6 border border-slate-200/80 shadow-xs space-y-5">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            All-Over Pending Cases — Scheme-Wise ({teamType})
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Exact stage-based Pending vs. Completed classification • Click any Completed or Pending count to inspect records
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Scheme Table (7 cols) */}
+          <div className="lg:col-span-7 overflow-x-auto rounded-2xl border border-slate-200/80 max-h-[380px]">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead className="sticky top-0 bg-slate-50/95 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="py-3 px-4">Scheme Name</th>
+                  <th className="py-3 px-4 text-right">Completed</th>
+                  <th className="py-3 px-4 text-right">Pending Cases</th>
+                  <th className="py-3 px-4 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 bg-white">
+                {(data?.schemeSummary || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-10 text-center text-slate-400">
+                      No schemes found for {teamType}.
+                    </td>
+                  </tr>
+                ) : (
+                  (data?.schemeSummary || []).map((row) => (
+                    <tr key={row.schemeName} className="hover:bg-slate-50/80">
+                      <td className="py-2.5 px-4 font-semibold text-slate-800">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openDrillDown(
+                              `${row.schemeName} — All Cases`,
+                              `${teamType} • ${row.totalCount} total cases`,
+                              (r) => r.serviceName === row.schemeName
+                            )
+                          }
+                          className="text-left hover:text-sky-700 hover:underline cursor-pointer"
+                        >
+                          {row.schemeName}
+                        </button>
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums">
+                        {row.completedCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDrillDown(
+                                `${row.schemeName} — Completed Cases`,
+                                `${teamType} • Stage-classified as Completed`,
+                                (r) => r.serviceName === row.schemeName && !r.isPending
+                              )
+                            }
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white font-bold transition-colors cursor-pointer"
+                          >
+                            {row.completedCount}
+                          </button>
+                        ) : (
+                          <span className="text-slate-300">0</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums">
+                        {row.pendingCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openDrillDown(
+                                `${row.schemeName} — Pending Cases`,
+                                `${teamType} • Stage-classified as Pending`,
+                                (r) => r.serviceName === row.schemeName && r.isPending
+                              )
+                            }
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white font-bold transition-colors cursor-pointer"
+                          >
+                            {row.pendingCount}
+                          </button>
+                        ) : (
+                          <span className="text-slate-300">0</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-bold text-slate-700 tabular-nums">
+                        {row.totalCount}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Stacked Bar Comparison Chart (5 cols) */}
+          <div className="lg:col-span-5 h-[360px] rounded-2xl border border-slate-200/80 bg-slate-50/40 p-3">
+            {schemeChartData.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                No chart data available.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={schemeChartData}
+                  layout="vertical"
+                  margin={{ top: 8, right: 16, left: 8, bottom: 8 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
+                  <XAxis type="number" tick={{ fontSize: 10, fill: "#64748B" }} allowDecimals={false} />
+                  <YAxis
+                    type="category"
+                    dataKey="shortName"
+                    width={120}
+                    tick={{ fontSize: 10, fill: "#475569" }}
+                  />
+                  <Tooltip
+                    contentStyle={{ borderRadius: 12, borderColor: "#E2E8F0", fontSize: 12 }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 11 }} />
+                  <Bar
+                    dataKey="Completed"
+                    stackId="a"
+                    fill="#10B981"
+                    cursor="pointer"
+                    onClick={(entry) => {
+                      const row = (entry as unknown as { payload?: { schemeName?: string } })
+                        ?.payload;
+                      if (row?.schemeName) {
+                        openDrillDown(
+                          `${row.schemeName} — Completed Cases`,
+                          `${teamType} • Stage-classified as Completed`,
+                          (r) => r.serviceName === row.schemeName && !r.isPending
+                        );
+                      }
+                    }}
+                  />
+                  <Bar
+                    dataKey="Pending"
+                    stackId="a"
+                    fill="#F43F5E"
+                    radius={[0, 6, 6, 0]}
+                    cursor="pointer"
+                    onClick={(entry) => {
+                      const row = (entry as unknown as { payload?: { schemeName?: string } })
+                        ?.payload;
+                      if (row?.schemeName) {
+                        openDrillDown(
+                          `${row.schemeName} — Pending Cases`,
+                          `${teamType} • Stage-classified as Pending`,
+                          (r) => r.serviceName === row.schemeName && r.isPending
+                        );
+                      }
+                    }}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Universal Clickable Case Records Drill-Down Modal */}
+      <OperationsCaseDrillDownModal
+        open={drillModal.open}
+        onOpenChange={(open) => setDrillModal((prev) => ({ ...prev, open }))}
+        title={drillModal.title}
+        subtitle={drillModal.subtitle}
+        records={drillModal.records}
+      />
+    </div>
+  );
+}
