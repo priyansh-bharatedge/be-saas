@@ -259,6 +259,7 @@ export interface OperationsActivityPayload {
     grandTotal: number;
   };
   schemeSummary: Array<{
+    schemeKey: string;
     schemeName: string;
     completedCount: number;
     pendingCount: number;

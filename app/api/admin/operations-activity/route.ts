@@ -382,18 +382,40 @@ export async function GET(req: NextRequest) {
 
     const grandTotal = matrixRows.reduce((acc, row) => acc + row.rowTotal, 0);
 
-    // 6. Section 5: All-Over Pending Cases Scheme-Wise (Pending vs Completed by exact Team Type rules)
+    // 6. Section 5: All-Over Pending Cases Scheme-Wise (Case-insensitive grouping + exact Stage rules)
     const schemeMap = new Map<
       string,
-      { schemeName: string; completedCount: number; pendingCount: number; totalCount: number }
+      {
+        schemeKey: string;
+        schemeName: string;
+        completedCount: number;
+        pendingCount: number;
+        totalCount: number;
+      }
     >();
 
     for (const r of filteredRecords) {
-      const key = r.serviceName.trim() || "Unassigned Scheme";
-      let entry = schemeMap.get(key);
+      const rawName = r.serviceName.trim().replace(/\s+/g, " ") || "Unassigned Scheme";
+      const schemeKey = rawName.toUpperCase();
+      let entry = schemeMap.get(schemeKey);
       if (!entry) {
-        entry = { schemeName: key, completedCount: 0, pendingCount: 0, totalCount: 0 };
-        schemeMap.set(key, entry);
+        entry = {
+          schemeKey,
+          schemeName: rawName,
+          completedCount: 0,
+          pendingCount: 0,
+          totalCount: 0,
+        };
+        schemeMap.set(schemeKey, entry);
+      } else if (rawName === rawName.toUpperCase() && entry.schemeName !== rawName) {
+        // Prefer canonical uppercase label (e.g., "CGSS" over "cgss")
+        entry.schemeName = rawName;
+      } else if (
+        entry.schemeName === entry.schemeName.toLowerCase() &&
+        rawName !== rawName.toLowerCase()
+      ) {
+        // Prefer title/mixed case over all-lowercase
+        entry.schemeName = rawName;
       }
       if (r.isPending) {
         entry.pendingCount++;

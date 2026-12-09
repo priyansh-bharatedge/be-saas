@@ -8,6 +8,7 @@ import {
   Loader2,
   RotateCcw,
   Search,
+  ShieldCheck,
   UserCheck,
   Users,
   X,
@@ -17,7 +18,10 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -77,6 +81,13 @@ const AGEING_SEVERITY_STYLES: Record<
     bar: "#7C3AED",
   },
 };
+
+const STAGE_DONUT_PENDING_COLORS = ["#F59E0B", "#FB923C", "#F97316", "#D97706", "#EA580C"];
+const STAGE_DONUT_ACTIVE_COLORS = ["#10B981", "#14B8A6", "#0EA5E9", "#059669", "#0D9488", "#0284C7"];
+
+function normalizeSchemeKey(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toUpperCase();
+}
 
 export function OperationsActivityPanel() {
   const [teamType, setTeamType] = useState<OperationsTeamType>("Incorporation");
@@ -175,24 +186,49 @@ export function OperationsActivityPanel() {
     return true;
   };
 
-  const stageChartData = useMemo(
-    () =>
-      (data?.stageCounts || []).filter((s) => s.count > 0).map((s) => ({
-        name: s.stage,
-        shortName: s.stage.length > 22 ? `${s.stage.slice(0, 20)}...` : s.stage,
-        count: s.count,
-        isPendingStage: s.isPendingStage,
-      })),
-    [data?.stageCounts]
-  );
+  const stageChartData = useMemo(() => {
+    let pendingIdx = 0;
+    let activeIdx = 0;
+    return (data?.stageCounts || [])
+      .filter((s) => s.count > 0)
+      .map((s) => {
+        const fill = s.isPendingStage
+          ? STAGE_DONUT_PENDING_COLORS[pendingIdx++ % STAGE_DONUT_PENDING_COLORS.length]
+          : STAGE_DONUT_ACTIVE_COLORS[activeIdx++ % STAGE_DONUT_ACTIVE_COLORS.length];
+        return {
+          name: s.stage,
+          count: s.count,
+          isPendingStage: s.isPendingStage,
+          fill,
+        };
+      });
+  }, [data?.stageCounts]);
+
+  const stageSummaryMetrics = useMemo(() => {
+    const all = data?.stageCounts || [];
+    const total = all.reduce((sum, s) => sum + s.count, 0);
+    const pending = all.filter((s) => s.isPendingStage).reduce((sum, s) => sum + s.count, 0);
+    const pendingPct = total > 0 ? Math.round((pending / total) * 100) : 0;
+    const activePct = total > 0 ? 100 - pendingPct : 0;
+    return { total, pending, pendingPct, activePct };
+  }, [data?.stageCounts]);
+
+  const ageingSummaryMetrics = useMemo(() => {
+    const buckets = data?.ageingBuckets || [];
+    const total = buckets.reduce((sum, b) => sum + b.count, 0);
+    const optimalCount = buckets.find((b) => b.key === "0_31")?.count ?? 0;
+    const optimalPct = total > 0 ? Math.round((optimalCount / total) * 100) : 100;
+    return { total, optimalCount, optimalPct };
+  }, [data?.ageingBuckets]);
 
   const schemeChartData = useMemo(
     () =>
       (data?.schemeSummary || []).slice(0, 12).map((s) => ({
+        schemeKey: s.schemeKey,
         schemeName: s.schemeName,
-        shortName: s.schemeName.length > 20 ? `${s.schemeName.slice(0, 18)}...` : s.schemeName,
         Completed: s.completedCount,
         Pending: s.pendingCount,
+        Total: s.totalCount,
       })),
     [data?.schemeSummary]
   );
@@ -455,106 +491,180 @@ export function OperationsActivityPanel() {
           </div>
         </div>
 
-        {/* Dynamic Stage Cards Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-          {(data?.stageCounts || []).map((st) => (
-            <button
-              key={st.stage}
-              type="button"
-              onClick={() =>
-                openDrillDown(
-                  `${teamType} — ${st.stage}`,
-                  `${st.count} matching records in stage "${st.stage}"`,
-                  (r) =>
-                    stageScopedPredicate(r) &&
-                    r.operationStage.toLowerCase() === st.stage.toLowerCase()
-                )
-              }
-              className={cn(
-                "text-left rounded-2xl border p-3.5 transition-all cursor-pointer hover:shadow-sm",
-                st.count > 0
-                  ? st.isPendingStage
-                    ? "bg-amber-50/50 border-amber-200/80 hover:border-amber-400"
-                    : "bg-slate-50/70 border-slate-200/80 hover:border-slate-400"
-                  : "bg-white border-slate-100 hover:border-slate-300 opacity-75"
-              )}
-            >
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <span
+        {/* 2-Column Layout: 70% Compact Stage Cards | 30% Executive Stage Donut */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Left: Compact Stage Cards (8 cols) */}
+          <div className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+            {(data?.stageCounts || []).map((st) => {
+              const pct =
+                stageSummaryMetrics.total > 0
+                  ? Math.round((st.count / stageSummaryMetrics.total) * 100)
+                  : 0;
+              return (
+                <button
+                  key={st.stage}
+                  type="button"
+                  onClick={() =>
+                    openDrillDown(
+                      `${teamType} — ${st.stage}`,
+                      `${st.count} matching records in stage "${st.stage}"`,
+                      (r) =>
+                        stageScopedPredicate(r) &&
+                        r.operationStage.toLowerCase() === st.stage.toLowerCase()
+                    )
+                  }
                   className={cn(
-                    "text-[10px] font-bold px-2 py-0.5 rounded-full",
-                    st.isPendingStage
-                      ? "bg-amber-100 text-amber-800"
-                      : "bg-emerald-100 text-emerald-700"
+                    "text-left rounded-2xl border p-3 transition-all cursor-pointer hover:shadow-sm flex flex-col justify-between",
+                    st.count > 0
+                      ? st.isPendingStage
+                        ? "bg-amber-50/50 border-amber-200/80 hover:border-amber-400"
+                        : "bg-slate-50/70 border-slate-200/80 hover:border-slate-400"
+                      : "bg-white border-slate-100 hover:border-slate-300 opacity-75"
                   )}
                 >
-                  {st.isPendingStage ? "Pending" : "Completed / Other"}
-                </span>
-              </div>
-              <div className="text-2xl font-black tabular-nums text-slate-900">
-                {st.count}
-              </div>
-              <div
-                className="text-[11px] font-semibold text-slate-700 mt-1 line-clamp-2 min-h-[2rem]"
-                title={st.stage}
-              >
-                {st.stage}
-              </div>
-            </button>
-          ))}
-        </div>
-
-        {/* Interactive Bar Chart */}
-        {stageChartData.length > 0 && (
-          <div className="h-64 w-full pt-2">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={stageChartData} margin={{ top: 8, right: 16, left: 0, bottom: 20 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis
-                  dataKey="shortName"
-                  tick={{ fontSize: 10, fill: "#475569" }}
-                  interval={0}
-                  angle={-15}
-                  textAnchor="end"
-                  height={48}
-                />
-                <YAxis tick={{ fontSize: 10, fill: "#64748B" }} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: 12,
-                    borderColor: "#E2E8F0",
-                    fontSize: 12,
-                  }}
-                />
-                <Bar
-                  dataKey="count"
-                  name="Cases"
-                  radius={[6, 6, 0, 0]}
-                  cursor="pointer"
-                  onClick={(entry) => {
-                    const row = (entry as unknown as { payload?: { name?: string } })?.payload;
-                    if (row?.name) {
-                      openDrillDown(
-                        `${teamType} — ${row.name}`,
-                        `Cases in stage "${row.name}"`,
-                        (r) =>
-                          stageScopedPredicate(r) &&
-                          r.operationStage.toLowerCase() === String(row.name).toLowerCase()
-                      );
-                    }
-                  }}
-                >
-                  {stageChartData.map((entry, idx) => (
-                    <Cell
-                      key={`stage-bar-${idx}`}
-                      fill={entry.isPendingStage ? "#F59E0B" : "#10B981"}
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span
+                        className={cn(
+                          "text-[10px] font-bold px-2 py-0.5 rounded-full",
+                          st.isPendingStage
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-emerald-100 text-emerald-700"
+                        )}
+                      >
+                        {st.isPendingStage ? "Pending" : "Completed / Other"}
+                      </span>
+                      {st.count > 0 && (
+                        <span className="text-[10px] font-bold text-slate-400 tabular-nums">
+                          {pct}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xl font-black tabular-nums text-slate-900">
+                      {st.count}
+                    </div>
+                    <div
+                      className="text-[11px] font-semibold text-slate-700 mt-0.5 line-clamp-2 min-h-[2rem]"
+                      title={st.stage}
+                    >
+                      {st.stage}
+                    </div>
+                  </div>
+                  {st.count > 0 && (
+                    <div className="w-full h-1 rounded-full bg-slate-200/70 overflow-hidden mt-2">
+                      <div
+                        className={cn(
+                          "h-full rounded-full transition-all",
+                          st.isPendingStage ? "bg-amber-500" : "bg-emerald-500"
+                        )}
+                        style={{ width: `${Math.max(8, pct)}%` }}
+                      />
+                    </div>
+                  )}
+                </button>
+              );
+            })}
           </div>
-        )}
+
+          {/* Right: Executive Stage Donut (4 cols) */}
+          <div className="lg:col-span-4 rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4 flex flex-col justify-between min-h-[300px]">
+            <div className="flex items-center justify-between border-b border-slate-200/60 pb-2.5">
+              <span className="text-xs font-bold text-slate-800">Stage Distribution</span>
+              <span className="text-[10px] font-semibold text-slate-500">
+                {stageSummaryMetrics.pendingPct}% Pending • {stageSummaryMetrics.activePct}% Active
+              </span>
+            </div>
+
+            {stageChartData.length === 0 ? (
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-400 py-12">
+                No cases match current filters.
+              </div>
+            ) : (
+              <>
+                <div className="relative h-56 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={stageChartData}
+                        dataKey="count"
+                        nameKey="name"
+                        cx="50%"
+                        cy="50%"
+                        innerRadius={58}
+                        outerRadius={84}
+                        cornerRadius={6}
+                        paddingAngle={3}
+                        stroke="none"
+                        cursor="pointer"
+                        onClick={(entry) => {
+                          if (entry?.name) {
+                            openDrillDown(
+                              `${teamType} — ${entry.name}`,
+                              `Cases in stage "${entry.name}"`,
+                              (r) =>
+                                stageScopedPredicate(r) &&
+                                r.operationStage.toLowerCase() === String(entry.name).toLowerCase()
+                            );
+                          }
+                        }}
+                      >
+                        {stageChartData.map((entry, idx) => (
+                          <Cell key={`donut-${idx}`} fill={entry.fill} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        contentStyle={{
+                          borderRadius: 12,
+                          borderColor: "#E2E8F0",
+                          backgroundColor: "rgba(255,255,255,0.96)",
+                          backdropFilter: "blur(8px)",
+                          fontSize: 12,
+                          boxShadow: "0 10px 25px rgba(15,23,42,0.08)",
+                        }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                  {/* Center Callout */}
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                    <span className="text-2xl font-black text-slate-900 tabular-nums leading-none">
+                      {stageSummaryMetrics.total}
+                    </span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mt-1">
+                      Total Cases
+                    </span>
+                  </div>
+                </div>
+
+                {/* Compact Legend Pills */}
+                <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-200/60">
+                  {stageChartData.map((entry) => (
+                    <button
+                      key={entry.name}
+                      type="button"
+                      onClick={() =>
+                        openDrillDown(
+                          `${teamType} — ${entry.name}`,
+                          `Cases in stage "${entry.name}"`,
+                          (r) =>
+                            stageScopedPredicate(r) &&
+                            r.operationStage.toLowerCase() === entry.name.toLowerCase()
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-white border border-slate-200/80 hover:border-slate-400 text-[10px] font-semibold text-slate-700 cursor-pointer"
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: entry.fill }}
+                      />
+                      <span className="truncate max-w-[130px]">{entry.name}</span>
+                      <span className="font-bold text-slate-900 tabular-nums">{entry.count}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       </div>
 
       {/* =========================================================================
@@ -641,43 +751,54 @@ export function OperationsActivityPanel() {
           })}
         </div>
 
-        <div className="h-52 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart
-              data={data?.ageingBuckets || []}
-              margin={{ top: 8, right: 16, left: 0, bottom: 8 }}
-            >
-              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#475569" }} />
-              <YAxis tick={{ fontSize: 10, fill: "#64748B" }} allowDecimals={false} />
-              <Tooltip
-                contentStyle={{ borderRadius: 12, borderColor: "#E2E8F0", fontSize: 12 }}
-              />
-              <Bar
-                dataKey="count"
-                name="Files"
-                radius={[6, 6, 0, 0]}
-                cursor="pointer"
-                onClick={(entry) => {
-                  const row = (entry as unknown as {
-                    payload?: { key?: string; label?: string; severity?: string };
-                  })?.payload;
-                  if (row?.key) {
-                    openDrillDown(
-                      `Ageing: ${row.label} (${row.severity})`,
-                      `${teamType} files aged ${row.label}`,
-                      (r) => ageingScopedPredicate(r) && r.ageingBucketKey === row.key
-                    );
-                  }
-                }}
-              >
-                {(data?.ageingBuckets || []).map((b) => {
+        {/* Sleek Horizontal Segmented Ageing Strip + Compact SLA Health Pill */}
+        <div className="rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                {ageingSummaryMetrics.optimalPct}% Optimal (0–31d)
+              </span>
+              <span className="text-xs font-semibold text-slate-500">
+                {ageingSummaryMetrics.total} Total Files Evaluated
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Click any segment below to inspect matching files
+            </span>
+          </div>
+
+          <div className="w-full h-3.5 rounded-full bg-slate-200/70 p-0.5 flex items-center gap-0.5 overflow-hidden">
+            {ageingSummaryMetrics.total === 0 ? (
+              <div className="w-full h-full rounded-full bg-slate-200" />
+            ) : (
+              (data?.ageingBuckets || [])
+                .filter((b) => b.count > 0)
+                .map((b) => {
                   const st = AGEING_SEVERITY_STYLES[b.severity] || AGEING_SEVERITY_STYLES.Optimal;
-                  return <Cell key={b.key} fill={st.bar} />;
-                })}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+                  const widthPct = (b.count / ageingSummaryMetrics.total) * 100;
+                  return (
+                    <button
+                      key={`seg-${b.key}`}
+                      type="button"
+                      onClick={() =>
+                        openDrillDown(
+                          `Ageing: ${b.label} (${b.severity})`,
+                          `${teamType} files aged ${b.label}`,
+                          (r) => ageingScopedPredicate(r) && r.ageingBucketKey === b.key
+                        )
+                      }
+                      title={`${b.label} (${b.severity}): ${b.count} files (${Math.round(widthPct)}%)`}
+                      className="h-full rounded-full transition-all hover:opacity-85 cursor-pointer"
+                      style={{
+                        width: `${Math.max(widthPct, 2)}%`,
+                        backgroundColor: st.bar,
+                      }}
+                    />
+                  );
+                })
+            )}
+          </div>
         </div>
       </div>
 
@@ -991,7 +1112,7 @@ export function OperationsActivityPanel() {
                   </tr>
                 ) : (
                   (data?.schemeSummary || []).map((row) => (
-                    <tr key={row.schemeName} className="hover:bg-slate-50/80">
+                    <tr key={row.schemeKey} className="hover:bg-slate-50/80">
                       <td className="py-2.5 px-4 font-semibold text-slate-800">
                         <button
                           type="button"
@@ -999,7 +1120,7 @@ export function OperationsActivityPanel() {
                             openDrillDown(
                               `${row.schemeName} — All Cases`,
                               `${teamType} • ${row.totalCount} total cases`,
-                              (r) => r.serviceName === row.schemeName
+                              (r) => normalizeSchemeKey(r.serviceName) === row.schemeKey
                             )
                           }
                           className="text-left hover:text-sky-700 hover:underline cursor-pointer"
@@ -1015,7 +1136,8 @@ export function OperationsActivityPanel() {
                               openDrillDown(
                                 `${row.schemeName} — Completed Cases`,
                                 `${teamType} • Stage-classified as Completed`,
-                                (r) => r.serviceName === row.schemeName && !r.isPending
+                                (r) =>
+                                  normalizeSchemeKey(r.serviceName) === row.schemeKey && !r.isPending
                               )
                             }
                             className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white font-bold transition-colors cursor-pointer"
@@ -1034,7 +1156,8 @@ export function OperationsActivityPanel() {
                               openDrillDown(
                                 `${row.schemeName} — Pending Cases`,
                                 `${teamType} • Stage-classified as Pending`,
-                                (r) => r.serviceName === row.schemeName && r.isPending
+                                (r) =>
+                                  normalizeSchemeKey(r.serviceName) === row.schemeKey && r.isPending
                               )
                             }
                             className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white font-bold transition-colors cursor-pointer"
@@ -1055,8 +1178,8 @@ export function OperationsActivityPanel() {
             </table>
           </div>
 
-          {/* Stacked Bar Comparison Chart (5 cols) */}
-          <div className="lg:col-span-5 h-[360px] rounded-2xl border border-slate-200/80 bg-slate-50/40 p-3">
+          {/* Slim Pill Stacked Bar Chart (5 cols) */}
+          <div className="lg:col-span-5 h-[380px] rounded-2xl border border-slate-200/80 bg-slate-50/40 p-3">
             {schemeChartData.length === 0 ? (
               <div className="h-full flex items-center justify-center text-xs text-slate-400">
                 No chart data available.
@@ -1066,33 +1189,54 @@ export function OperationsActivityPanel() {
                 <BarChart
                   data={schemeChartData}
                   layout="vertical"
-                  margin={{ top: 8, right: 16, left: 8, bottom: 8 }}
+                  barSize={12}
+                  margin={{ top: 8, right: 28, left: 8, bottom: 8 }}
                 >
+                  <defs>
+                    <linearGradient id="schemeCompletedGrad" x1="0" y1="0" x2="1" y2="0">
+                      <stop offset="0%" stopColor="#34D399" />
+                      <stop offset="100%" stopColor="#059669" />
+                    </linearGradient>
+                    <linearGradient id="schemePendingGrad" x1="0" y1="0" x2="1" y2="0">
+                      <stop offset="0%" stopColor="#FB7185" />
+                      <stop offset="100%" stopColor="#E11D48" />
+                    </linearGradient>
+                  </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
                   <XAxis type="number" tick={{ fontSize: 10, fill: "#64748B" }} allowDecimals={false} />
                   <YAxis
                     type="category"
-                    dataKey="shortName"
-                    width={120}
-                    tick={{ fontSize: 10, fill: "#475569" }}
+                    dataKey="schemeName"
+                    width={160}
+                    tick={{ fontSize: 10, fill: "#334155", fontWeight: 500 }}
                   />
                   <Tooltip
-                    contentStyle={{ borderRadius: 12, borderColor: "#E2E8F0", fontSize: 12 }}
+                    contentStyle={{
+                      borderRadius: 12,
+                      borderColor: "#E2E8F0",
+                      backgroundColor: "rgba(255,255,255,0.96)",
+                      backdropFilter: "blur(8px)",
+                      fontSize: 12,
+                      boxShadow: "0 10px 25px rgba(15,23,42,0.08)",
+                    }}
                   />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
                   <Bar
                     dataKey="Completed"
                     stackId="a"
-                    fill="#10B981"
+                    fill="url(#schemeCompletedGrad)"
+                    radius={[6, 0, 0, 6]}
                     cursor="pointer"
                     onClick={(entry) => {
-                      const row = (entry as unknown as { payload?: { schemeName?: string } })
-                        ?.payload;
-                      if (row?.schemeName) {
+                      const row = (entry as unknown as {
+                        payload?: { schemeKey?: string; schemeName?: string };
+                      })?.payload;
+                      if (row?.schemeKey) {
                         openDrillDown(
                           `${row.schemeName} — Completed Cases`,
                           `${teamType} • Stage-classified as Completed`,
-                          (r) => r.serviceName === row.schemeName && !r.isPending
+                          (r) =>
+                            normalizeSchemeKey(r.serviceName) === row.schemeKey && !r.isPending
                         );
                       }
                     }}
@@ -1100,21 +1244,29 @@ export function OperationsActivityPanel() {
                   <Bar
                     dataKey="Pending"
                     stackId="a"
-                    fill="#F43F5E"
+                    fill="url(#schemePendingGrad)"
                     radius={[0, 6, 6, 0]}
                     cursor="pointer"
                     onClick={(entry) => {
-                      const row = (entry as unknown as { payload?: { schemeName?: string } })
-                        ?.payload;
-                      if (row?.schemeName) {
+                      const row = (entry as unknown as {
+                        payload?: { schemeKey?: string; schemeName?: string };
+                      })?.payload;
+                      if (row?.schemeKey) {
                         openDrillDown(
                           `${row.schemeName} — Pending Cases`,
                           `${teamType} • Stage-classified as Pending`,
-                          (r) => r.serviceName === row.schemeName && r.isPending
+                          (r) =>
+                            normalizeSchemeKey(r.serviceName) === row.schemeKey && r.isPending
                         );
                       }
                     }}
-                  />
+                  >
+                    <LabelList
+                      dataKey="Total"
+                      position="right"
+                      style={{ fontSize: 10, fontWeight: 700, fill: "#334155" }}
+                    />
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             )}
