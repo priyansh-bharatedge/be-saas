@@ -234,7 +234,10 @@ export function getDefaultModulePermission(
         canApprove: false,
         canImport: false,
         canExport: false,
-        dataScope: PermissionDataScope.OWN,
+        dataScope:
+          dashDef?.moduleKey === "super_admin_command"
+            ? PermissionDataScope.ALL
+            : PermissionDataScope.OWN,
       };
     }
     if (

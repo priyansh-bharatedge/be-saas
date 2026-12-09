@@ -513,19 +513,19 @@ export interface ExecutiveScopeFilters {
 
 /**
  * Resolves the employee ID scope for Executive Command (/admin) queries.
- * Returns `null` when full enterprise visibility (`ALL` or `SUPER_ADMIN`) applies,
- * or a non-empty array of scoped employee IDs for `DEPARTMENT`, `TEAM`, or `OWN`.
+ * Returns `null` when full enterprise visibility (`ALL`, `OWN` legacy default, or `SUPER_ADMIN`) applies,
+ * or a non-empty array of scoped employee IDs when explicitly restricted to `DEPARTMENT` or `TEAM`.
  */
 export async function resolveExecutiveScopeEmployeeIds(
   user: AuthUser,
   dataScope: PermissionDataScope
 ): Promise<string[] | null> {
-  if (isSuperAdminUser(user) || dataScope === PermissionDataScope.ALL) {
+  if (
+    isSuperAdminUser(user) ||
+    dataScope === PermissionDataScope.ALL ||
+    dataScope === PermissionDataScope.OWN
+  ) {
     return null;
-  }
-
-  if (dataScope === PermissionDataScope.OWN) {
-    return [user.id];
   }
 
   const orConditions: Prisma.EmployeeWhereInput[] = [
