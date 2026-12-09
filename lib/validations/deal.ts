@@ -364,6 +364,10 @@ export interface SerializedDeal {
   documents: SerializedDealDocument[];
   internalOperations?: SerializedLinkedOperation[];
 
+  teamType?: string | null;
+  quotationNumber?: string | null;
+  paymentModeSummary?: string | null;
+
   createdAt: string;
   updatedAt: string;
 }
@@ -407,4 +411,75 @@ export interface DealMasterData {
     department: string;
     systemRole: string;
   }[];
+}
+
+export const DEAL_TABLE_COLUMNS = [
+  { key: "dealNumber", label: "Deal Number", defaultVisible: true },
+  { key: "bookingDate", label: "Booking Date", defaultVisible: true },
+  { key: "clientCompany", label: "Client & Company", defaultVisible: true },
+  { key: "bdmPartner", label: "BDM & Partner", defaultVisible: true },
+  { key: "totalValue", label: "Total Value", defaultVisible: true },
+  { key: "collectionsStatus", label: "Collections Status", defaultVisible: true },
+  { key: "stage", label: "Stage", defaultVisible: true },
+  { key: "accountsStatus", label: "Accounts Status", defaultVisible: true },
+  { key: "exclGstAmount", label: "Excl. GST Amount", defaultVisible: false },
+  { key: "gstAmount", label: "GST Amount (18%)", defaultVisible: false },
+  { key: "outsourceCost", label: "Outsource Cost", defaultVisible: false },
+  { key: "netMargin", label: "Net Margin", defaultVisible: false },
+  { key: "contactPhone", label: "Contact Phone", defaultVisible: false },
+  { key: "contactEmail", label: "Contact Email", defaultVisible: false },
+  { key: "panNumber", label: "Company PAN", defaultVisible: false },
+  { key: "gstNumber", label: "GSTIN", defaultVisible: false },
+  { key: "teamType", label: "Team Type", defaultVisible: false },
+  { key: "servicesSummary", label: "Services Summary", defaultVisible: false },
+  { key: "paymentBankEntity", label: "Payment Mode / Bank Entity", defaultVisible: false },
+  { key: "quotationRef", label: "Quotation Ref #", defaultVisible: false },
+  { key: "createdUpdatedDate", label: "Created / Updated Date", defaultVisible: false },
+  { key: "actions", label: "Actions", defaultVisible: true },
+] as const;
+
+export type DealColumnKey = (typeof DEAL_TABLE_COLUMNS)[number]["key"];
+
+const VALID_DEAL_COLUMN_KEYS = new Set<string>(DEAL_TABLE_COLUMNS.map((c) => c.key));
+
+export interface DealsViewConfig {
+  visibleColumns: DealColumnKey[];
+  columnOrder: DealColumnKey[];
+}
+
+export const DEFAULT_DEALS_VIEW_CONFIG: DealsViewConfig = {
+  visibleColumns: DEAL_TABLE_COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key),
+  columnOrder: DEAL_TABLE_COLUMNS.map((c) => c.key),
+};
+
+export const dealsViewConfigSchema = z.object({
+  visibleColumns: z.array(z.string()).min(1, "Select at least one column"),
+  columnOrder: z.array(z.string()).min(1),
+});
+
+export function normalizeDealsViewConfig(raw: unknown): DealsViewConfig {
+  if (!raw || typeof raw !== "object") return DEFAULT_DEALS_VIEW_CONFIG;
+  const obj = raw as { visibleColumns?: unknown; columnOrder?: unknown };
+  const rawOrder = Array.isArray(obj.columnOrder)
+    ? obj.columnOrder.filter(
+        (k): k is DealColumnKey => typeof k === "string" && VALID_DEAL_COLUMN_KEYS.has(k)
+      )
+    : [];
+  const dedupOrder = Array.from(new Set(rawOrder));
+  for (const col of DEAL_TABLE_COLUMNS) {
+    if (!dedupOrder.includes(col.key)) dedupOrder.push(col.key);
+  }
+
+  const rawVisible = Array.isArray(obj.visibleColumns)
+    ? obj.visibleColumns.filter(
+        (k): k is DealColumnKey => typeof k === "string" && VALID_DEAL_COLUMN_KEYS.has(k)
+      )
+    : DEFAULT_DEALS_VIEW_CONFIG.visibleColumns;
+  const visibleColumns = Array.from(new Set(rawVisible));
+
+  return {
+    visibleColumns:
+      visibleColumns.length > 0 ? visibleColumns : DEFAULT_DEALS_VIEW_CONFIG.visibleColumns,
+    columnOrder: dedupOrder,
+  };
 }

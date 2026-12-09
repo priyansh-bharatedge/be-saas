@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useEffect, useRef } from "react";
+import { useState, useTransition, useEffect, useRef, useMemo } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   Briefcase,
@@ -31,6 +31,10 @@ import {
   UploadCloud,
   Layers,
   ArrowUpDown,
+  SlidersHorizontal,
+  ArrowUp,
+  ArrowDown,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,6 +53,11 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
 import {
+  DEAL_TABLE_COLUMNS,
+  DealColumnKey,
+  DealsViewConfig,
+  DEFAULT_DEALS_VIEW_CONFIG,
+  normalizeDealsViewConfig,
   SerializedDeal,
   DealFormData,
   DealMasterData,
@@ -65,8 +74,13 @@ import {
   deleteDealAction,
   sendDealToAccountsAction,
   sendDealToOperationAction,
+  saveMyDealsViewConfigAction,
 } from "@/lib/actions/deals";
 import { DealStage, LegalStatus } from "@prisma/client";
+
+const DEAL_COLUMN_LABEL_MAP = Object.fromEntries(
+  DEAL_TABLE_COLUMNS.map((c) => [c.key, c.label])
+) as Record<DealColumnKey, string>;
 
 interface DealsViewProps {
   initialDeals: SerializedDeal[];
@@ -77,6 +91,8 @@ interface DealsViewProps {
   isLegalUser: boolean;
   isSalesUser?: boolean;
   canManageAll: boolean;
+  currentUserId?: string;
+  initialViewConfig?: DealsViewConfig | null;
 }
 
 export default function DealsView({
@@ -88,6 +104,8 @@ export default function DealsView({
   isLegalUser,
   isSalesUser = false,
   canManageAll,
+  currentUserId = "default",
+  initialViewConfig = null,
 }: DealsViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -146,6 +164,133 @@ export default function DealsView({
 
   // Quick Action Pending
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
+
+  // Per-User Manage View Column Customizer
+  const localStorageKey = `crm_deals_manage_view_${currentUserId}`;
+  const [viewConfig, setViewConfig] = useState<DealsViewConfig>(() =>
+    normalizeDealsViewConfig(initialViewConfig)
+  );
+  const [draftConfig, setDraftConfig] = useState<DealsViewConfig>(() =>
+    normalizeDealsViewConfig(initialViewConfig)
+  );
+  const [isManageViewOpen, setIsManageViewOpen] = useState(false);
+  const [isSavingView, setIsSavingView] = useState(false);
+  const manageViewRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      const hasCustomDbView =
+        JSON.stringify(normalizeDealsViewConfig(initialViewConfig)) !==
+        JSON.stringify(DEFAULT_DEALS_VIEW_CONFIG);
+      if (hasCustomDbView) {
+        localStorage.setItem(localStorageKey, JSON.stringify(initialViewConfig));
+        return;
+      }
+      const cached = localStorage.getItem(localStorageKey);
+      if (cached) {
+        const parsed = normalizeDealsViewConfig(JSON.parse(cached));
+        setViewConfig(parsed);
+        setDraftConfig(parsed);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [initialViewConfig, localStorageKey]);
+
+  useEffect(() => {
+    if (!isManageViewOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (manageViewRef.current && !manageViewRef.current.contains(e.target as Node)) {
+        setIsManageViewOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsManageViewOpen(false);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    window.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("keydown", handleEsc);
+    };
+  }, [isManageViewOpen]);
+
+  const activeColumns = useMemo(() => {
+    const visibleSet = new Set(viewConfig.visibleColumns);
+    return viewConfig.columnOrder.filter((k) => visibleSet.has(k));
+  }, [viewConfig]);
+
+  const toggleDraftColumn = (key: DealColumnKey) => {
+    setDraftConfig((prev) => {
+      const exists = prev.visibleColumns.includes(key);
+      if (exists && prev.visibleColumns.length <= 1) {
+        toast.error("At least one column must remain visible.");
+        return prev;
+      }
+      const visibleColumns = exists
+        ? prev.visibleColumns.filter((k) => k !== key)
+        : [...prev.visibleColumns, key];
+      return { ...prev, visibleColumns };
+    });
+  };
+
+  const moveDraftColumn = (key: DealColumnKey, direction: -1 | 1) => {
+    setDraftConfig((prev) => {
+      const idx = prev.columnOrder.indexOf(key);
+      if (idx === -1) return prev;
+      const target = idx + direction;
+      if (target < 0 || target >= prev.columnOrder.length) return prev;
+      const nextOrder = [...prev.columnOrder];
+      [nextOrder[idx], nextOrder[target]] = [nextOrder[target], nextOrder[idx]];
+      return { ...prev, columnOrder: nextOrder };
+    });
+  };
+
+  const handleSaveMyView = async () => {
+    setIsSavingView(true);
+    const normalized = normalizeDealsViewConfig(draftConfig);
+    try {
+      const res = await saveMyDealsViewConfigAction(normalized);
+      if (res.success && res.data) {
+        setViewConfig(res.data);
+        setDraftConfig(res.data);
+        try {
+          localStorage.setItem(localStorageKey, JSON.stringify(res.data));
+        } catch {
+          // ignore
+        }
+        toast.success("Your personal Deals table view has been saved.");
+        setIsManageViewOpen(false);
+      } else {
+        toast.error(res.error || "Failed to save view preference.");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save view preference.");
+    } finally {
+      setIsSavingView(false);
+    }
+  };
+
+  const handleResetDefaultView = async () => {
+    setIsSavingView(true);
+    try {
+      const res = await saveMyDealsViewConfigAction(null);
+      const resetCfg = res.success && res.data ? res.data : DEFAULT_DEALS_VIEW_CONFIG;
+      setViewConfig(resetCfg);
+      setDraftConfig(resetCfg);
+      try {
+        localStorage.removeItem(localStorageKey);
+      } catch {
+        // ignore
+      }
+      toast.success("Deals view reset to default columns.");
+      setIsManageViewOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to reset view.");
+    } finally {
+      setIsSavingView(false);
+    }
+  };
 
   // Check URL query param to open deal modal on conversion
   useEffect(() => {
@@ -919,7 +1064,7 @@ export default function DealsView({
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex items-center justify-end gap-2 flex-wrap">
                 {canBulkDeleteDeal && selectedDealIds.length > 0 && (
                   <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-50 border border-orange-200 text-xs text-[#F0944D] font-semibold">
                     <span>{selectedDealIds.length} selected</span>
@@ -932,6 +1077,136 @@ export default function DealsView({
                     </button>
                   </div>
                 )}
+
+                {/* Per-User Manage View Button & Column Customizer Popover */}
+                <div className="relative" ref={manageViewRef}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setDraftConfig(viewConfig);
+                      setIsManageViewOpen((prev) => !prev);
+                    }}
+                    className="h-8 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border-slate-200/80 shadow-2xs gap-1.5 shrink-0"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#588594]" />
+                    <span>Manage View</span>
+                    <span className="ml-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-600">
+                      {viewConfig.visibleColumns.length}/{DEAL_TABLE_COLUMNS.length}
+                    </span>
+                  </Button>
+
+                  {isManageViewOpen && (
+                    <div className="absolute right-0 mt-2 w-80 z-50 rounded-2xl border border-slate-200 bg-white/98 backdrop-blur-xl shadow-2xl p-4 space-y-3 text-xs">
+                      <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+                        <div>
+                          <h4 className="font-bold text-slate-900 text-xs">Customize Columns</h4>
+                          <p className="text-[10px] text-slate-500 mt-0.5">
+                            Saved strictly to your personal user view
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsManageViewOpen(false)}
+                          className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] pb-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftConfig((prev) => ({
+                              ...prev,
+                              visibleColumns: DEAL_TABLE_COLUMNS.map((c) => c.key),
+                            }))
+                          }
+                          className="font-semibold text-[#588594] hover:underline cursor-pointer"
+                        >
+                          Select All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleResetDefaultView}
+                          disabled={isSavingView}
+                          className="font-semibold text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                        >
+                          Reset Default
+                        </button>
+                      </div>
+
+                      <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
+                        {draftConfig.columnOrder.map((colKey, idx) => {
+                          const isChecked = draftConfig.visibleColumns.includes(colKey);
+                          return (
+                            <div
+                              key={colKey}
+                              className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 border border-transparent hover:border-slate-200/70"
+                            >
+                              <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => toggleDraftColumn(colKey)}
+                                  className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                                />
+                                <span className="font-medium text-slate-800 truncate">
+                                  {DEAL_COLUMN_LABEL_MAP[colKey] || colKey}
+                                </span>
+                              </label>
+
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={idx === 0}
+                                  onClick={() => moveDraftColumn(colKey, -1)}
+                                  title="Move column left / up"
+                                  className="p-1 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowUp className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={idx === draftConfig.columnOrder.length - 1}
+                                  onClick={() => moveDraftColumn(colKey, 1)}
+                                  title="Move column right / down"
+                                  className="p-1 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowDown className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setIsManageViewOpen(false)}
+                          className="h-8 text-xs"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isSavingView}
+                          onClick={handleSaveMyView}
+                          className="h-8 text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white gap-1.5"
+                        >
+                          {isSavingView && <Loader2 className="h-3 w-3 animate-spin" />}
+                          Save My View
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {canExportDeal && (
                   <BulkExportMenu
@@ -1010,38 +1285,55 @@ export default function DealsView({
                         />
                       </th>
                     )}
-                    <th className="px-4 py-3.5">Deal Number</th>
-                    <th className="px-4 py-3.5 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBookingSortOrder((prev) =>
-                            prev === null ? "desc" : prev === "desc" ? "asc" : null
-                          )
-                        }
-                        className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer uppercase tracking-wider font-semibold"
-                        title="Sort by Booking Date (IST)"
-                      >
-                        <span>Booking Date</span>
-                        <ArrowUpDown
-                          className={`h-3 w-3 ${bookingSortOrder ? "text-[#F0944D]" : "text-slate-400"
-                            }`}
-                        />
-                      </button>
-                    </th>
-                    <th className="px-4 py-3.5">Client & Company</th>
-                    <th className="px-4 py-3.5">BDM & Partner</th>
-                    <th className="px-4 py-3.5">Total Value</th>
-                    <th className="px-4 py-3.5">Collections Status</th>
-                    <th className="px-4 py-3.5">Stage</th>
-                    <th className="px-4 py-3.5">Accounts Status</th>
-                    <th className="px-4 py-3.5 text-right">Actions</th>
+                    {activeColumns.map((colKey) => {
+                      if (colKey === "bookingDate") {
+                        return (
+                          <th key={colKey} className="px-4 py-3.5 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBookingSortOrder((prev) =>
+                                  prev === null ? "desc" : prev === "desc" ? "asc" : null
+                                )
+                              }
+                              className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer uppercase tracking-wider font-semibold"
+                              title="Sort by Booking Date (IST)"
+                            >
+                              <span>Booking Date</span>
+                              <ArrowUpDown
+                                className={`h-3 w-3 ${
+                                  bookingSortOrder ? "text-[#F0944D]" : "text-slate-400"
+                                }`}
+                              />
+                            </button>
+                          </th>
+                        );
+                      }
+                      if (colKey === "actions") {
+                        return (
+                          <th
+                            key={colKey}
+                            className="px-4 py-3.5 text-right whitespace-nowrap sticky right-0 bg-slate-50/95 backdrop-blur-xs z-10"
+                          >
+                            Actions
+                          </th>
+                        );
+                      }
+                      return (
+                        <th key={colKey} className="px-4 py-3.5 whitespace-nowrap">
+                          {DEAL_COLUMN_LABEL_MAP[colKey] || colKey}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {sortedDeals.length === 0 ? (
                     <tr>
-                      <td colSpan={canBulkDeleteDeal ? 10 : 9} className="px-4 py-12 text-center text-slate-400">
+                      <td
+                        colSpan={(canBulkDeleteDeal ? 1 : 0) + activeColumns.length}
+                        className="px-4 py-12 text-center text-slate-400"
+                      >
                         <Briefcase className="h-8 w-8 mx-auto mb-2 text-slate-300" />
                         <p className="font-medium text-slate-600">No deals found</p>
                         <p className="text-[11px] text-slate-400 mt-0.5">
@@ -1051,268 +1343,383 @@ export default function DealsView({
                     </tr>
                   ) : (
                     sortedDeals.map((d) => {
-                            const percentReceived =
-                              d.totalValue > 0
-                                ? Math.min(100, Math.round((d.amountReceived / d.totalValue) * 100))
-                                : 0;
+                      const percentReceived =
+                        d.totalValue > 0
+                          ? Math.min(100, Math.round((d.amountReceived / d.totalValue) * 100))
+                          : 0;
+                      const totalOutsourceCost = (d.services || []).reduce(
+                        (sum, s) => sum + Number(s.outsourceCost || 0),
+                        0
+                      );
+                      const exclGst = Number(d.subTotal || 0);
+                      const netMargin = Math.max(0, exclGst - totalOutsourceCost);
 
+                      const renderDealCell = (colKey: DealColumnKey) => {
+                        switch (colKey) {
+                          case "dealNumber":
                             return (
-                              <tr
-                                key={d.id}
-                                className={`transition-colors group ${highlightedDealId === d.id
-                                  ? "bg-orange-50/75 ring-1 ring-inset ring-[#F0944D]/60 hover:bg-orange-50/90"
-                                  : "hover:bg-slate-50/70"
-                                  }`}
-                              >
-                                {canBulkDeleteDeal && (
-                                  <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
-                                    <input
-                                      type="checkbox"
-                                      checked={selectedDealIds.includes(d.id)}
-                                      onChange={() => toggleDealOne(d.id)}
-                                      className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                                    />
-                                  </td>
-                                )}
-                                {/* Deal Number & Date */}
-                                <td className="px-4 py-3.5 font-medium text-slate-900">
-                                  <div className="flex flex-col">
-                                    <span className="font-semibold text-slate-900 tracking-tight flex items-center gap-1.5">
-                                      <Briefcase className="h-3.5 w-3.5 text-[#F0944D]" />
-                                      {d.dealNumber}
-                                    </span>
-                                    <span className="text-[11px] text-slate-800 font-medium truncate max-w-[170px]" title={d.title}>
-                                      {d.title}
-                                    </span>
-                                    {d.internalOperations && d.internalOperations.length > 0 && (
-                                      <div className="flex items-center gap-1 mt-1">
-                                        <Badge
-                                          variant="outline"
-                                          className="bg-purple-50 text-purple-700 border-purple-200 text-[10px] font-semibold gap-1"
-                                          title={`${d.internalOperations.length} operational child record(s) spawned`}
-                                        >
-                                          <GitBranch className="h-2.5 w-2.5" />
-                                          {d.internalOperations.length} Op File{d.internalOperations.length > 1 ? "s" : ""}
-                                        </Badge>
-                                      </div>
-                                    )}
-                                  </div>
-                                </td>
-
-                                {/* Booking Date (IST) */}
-                                <td className="px-4 py-3.5 whitespace-nowrap">
-                                  <span className="inline-flex items-center gap-1 font-medium text-slate-800">
-                                    <Calendar className="h-3 w-3 text-[#F0944D]" />
-                                    {formatIstBusinessDate(d.bookingDate || d.createdAt)}
+                              <td key={colKey} className="px-4 py-3.5 font-medium text-slate-900">
+                                <div className="flex flex-col">
+                                  <span className="font-semibold text-slate-900 tracking-tight flex items-center gap-1.5 whitespace-nowrap">
+                                    <Briefcase className="h-3.5 w-3.5 text-[#F0944D]" />
+                                    {d.dealNumber}
                                   </span>
-                                </td>
-
-                                {/* Client & Company */}
-                                <td className="px-4 py-3.5">
-                                  <div className="flex flex-col">
-                                    <span className="font-medium text-slate-900 flex items-center gap-1">
-                                      <User className="h-3 w-3 text-slate-400" />
-                                      {d.clientName}
-                                    </span>
-                                    <span className="text-[11px] text-slate-600 flex items-center gap-1 mt-0.5">
-                                      <Building2 className="h-3 w-3 text-slate-400" />
-                                      {d.companyName}
-                                    </span>
-                                    {d.panNumber && (
-                                      <span className="text-[10px] text-slate-400 font-mono mt-0.5">
-                                        PAN: {d.panNumber}
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-
-                                {/* BDM & Partner BDM */}
-                                <td className="px-4 py-3.5">
-                                  <div className="flex flex-col space-y-1">
-                                    <span className="font-medium text-slate-800">
-                                      {d.assignedEmployeeName || "Sales TM"}
-                                    </span>
-                                    {d.partnerBdmName ? (
-                                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 w-fit">
-                                        <Sparkles className="h-2.5 w-2.5" />
-                                        50% Partner: {d.partnerBdmName}
-                                      </span>
-                                    ) : (
-                                      <span className="text-[10px] text-slate-400">100% Owner</span>
-                                    )}
-                                  </div>
-                                </td>
-
-                                {/* Total Value */}
-                                <td className="px-4 py-3.5 font-bold text-slate-900 text-sm">
-                                  ₹{d.totalValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                                </td>
-
-                                {/* Collections Status & Progress */}
-                                <td className="px-4 py-3.5 min-w-[140px]">
-                                  <div className="space-y-1">
-                                    <div className="flex items-center justify-between text-[11px]">
-                                      <span className="text-emerald-700 font-semibold">
-                                        Rec: ₹{d.amountReceived.toLocaleString("en-IN")}
-                                      </span>
-                                      <span className="text-amber-700 font-medium">
-                                        Pend: ₹{d.amountPending.toLocaleString("en-IN")}
-                                      </span>
-                                    </div>
-                                    <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
-                                      <div
-                                        className="bg-emerald-500 h-1.5 rounded-full transition-all"
-                                        style={{ width: `${percentReceived}%` }}
-                                      />
-                                    </div>
-                                    <span className="text-[10px] text-slate-400 block text-right">
-                                      {percentReceived}% collected
-                                    </span>
-                                  </div>
-                                </td>
-
-                                {/* Stage */}
-                                <td className="px-4 py-3.5">
-                                  <Badge variant="outline" className="text-[10px]">
-                                    {d.stage.replace("_", " ")}
-                                  </Badge>
-                                </td>
-
-                                {/* Accounts & Legal Status */}
-                                <td className="px-4 py-3.5">
-                                  {getAccountsBadge(d.accountsStatus)}
-                                  {d.internalLegalStatus && (
-                                    <div className="mt-1">
-                                      <Badge variant="outline" className="text-[10px] bg-sky-50 text-sky-800 border-sky-300">
-                                        Legal: {d.internalLegalStatus}
+                                  <span className="text-[11px] text-slate-800 font-medium truncate max-w-[170px]" title={d.title}>
+                                    {d.title}
+                                  </span>
+                                  {d.internalOperations && d.internalOperations.length > 0 && (
+                                    <div className="flex items-center gap-1 mt-1">
+                                      <Badge
+                                        variant="outline"
+                                        className="bg-purple-50 text-purple-700 border-purple-200 text-[10px] font-semibold gap-1"
+                                        title={`${d.internalOperations.length} operational child record(s) spawned`}
+                                      >
+                                        <GitBranch className="h-2.5 w-2.5" />
+                                        {d.internalOperations.length} Op File{d.internalOperations.length > 1 ? "s" : ""}
                                       </Badge>
                                     </div>
                                   )}
-                                </td>
+                                </div>
+                              </td>
+                            );
+                          case "bookingDate":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 whitespace-nowrap">
+                                <span className="inline-flex items-center gap-1 font-medium text-slate-800">
+                                  <Calendar className="h-3 w-3 text-[#F0944D]" />
+                                  {formatIstBusinessDate(d.bookingDate || d.createdAt)}
+                                </span>
+                              </td>
+                            );
+                          case "clientCompany":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5">
+                                <div className="flex flex-col">
+                                  <span className="font-medium text-slate-900 flex items-center gap-1">
+                                    <User className="h-3 w-3 text-slate-400" />
+                                    {d.clientName}
+                                  </span>
+                                  <span className="text-[11px] text-slate-600 flex items-center gap-1 mt-0.5">
+                                    <Building2 className="h-3 w-3 text-slate-400" />
+                                    {d.companyName}
+                                  </span>
+                                  {d.panNumber && (
+                                    <span className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                      PAN: {d.panNumber}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                            );
+                          case "bdmPartner":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5">
+                                <div className="flex flex-col space-y-1">
+                                  <span className="font-medium text-slate-800 whitespace-nowrap">
+                                    {d.assignedEmployeeName || "Sales TM"}
+                                  </span>
+                                  {d.partnerBdmName ? (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 w-fit whitespace-nowrap">
+                                      <Sparkles className="h-2.5 w-2.5" />
+                                      50% Partner: {d.partnerBdmName}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] text-slate-400">100% Owner</span>
+                                  )}
+                                </div>
+                              </td>
+                            );
+                          case "totalValue":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-bold text-slate-900 text-sm whitespace-nowrap">
+                                ₹{d.totalValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </td>
+                            );
+                          case "collectionsStatus":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 min-w-[140px]">
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between text-[11px]">
+                                    <span className="text-emerald-700 font-semibold">
+                                      Rec: ₹{d.amountReceived.toLocaleString("en-IN")}
+                                    </span>
+                                    <span className="text-amber-700 font-medium">
+                                      Pend: ₹{d.amountPending.toLocaleString("en-IN")}
+                                    </span>
+                                  </div>
+                                  <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden">
+                                    <div
+                                      className="bg-emerald-500 h-1.5 rounded-full transition-all"
+                                      style={{ width: `${percentReceived}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-[10px] text-slate-400 block text-right">
+                                    {percentReceived}% collected
+                                  </span>
+                                </div>
+                              </td>
+                            );
+                          case "stage":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 whitespace-nowrap">
+                                <Badge variant="outline" className="text-[10px]">
+                                  {d.stage.replace("_", " ")}
+                                </Badge>
+                              </td>
+                            );
+                          case "accountsStatus":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 whitespace-nowrap">
+                                {getAccountsBadge(d.accountsStatus)}
+                                {d.internalLegalStatus && (
+                                  <div className="mt-1">
+                                    <Badge variant="outline" className="text-[10px] bg-sky-50 text-sky-800 border-sky-300">
+                                      Legal: {d.internalLegalStatus}
+                                    </Badge>
+                                  </div>
+                                )}
+                              </td>
+                            );
+                          case "exclGstAmount":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-semibold text-slate-800 whitespace-nowrap">
+                                ₹{exclGst.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </td>
+                            );
+                          case "gstAmount":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-medium text-slate-700 whitespace-nowrap">
+                                ₹{Number(d.gstAmount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </td>
+                            );
+                          case "outsourceCost":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-medium text-amber-700 whitespace-nowrap">
+                                ₹{totalOutsourceCost.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </td>
+                            );
+                          case "netMargin":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-semibold text-emerald-700 whitespace-nowrap">
+                                ₹{netMargin.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                              </td>
+                            );
+                          case "contactPhone":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-mono text-slate-700 whitespace-nowrap">
+                                {d.clientPhone || "—"}
+                              </td>
+                            );
+                          case "contactEmail":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
+                                {d.clientEmail || "—"}
+                              </td>
+                            );
+                          case "panNumber":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-mono text-slate-700 whitespace-nowrap">
+                                {d.panNumber || "—"}
+                              </td>
+                            );
+                          case "gstNumber":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-mono text-slate-700 whitespace-nowrap">
+                                {d.gstNumber || "—"}
+                              </td>
+                            );
+                          case "teamType":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 whitespace-nowrap">
+                                {d.teamType ? (
+                                  <Badge variant="outline" className="text-[10px] bg-slate-50 text-slate-700 border-slate-200">
+                                    {d.teamType}
+                                  </Badge>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                            );
+                          case "servicesSummary":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 max-w-[220px]">
+                                <span className="text-[11px] text-slate-700 line-clamp-2" title={(d.services || []).map((s) => s.serviceName).join(", ")}>
+                                  {(d.services || []).length > 0
+                                    ? d.services.map((s) => s.serviceName).join(", ")
+                                    : "—"}
+                                </span>
+                              </td>
+                            );
+                          case "paymentBankEntity":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 whitespace-nowrap text-slate-700">
+                                {d.paymentModeSummary || d.bankEntity || "—"}
+                              </td>
+                            );
+                          case "quotationRef":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 font-mono text-slate-700 whitespace-nowrap">
+                                {d.quotationNumber || "—"}
+                              </td>
+                            );
+                          case "createdUpdatedDate":
+                            return (
+                              <td key={colKey} className="px-4 py-3.5 whitespace-nowrap text-[11px] text-slate-600">
+                                <div>Cr: {formatIstBusinessDate(d.createdAt)}</div>
+                                <div className="text-slate-400">Up: {formatIstBusinessDate(d.updatedAt)}</div>
+                              </td>
+                            );
+                          case "actions":
+                            return (
+                              <td
+                                key={colKey}
+                                className="px-4 py-3.5 text-right sticky right-0 bg-white/95 backdrop-blur-xs z-10"
+                              >
+                                <div className="flex items-center justify-end gap-1.5">
+                                  {/* BDM: Send to Accounts for Verification */}
+                                  {d.accountsStatus === "DRAFT" && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={actionPendingId === d.id}
+                                      onClick={() => handleSendToAccounts(d.id)}
+                                      className="h-7 text-[11px] font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50 gap-1 whitespace-nowrap"
+                                      title="Submit Deal to Accounts for Verification"
+                                    >
+                                      {actionPendingId === d.id ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <Send className="h-3 w-3" />
+                                      )}
+                                      Send to Accounts
+                                    </Button>
+                                  )}
 
-                                {/* Actions */}
-                                <td className="px-4 py-3.5 text-right">
-                                  <div className="flex items-center justify-end gap-1.5">
-                                    {/* BDM: Send to Accounts for Verification */}
-                                    {d.accountsStatus === "DRAFT" && (
+                                  {/* Accounts / Super Admin: Unified Verify & Send to Legal Button */}
+                                  {(isAccountsUser || isSuperAdmin) &&
+                                    (canApproveDeal || canEditDeal || isSuperAdmin) &&
+                                    (d.accountsStatus === "PENDING_ACCOUNTS" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
                                       <Button
                                         size="sm"
+                                        disabled={actionPendingId === d.id}
+                                        onClick={() => handleVerifyAndSendToLegal(d.id)}
+                                        className="h-7 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1 shadow-xs whitespace-nowrap"
+                                        title="Verify linked payments & hand over Deal to Legal"
+                                      >
+                                        {actionPendingId === d.id ? (
+                                          <>
+                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                            Verifying & Sending...
+                                          </>
+                                        ) : (
+                                          <>
+                                            <ShieldCheck className="h-3 w-3" />
+                                            Verify & Send to Legal
+                                          </>
+                                        )}
+                                      </Button>
+                                    )}
+
+                                  {/* Completed badge for Accounts-only users once sent to Legal */}
+                                  {isAccountsUser &&
+                                    !isLegalUser &&
+                                    !canManageAll &&
+                                    d.accountsStatus === "SENT_TO_LEGAL" && (
+                                      <Badge
                                         variant="outline"
-                                        disabled={actionPendingId === d.id}
-                                        onClick={() => handleSendToAccounts(d.id)}
-                                        className="h-7 text-[11px] font-semibold text-emerald-700 border-emerald-300 hover:bg-emerald-50 gap-1"
-                                        title="Submit Deal to Accounts for Verification"
+                                        className="h-7 px-2.5 text-[11px] font-semibold bg-sky-50 text-sky-800 border-sky-200 gap-1 whitespace-nowrap"
                                       >
-                                        {actionPendingId === d.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <Send className="h-3 w-3" />
-                                        )}
-                                        Send to Accounts
-                                      </Button>
+                                        <CheckCircle2 className="h-3 w-3 text-sky-600" />
+                                        Verified & Sent to Legal
+                                      </Badge>
                                     )}
 
-                                    {/* Accounts / Super Admin: Unified Verify & Send to Legal Button */}
-                                    {(isAccountsUser || isSuperAdmin) &&
-                                      (canApproveDeal || canEditDeal || isSuperAdmin) &&
-                                      (d.accountsStatus === "PENDING_ACCOUNTS" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
-                                        <Button
-                                          size="sm"
-                                          disabled={actionPendingId === d.id}
-                                          onClick={() => handleVerifyAndSendToLegal(d.id)}
-                                          className="h-7 text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white gap-1 shadow-xs whitespace-nowrap"
-                                          title="Verify linked payments & hand over Deal to Legal"
-                                        >
-                                          {actionPendingId === d.id ? (
-                                            <>
-                                              <Loader2 className="h-3 w-3 animate-spin" />
-                                              Verifying & Sending...
-                                            </>
-                                          ) : (
-                                            <>
-                                              <ShieldCheck className="h-3 w-3" />
-                                              Verify & Send to Legal
-                                            </>
-                                          )}
-                                        </Button>
+                                  {/* Legal / Admin: Send to Operation Button */}
+                                  {(isLegalUser || canManageAll) && (canApproveDeal || canEditDeal) && (d.accountsStatus === "SENT_TO_LEGAL" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
+                                    <Button
+                                      size="sm"
+                                      disabled={actionPendingId === d.id}
+                                      onClick={() => handleSendToOperation(d.id)}
+                                      className="h-7 text-[11px] font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1 shadow-xs whitespace-nowrap"
+                                      title="Hand over Deal to Operations & Auto-Spawn Child Records"
+                                    >
+                                      {actionPendingId === d.id ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <GitBranch className="h-3 w-3" />
                                       )}
+                                      Send to Operation
+                                    </Button>
+                                  )}
 
-                                    {/* Completed badge for Accounts-only users once sent to Legal */}
-                                    {isAccountsUser &&
-                                      !isLegalUser &&
-                                      !canManageAll &&
-                                      d.accountsStatus === "SENT_TO_LEGAL" && (
-                                        <Badge
-                                          variant="outline"
-                                          className="h-7 px-2.5 text-[11px] font-semibold bg-sky-50 text-sky-800 border-sky-200 gap-1 whitespace-nowrap"
-                                        >
-                                          <CheckCircle2 className="h-3 w-3 text-sky-600" />
-                                          Verified & Sent to Legal
-                                        </Badge>
-                                      )}
+                                  {/* View Deal Details */}
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() => setViewDeal(d)}
+                                    className="h-7 w-7 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
+                                    title="View Deal Details"
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
+                                  </Button>
 
-                                    {/* Legal / Admin: Send to Operation Button */}
-                                    {(isLegalUser || canManageAll) && (canApproveDeal || canEditDeal) && (d.accountsStatus === "SENT_TO_LEGAL" || d.accountsStatus === "ACCOUNTS_VERIFIED") && (
-                                      <Button
-                                        size="sm"
-                                        disabled={actionPendingId === d.id}
-                                        onClick={() => handleSendToOperation(d.id)}
-                                        className="h-7 text-[11px] font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1 shadow-xs"
-                                        title="Hand over Deal to Operations & Auto-Spawn Child Records"
-                                      >
-                                        {actionPendingId === d.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <GitBranch className="h-3 w-3" />
-                                        )}
-                                        Send to Operation
-                                      </Button>
-                                    )}
-
-                                    {/* View Deal Details */}
+                                  {/* Edit Deal */}
+                                  {canEditDeal && (
                                     <Button
                                       variant="ghost"
                                       size="icon"
-                                      onClick={() => setViewDeal(d)}
-                                      className="h-7 w-7 text-slate-500 hover:text-sky-600 hover:bg-sky-50 transition-colors"
-                                      title="View Deal Details"
+                                      onClick={() => {
+                                        setSelectedDeal(d);
+                                        setIsFormOpen(true);
+                                      }}
+                                      className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                                      title="Edit Deal"
                                     >
-                                      <Eye className="h-3.5 w-3.5" />
+                                      <Edit2 className="h-3.5 w-3.5" />
                                     </Button>
+                                  )}
 
-                                    {/* Edit Deal */}
-                                    {canEditDeal && (
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => {
-                                          setSelectedDeal(d);
-                                          setIsFormOpen(true);
-                                        }}
-                                        className="h-7 w-7 text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                                        title="Edit Deal"
-                                      >
-                                        <Edit2 className="h-3.5 w-3.5" />
-                                      </Button>
-                                    )}
-
-                                    {/* Delete Deal */}
-                                    {canDeleteDeal && (canManageAll || d.accountsStatus === "DRAFT") && (
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => setDeleteTarget(d)}
-                                        className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
-                                        title="Delete Deal"
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </Button>
-                                    )}
-                                  </div>
-                                </td>
-                              </tr>
+                                  {/* Delete Deal */}
+                                  {canDeleteDeal && (canManageAll || d.accountsStatus === "DRAFT") && (
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() => setDeleteTarget(d)}
+                                      className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                                      title="Delete Deal"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
+                                </div>
+                              </td>
                             );
-                          })
+                        }
+                      };
+
+                      return (
+                        <tr
+                          key={d.id}
+                          className={`transition-colors group ${
+                            highlightedDealId === d.id
+                              ? "bg-orange-50/75 ring-1 ring-inset ring-[#F0944D]/60 hover:bg-orange-50/90"
+                              : "hover:bg-slate-50/70"
+                          }`}
+                        >
+                          {canBulkDeleteDeal && (
+                            <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={selectedDealIds.includes(d.id)}
+                                onChange={() => toggleDealOne(d.id)}
+                                className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                              />
+                            </td>
+                          )}
+                          {activeColumns.map((colKey) => renderDealCell(colKey))}
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

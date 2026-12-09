@@ -13,6 +13,10 @@ import {
   SerializedDealService,
   SerializedDealDocument,
   DealMasterData,
+  DealsViewConfig,
+  DEFAULT_DEALS_VIEW_CONFIG,
+  dealsViewConfigSchema,
+  normalizeDealsViewConfig,
 } from "@/lib/validations/deal";
 import { normalizePaymentScreenshots } from "@/lib/validations/payment";
 import { DealStage, LegalStatus, Prisma, NotificationType, SystemRole } from "@prisma/client";
@@ -71,6 +75,16 @@ const DEAL_DETAIL_INCLUDE = {
       completionDate: true,
     },
     orderBy: { createdAt: "asc" as const },
+  },
+  quotations: {
+    select: { quotationNumber: true },
+    take: 1,
+    orderBy: { createdAt: "desc" as const },
+  },
+  payments: {
+    select: { paymentMode: true, bankType: true },
+    take: 1,
+    orderBy: { createdAt: "desc" as const },
   },
 } satisfies Prisma.DealInclude;
 
@@ -231,6 +245,13 @@ function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
       completionDate: op.completionDate ? op.completionDate.toISOString().split("T")[0] : null,
     })),
 
+    teamType: d.teamType || d.services[0]?.teamType || null,
+    quotationNumber: (d as any).quotations?.[0]?.quotationNumber || null,
+    paymentModeSummary: (d as any).payments?.[0]
+      ? `${(d as any).payments[0].paymentMode || ""}${
+          (d as any).payments[0].bankType ? ` (${(d as any).payments[0].bankType})` : ""
+        }`.trim()
+      : d.bankEntity || null,
     createdAt: d.createdAt.toISOString(),
     updatedAt: d.updatedAt.toISOString(),
   };
@@ -309,6 +330,8 @@ export async function getDealsAction(params: {
     isSalesUser: boolean;
     currentUserDepartment: string;
     canManageAll: boolean;
+    currentUserId: string;
+    initialViewConfig: DealsViewConfig;
   }>
 > {
   try {
@@ -366,11 +389,17 @@ export async function getDealsAction(params: {
       }
     }
 
-    const deals = await db.deal.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      include: DEAL_DETAIL_INCLUDE,
-    });
+    const [deals, empPrefs] = await Promise.all([
+      db.deal.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        include: DEAL_DETAIL_INCLUDE,
+      }),
+      db.employee.findUnique({
+        where: { id: user.id },
+        select: { dealsViewConfig: true },
+      }),
+    ]);
 
     const serialized: SerializedDeal[] = deals.map((d) => serializeDealDetailRecord(d));
 
@@ -383,6 +412,8 @@ export async function getDealsAction(params: {
         isSalesUser,
         currentUserDepartment: user.department || "",
         canManageAll: scope.canManageAll,
+        currentUserId: user.id,
+        initialViewConfig: normalizeDealsViewConfig(empPrefs?.dealsViewConfig),
       },
     };
   } catch (error: any) {
@@ -1558,5 +1589,44 @@ export async function getDealMasterDataAction(): Promise<
   } catch (error: any) {
     console.error("[getDealMasterDataAction Error]:", error);
     return { success: false, error: error.message || "Failed to load deal master data." };
+  }
+}
+
+/**
+ * Saves or resets the logged-in user's personal /crm/deals Manage View configuration.
+ * Strictly isolated by `user.id` in PostgreSQL (`employees.dealsViewConfig`).
+ */
+export async function saveMyDealsViewConfigAction(
+  rawConfig: DealsViewConfig | null
+): Promise<ActionResult<DealsViewConfig>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    if (rawConfig === null) {
+      await db.employee.update({
+        where: { id: user.id },
+        data: { dealsViewConfig: Prisma.DbNull },
+      });
+      return { success: true, data: DEFAULT_DEALS_VIEW_CONFIG };
+    }
+
+    const parsed = dealsViewConfigSchema.safeParse(rawConfig);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "Invalid view configuration.",
+      };
+    }
+
+    const normalized = normalizeDealsViewConfig(parsed.data);
+    await db.employee.update({
+      where: { id: user.id },
+      data: { dealsViewConfig: normalized as unknown as Prisma.InputJsonValue },
+    });
+
+    return { success: true, data: normalized };
+  } catch (error: any) {
+    return { success: false, error: error.message || "Failed to save view preference." };
   }
 }

@@ -1208,6 +1208,7 @@ model Employee {
 
   // UI Preferences (Strictly Per-User Scoped)
   operationsViewConfig Json?
+  dealsViewConfig      Json?
 
   status    EmployeeStatus @default(ACTIVE)
   createdAt DateTime       @default(now())

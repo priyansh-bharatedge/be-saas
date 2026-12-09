@@ -43,6 +43,8 @@ export default async function CRMDealsPage({ searchParams }: PageProps) {
   const isLegalUser = dealsRes.data?.isLegalUser ?? false;
   const isSalesUser = dealsRes.data?.isSalesUser ?? false;
   const canManageAll = dealsRes.data?.canManageAll ?? false;
+  const currentUserId = dealsRes.data?.currentUserId ?? "";
+  const initialViewConfig = dealsRes.data?.initialViewConfig;
   const masterData = masterDataRes.data || {
     services: [],
     clients: [],
@@ -67,6 +69,8 @@ export default async function CRMDealsPage({ searchParams }: PageProps) {
         isLegalUser={isLegalUser}
         isSalesUser={isSalesUser}
         canManageAll={canManageAll}
+        currentUserId={currentUserId}
+        initialViewConfig={initialViewConfig}
       />
     </PageTransition>
   );
