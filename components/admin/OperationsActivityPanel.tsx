@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Calendar,
+  ClipboardCheck,
   Clock,
   FolderOpen,
   Layers,
@@ -28,6 +30,8 @@ import {
   YAxis,
 } from "recharts";
 import {
+  DAILY_REPORT_SUBSECTIONS,
+  DailyReportEntry,
   OPERATIONS_TEAM_TYPES,
   OperationsActivityPayload,
   OperationsTeamType,
@@ -89,6 +93,34 @@ function normalizeSchemeKey(name: string): string {
   return name.trim().replace(/\s+/g, " ").toUpperCase();
 }
 
+function getIstOffsetDateStr(offsetDays = 0): string {
+  const target = new Date(Date.now() + offsetDays * 86_400_000);
+  return target.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+const IST_MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function formatWorkDateDisplay(yyyyMmDd: string): string {
+  const parts = yyyyMmDd.split("-");
+  if (parts.length !== 3) return yyyyMmDd;
+  const [y, m, d] = parts;
+  const monthIdx = Number(m) - 1;
+  return `${d} ${IST_MONTH_SHORT[monthIdx] || m} ${y}`;
+}
+
 export function OperationsActivityPanel() {
   const [teamType, setTeamType] = useState<OperationsTeamType>("Incorporation");
   const [employeeSearchInput, setEmployeeSearchInput] = useState("");
@@ -98,6 +130,14 @@ export function OperationsActivityPanel() {
   const [stageTo, setStageTo] = useState("");
   const [ageingFrom, setAgeingFrom] = useState("");
   const [ageingTo, setAgeingTo] = useState("");
+
+  // Daily Report filters (defaults to Today IST)
+  const [dailyDatePreset, setDailyDatePreset] = useState<
+    "today" | "yesterday" | "last7" | "custom"
+  >("today");
+  const [dailyFrom, setDailyFrom] = useState(() => getIstOffsetDateStr(0));
+  const [dailyTo, setDailyTo] = useState(() => getIstOffsetDateStr(0));
+  const [dailyEmployeeFilter, setDailyEmployeeFilter] = useState<string>("ALL");
 
   const [data, setData] = useState<OperationsActivityPayload | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -233,6 +273,82 @@ export function OperationsActivityPanel() {
     [data?.schemeSummary]
   );
 
+  // Daily Report filtering & employee summary pills
+  const handleDailyPreset = (preset: "today" | "yesterday" | "last7") => {
+    setDailyDatePreset(preset);
+    const today = getIstOffsetDateStr(0);
+    if (preset === "today") {
+      setDailyFrom(today);
+      setDailyTo(today);
+    } else if (preset === "yesterday") {
+      const y = getIstOffsetDateStr(-1);
+      setDailyFrom(y);
+      setDailyTo(y);
+    } else {
+      setDailyFrom(getIstOffsetDateStr(-6));
+      setDailyTo(today);
+    }
+  };
+
+  const dateAndStatusFilteredDailyEntries = useMemo(() => {
+    const entries = data?.dailyReportEntries || [];
+    return entries.filter((entry) => {
+      if (dailyFrom && entry.workDate < dailyFrom) return false;
+      if (dailyTo && entry.workDate > dailyTo) return false;
+      return true;
+    });
+  }, [data?.dailyReportEntries, dailyFrom, dailyTo]);
+
+  const dailyEmployeeSummary = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        assigneeId: string;
+        assigneeName: string;
+        total: number;
+        approved: number;
+        inProcess: number;
+        pending: number;
+      }
+    >();
+    for (const entry of dateAndStatusFilteredDailyEntries) {
+      let curr = map.get(entry.assigneeId);
+      if (!curr) {
+        curr = {
+          assigneeId: entry.assigneeId,
+          assigneeName: entry.assigneeName,
+          total: 0,
+          approved: 0,
+          inProcess: 0,
+          pending: 0,
+        };
+        map.set(entry.assigneeId, curr);
+      }
+      curr.total++;
+      if (entry.statusCategory === "APPROVED") curr.approved++;
+      else if (entry.statusCategory === "IN_PROCESS") curr.inProcess++;
+      else curr.pending++;
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.total - a.total || a.assigneeName.localeCompare(b.assigneeName)
+    );
+  }, [dateAndStatusFilteredDailyEntries]);
+
+  const visibleDailyEntries = useMemo(() => {
+    if (dailyEmployeeFilter === "ALL") return dateAndStatusFilteredDailyEntries;
+    return dateAndStatusFilteredDailyEntries.filter(
+      (e) => e.assigneeId === dailyEmployeeFilter
+    );
+  }, [dateAndStatusFilteredDailyEntries, dailyEmployeeFilter]);
+
+  const handleInspectDailyEntry = (entry: DailyReportEntry) => {
+    openDrillDown(
+      `${entry.operationNumber} — ${entry.sectionTitle}`,
+      `${entry.companyName} • Assigned to ${entry.assigneeName} (${entry.status})`,
+      (r) => r.id === entry.operationId
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* =========================================================================
@@ -249,7 +365,10 @@ export function OperationsActivityPanel() {
               <button
                 key={team}
                 type="button"
-                onClick={() => setTeamType(team)}
+                onClick={() => {
+                  setTeamType(team);
+                  setDailyEmployeeFilter("ALL");
+                }}
                 className={cn(
                   "px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer",
                   active
@@ -416,6 +535,191 @@ export function OperationsActivityPanel() {
             Distinct active TMs • Click to inspect
           </div>
         </button>
+      </div>
+
+      {/* =========================================================================
+          DAILY REPORT (APPROVED FULFILLMENT SUBSECTION LOGS — 3 CLEAN COLUMNS)
+         ========================================================================= */}
+      <div className="rounded-3xl bg-white/85 backdrop-blur-xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+              <ClipboardCheck className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Daily Report — {teamType}
+                </h3>
+                <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold tabular-nums">
+                  {visibleDailyEntries.length} Approved
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                {teamType === "Incorporation"
+                  ? "Approved entries in DSC Creation & Registration or Final Filing • Click any row to inspect"
+                  : teamType === "Funding"
+                  ? "Approved entries in Application Submission • Click any row to inspect"
+                  : teamType === "Certification"
+                  ? "Approved entries in Final Application & Certificate Issuance • Click any row to inspect"
+                  : `Daily Report subsection rules for ${teamType} are not configured yet`}
+              </p>
+            </div>
+          </div>
+
+          {DAILY_REPORT_SUBSECTIONS[teamType].length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Quick Date Pills */}
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-full">
+                {(
+                  [
+                    { id: "today", label: "Today" },
+                    { id: "yesterday", label: "Yesterday" },
+                    { id: "last7", label: "Last 7 Days" },
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleDailyPreset(p.id)}
+                    className={cn(
+                      "px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer",
+                      dailyDatePreset === p.id
+                        ? "bg-white text-slate-900 shadow-2xs"
+                        : "text-slate-500 hover:text-slate-900"
+                    )}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Custom Date Range */}
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="date"
+                  value={dailyFrom}
+                  onChange={(e) => {
+                    setDailyDatePreset("custom");
+                    setDailyFrom(e.target.value);
+                  }}
+                  className="h-8 px-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
+                />
+                <span>to</span>
+                <input
+                  type="date"
+                  value={dailyTo}
+                  onChange={(e) => {
+                    setDailyDatePreset("custom");
+                    setDailyTo(e.target.value);
+                  }}
+                  className="h-8 px-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
+                />
+              </div>
+
+              {/* Employee Filter Dropdown */}
+              <select
+                value={dailyEmployeeFilter}
+                onChange={(e) => setDailyEmployeeFilter(e.target.value)}
+                className="h-8 px-2.5 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-700 cursor-pointer max-w-[180px]"
+              >
+                <option value="ALL">All Employees</option>
+                {dailyEmployeeSummary.map((emp) => (
+                  <option key={emp.assigneeId} value={emp.assigneeId}>
+                    {emp.assigneeName} ({emp.total})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+
+        {DAILY_REPORT_SUBSECTIONS[teamType].length === 0 ? (
+          <div className="py-8 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 text-xs text-slate-500">
+            Daily Report rules are not configured for {teamType} yet.
+          </div>
+        ) : (
+          <>
+            {/* Employee Daily Summary Pills */}
+            {dailyEmployeeSummary.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {dailyEmployeeSummary.map((emp) => {
+                  const isSelected = dailyEmployeeFilter === emp.assigneeId;
+                  return (
+                    <button
+                      key={emp.assigneeId}
+                      type="button"
+                      onClick={() =>
+                        setDailyEmployeeFilter((prev) =>
+                          prev === emp.assigneeId ? "ALL" : emp.assigneeId
+                        )
+                      }
+                      className={cn(
+                        "inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl border text-xs transition-all cursor-pointer",
+                        isSelected
+                          ? "bg-slate-900 text-white border-slate-900 shadow-xs"
+                          : "bg-slate-50/80 hover:bg-slate-100 text-slate-800 border-slate-200/80"
+                      )}
+                    >
+                      <span className="font-bold">{emp.assigneeName}</span>
+                      <span
+                        className={cn(
+                          "px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums",
+                          isSelected ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-800"
+                        )}
+                      >
+                        {emp.total} Approved
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* 3-Column Daily Report Table */}
+            <div className="w-full overflow-x-auto rounded-2xl border border-slate-200/80">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-slate-50/90 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="py-3 px-4">Employee Name</th>
+                    <th className="py-3 px-4">Service Name</th>
+                    <th className="py-3 px-4 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {visibleDailyEntries.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="py-10 text-center text-slate-400">
+                        No approved entries found for {teamType} in the selected date range.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleDailyEntries.map((entry) => (
+                      <tr
+                        key={entry.id}
+                        onClick={() => handleInspectDailyEntry(entry)}
+                        className="hover:bg-slate-50/90 transition-colors cursor-pointer"
+                      >
+                        <td className="py-3 px-4 font-bold text-slate-900">
+                          {entry.assigneeName}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-slate-700">
+                          {entry.serviceName}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                            Approved
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
 
       {/* =========================================================================

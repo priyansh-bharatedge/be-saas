@@ -8,6 +8,9 @@ import {
 import { db } from "@/lib/db";
 import {
   AGEING_BUCKETS,
+  DAILY_REPORT_SUBSECTIONS,
+  DailyReportDetailChip,
+  DailyReportEntry,
   getAgeingBucketForDays,
   isStagePendingForTeam,
   normalizeOperationsTeamType,
@@ -15,6 +18,7 @@ import {
   OperationsTeamType,
   SerializedOpActivityRecord,
   TEAM_STAGES_MAP,
+  WORKFLOW_SECTION_LABELS,
 } from "@/lib/admin/operations-activity-config";
 
 export const dynamic = "force-dynamic";
@@ -98,7 +102,9 @@ export async function GET(req: NextRequest) {
         internalStage: true,
         status: true,
         projectAssignDate: true,
+        workflowData: true,
         createdAt: true,
+        updatedAt: true,
         deal: {
           select: {
             dealNumber: true,
@@ -429,6 +435,179 @@ export async function GET(req: NextRequest) {
       (a, b) => b.pendingCount - a.pendingCount || b.totalCount - a.totalCount
     );
 
+    // 7. Daily Report: Extract fulfillment sub-task execution entries from workflowData
+    const classifyTaskStatus = (
+      rawStatus: string
+    ): "APPROVED" | "IN_PROCESS" | "PENDING" => {
+      const s = rawStatus.trim().toLowerCase();
+      if (
+        s.includes("approv") ||
+        s.includes("complet") ||
+        s.includes("filed") ||
+        s.includes("receiv") ||
+        s.includes("closed") ||
+        s.includes("done")
+      ) {
+        return "APPROVED";
+      }
+      if (s.includes("process") || s.includes("progress")) {
+        return "IN_PROCESS";
+      }
+      return "PENDING";
+    };
+
+    const normalizeWorkDate = (rawDate: unknown, fallbackDate: Date): string => {
+      if (typeof rawDate === "string" && rawDate.trim()) {
+        const trimmed = rawDate.trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+          return trimmed.slice(0, 10);
+        }
+        const parsed = new Date(trimmed);
+        if (!Number.isNaN(parsed.getTime())) {
+          return toIstDateStr(parsed);
+        }
+      }
+      return toIstDateStr(fallbackDate);
+    };
+
+    const rawTaskDrafts: Array<{
+      op: (typeof rawOps)[number];
+      sectionKey: string;
+      sectionTitle: string;
+      assigneeId: string;
+      workDate: string;
+      status: string;
+      statusCategory: "APPROVED" | "IN_PROCESS" | "PENDING";
+      details: DailyReportDetailChip[];
+    }> = [];
+
+    const workflowAssigneeIds = new Set<string>();
+
+    const allowedSubsections = new Set(DAILY_REPORT_SUBSECTIONS[teamType]);
+
+    for (const op of rawOps) {
+      if (allowedSubsections.size === 0) break;
+
+      const wf =
+        op.workflowData && typeof op.workflowData === "object" && !Array.isArray(op.workflowData)
+          ? (op.workflowData as Record<string, unknown>)
+          : null;
+      if (!wf) continue;
+
+      for (const [sectionKey, rawSec] of Object.entries(wf)) {
+        if (!allowedSubsections.has(sectionKey)) continue;
+        if (!rawSec || typeof rawSec !== "object" || Array.isArray(rawSec)) continue;
+        const sec = rawSec as Record<string, unknown>;
+
+        const rawEmpId =
+          (typeof sec.employeeId === "string" && sec.employeeId.trim()) ||
+          (typeof sec.assigneeId === "string" && sec.assigneeId.trim()) ||
+          (typeof sec.assignedTo === "string" && sec.assignedTo.trim()) ||
+          "";
+
+        const rawStatus =
+          typeof sec.status === "string" && sec.status.trim() ? sec.status.trim() : "";
+
+        // Strict rule: must have an assigned employee AND Status === "Approved" (case-insensitive)
+        if (!rawEmpId || rawStatus.toLowerCase() !== "approved") continue;
+
+        const rawDate = sec.date || sec.completedDate || sec.workDate;
+        workflowAssigneeIds.add(rawEmpId);
+
+        const sectionTitle =
+          WORKFLOW_SECTION_LABELS[sectionKey] ||
+          sectionKey
+            .replace(/([A-Z])/g, " $1")
+            .replace(/^./, (c) => c.toUpperCase())
+            .trim();
+
+        rawTaskDrafts.push({
+          op,
+          sectionKey,
+          sectionTitle,
+          assigneeId: rawEmpId,
+          workDate: normalizeWorkDate(rawDate, op.updatedAt),
+          status: "Approved",
+          statusCategory: "APPROVED",
+          details: [],
+        });
+      }
+    }
+
+    const assigneeLookup = new Map<
+      string,
+      { id: string; employeeId: string; name: string; roleDept: string }
+    >();
+
+    if (workflowAssigneeIds.size > 0) {
+      const emps = await db.employee.findMany({
+        where: { id: { in: Array.from(workflowAssigneeIds) } },
+        select: {
+          id: true,
+          employeeId: true,
+          firstName: true,
+          lastName: true,
+          designation: true,
+          department: true,
+        },
+      });
+      for (const emp of emps) {
+        assigneeLookup.set(emp.id, {
+          id: emp.id,
+          employeeId: emp.employeeId,
+          name: `${emp.firstName} ${emp.lastName}`.trim(),
+          roleDept: [emp.designation, emp.department].filter(Boolean).join(" • "),
+        });
+      }
+    }
+
+    let dailyReportEntries: DailyReportEntry[] = rawTaskDrafts.map((draft) => {
+      const empInfo = assigneeLookup.get(draft.assigneeId);
+      const fallbackName =
+        draft.op.assignedTm && draft.assigneeId === draft.op.assignedTm.id
+          ? `${draft.op.assignedTm.firstName} ${draft.op.assignedTm.lastName}`.trim()
+          : draft.op.assignedTl && draft.assigneeId === draft.op.assignedTl.id
+          ? `${draft.op.assignedTl.firstName} ${draft.op.assignedTl.lastName}`.trim()
+          : "Unassigned";
+
+      return {
+        id: `${draft.op.id}::${draft.sectionKey}`,
+        operationId: draft.op.id,
+        operationNumber: draft.op.operationNumber,
+        dealNumber: draft.op.deal?.dealNumber || "",
+        companyName: draft.op.deal?.companyName || "Unknown Company",
+        clientName: draft.op.deal?.contactName || "",
+        serviceName: draft.op.serviceName || "Unassigned Scheme",
+        teamType,
+        sectionKey: draft.sectionKey,
+        sectionTitle: draft.sectionTitle,
+        assigneeId: draft.assigneeId,
+        assigneeName: empInfo?.name || fallbackName,
+        assigneeEmployeeId: empInfo?.employeeId || "",
+        assigneeRoleDept: empInfo?.roleDept || teamType,
+        workDate: draft.workDate,
+        status: draft.status,
+        statusCategory: draft.statusCategory,
+        details: draft.details,
+      };
+    });
+
+    if (searchLower) {
+      dailyReportEntries = dailyReportEntries.filter(
+        (e) =>
+          e.assigneeName.toLowerCase().includes(searchLower) ||
+          e.assigneeEmployeeId.toLowerCase().includes(searchLower) ||
+          e.assigneeRoleDept.toLowerCase().includes(searchLower)
+      );
+    }
+
+    dailyReportEntries.sort(
+      (a, b) =>
+        b.workDate.localeCompare(a.workDate) ||
+        a.assigneeName.localeCompare(b.assigneeName) ||
+        a.operationNumber.localeCompare(b.operationNumber)
+    );
+
     const payload: OperationsActivityPayload = {
       teamType,
       employeeSearch,
@@ -452,6 +631,7 @@ export async function GET(req: NextRequest) {
         grandTotal,
       },
       schemeSummary,
+      dailyReportEntries,
       records: filteredRecords,
     };
 

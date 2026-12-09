@@ -202,6 +202,70 @@ export interface SerializedOpActivityRecord {
   ageingBucketKey: AgeingBucketKey;
 }
 
+export interface DailyReportDetailChip {
+  label: string;
+  value: string;
+}
+
+export interface DailyReportEntry {
+  id: string;
+  operationId: string;
+  operationNumber: string;
+  dealNumber: string;
+  companyName: string;
+  clientName: string;
+  serviceName: string;
+  teamType: OperationsTeamType;
+  sectionKey: string;
+  sectionTitle: string;
+  assigneeId: string;
+  assigneeName: string;
+  assigneeEmployeeId: string;
+  assigneeRoleDept: string;
+  workDate: string; // YYYY-MM-DD (IST)
+  status: string;
+  statusCategory: "APPROVED" | "IN_PROCESS" | "PENDING";
+  details: DailyReportDetailChip[];
+}
+
+export const WORKFLOW_SECTION_LABELS: Record<string, string> = {
+  docCollection: "Document Collection & Statutory Intake",
+  nameApplication: "Name Application (RUN / SPICe+ Part A)",
+  dscCreation: "DSC Creation & Registration",
+  finalFiling: "Final Filing (SPICe+ Part B / FiLLiP)",
+  boardResolution: "Board Resolution Preparation",
+  shareCertificate: "Share Certificate",
+  msmeCertificate: "MSME Certificate",
+  adt1: "ADT-1 Filing",
+  inc20a: "INC-20A Filing",
+  llpAgreement: "LLP Agreement",
+  form3: "Form 3 (LLP)",
+  directorItr: "Director ITR",
+  accounting: "Accounting",
+  audit: "Audit",
+  companyItr: "Company ITR",
+  dpt3: "DPT-3 Filing",
+  aoc4: "AOC-4 Filing",
+  mgt7: "MGT-7 Filing",
+  form11: "Form 11 (LLP)",
+  form8: "Form 8 (LLP)",
+  dprPitchDeck: "DPR / Pitch Deck Creation",
+  finance: "Finance & Disbursement",
+  applicationSubmission: "Application Submission",
+  docCollectionDsc: "Document Collection & DSC",
+  finalApplication: "Final Application",
+  serviceScope: "Service Scope & Onboarding",
+  executionTracker: "Execution Tracker",
+};
+
+export const DAILY_REPORT_SUBSECTIONS: Record<OperationsTeamType, readonly string[]> = {
+  Incorporation: ["dscCreation", "finalFiling"],
+  Funding: ["applicationSubmission"],
+  Certification: ["finalApplication"],
+  Compliance: [],
+  "Digital Marketing": [],
+};
+
 export interface OperationsActivityPayload {
   teamType: OperationsTeamType;
   employeeSearch: string;
@@ -265,5 +329,6 @@ export interface OperationsActivityPayload {
     pendingCount: number;
     totalCount: number;
   }>;
+  dailyReportEntries: DailyReportEntry[];
   records: SerializedOpActivityRecord[];
 }
