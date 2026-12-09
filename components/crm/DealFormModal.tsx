@@ -1139,9 +1139,9 @@ export default function DealFormModal({
                       </select>
                     )}
                     {(masterData.services.length === 0 ||
-                      !line.serviceId ||
                       line.serviceId === "OTHER" ||
-                      line.serviceId === "CUSTOM") && (
+                      line.serviceId === "CUSTOM" ||
+                      (!line.serviceId && Boolean(line.serviceName?.trim()))) && (
                       <Input
                         value={line.serviceName}
                         onChange={(e) =>
