@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
 import { requireDashboardAccess, requirePermission } from "@/lib/auth/rbac";
+import { spawnMissingOperationsForDealTx, toIstMiddayDate } from "@/lib/crm/operations-spawn";
 import {
   operationFormSchema,
   qualityAuditSchema,
@@ -228,88 +229,22 @@ export async function autoSpawnDealOperationsAction(
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
-    const deal = await db.deal.findUnique({
-      where: { id: dealId },
-      include: {
-        services: true,
-        internalOperations: true,
-      },
+    const txResult = await db.$transaction(async (tx) => {
+      const deal = await tx.deal.findUnique({
+        where: { id: dealId },
+        select: { id: true, dealNumber: true, companyName: true },
+      });
+      if (!deal) return null;
+
+      const spawned = await spawnMissingOperationsForDealTx(tx, {
+        dealId,
+        projectAssignDate: toIstMiddayDate(new Date()),
+      });
+      return { deal, spawnedCount: spawned.spawnedCount };
     });
 
-    if (!deal) return { success: false, error: "Deal not found." };
-
-    let count = await db.internalOperation.count();
-    let spawnedCount = 0;
-
-    for (const s of deal.services) {
-      // Check if child operation already exists for this line-item
-      const existing = deal.internalOperations.find(
-        (op) => op.dealServiceId === s.id
-      );
-
-      const normalizedTeam = normalizeTeamType(s.teamType);
-
-      if (!existing) {
-        count++;
-        const operationNumber = `OP-${new Date().getFullYear()}-${String(count).padStart(4, "0")}`;
-
-        // Initialize clean default workflow data per team type
-        const initialWorkflowData: Record<string, any> = {
-          companyType: (deal as any).companyType || "PVT LTD",
-          afterAllocation: "No",
-          dealServiceId: s.id,
-        };
-
-        if (normalizedTeam === "Incorporation") {
-          initialWorkflowData.docCollection = { status: "Pending" };
-          initialWorkflowData.nameApplication = { status: "In-process", resubmissions: [] };
-          initialWorkflowData.dscCreation = { status: "Pending" };
-          initialWorkflowData.finalFiling = { status: "Pending", resubmissions: [] };
-        } else if (normalizedTeam === "Compliance") {
-          initialWorkflowData.docCollection = { status: "Pending" };
-          initialWorkflowData.directorItr = { status: "Pending", fileRequired: "Yes", docCollection: "No" };
-          initialWorkflowData.accounting = { status: "Pending", docCollection: "Pending" };
-          initialWorkflowData.audit = { status: "Pending", docCollection: "Pending" };
-          initialWorkflowData.companyItr = { status: "Pending", document: "Yes" };
-        } else if (normalizedTeam === "Funding") {
-          initialWorkflowData.dprPitchDeck = { status: "In-process" };
-          initialWorkflowData.finance = { status: "Pending" };
-          initialWorkflowData.applicationSubmission = { status: "Pending" };
-        } else if (normalizedTeam === "Certification") {
-          initialWorkflowData.docCollectionDsc = { status: "Pending" };
-          initialWorkflowData.finalApplication = { status: "Pending" };
-        } else if (normalizedTeam === "Digital Marketing") {
-          initialWorkflowData.serviceScope = { status: "In-process", serviceTrack: "Website" };
-          initialWorkflowData.executionTracker = { status: "Pending" };
-          initialWorkflowData.socialMediaCalendar = [];
-        }
-
-        await db.internalOperation.create({
-          data: {
-            operationNumber,
-            dealId: deal.id,
-            dealServiceId: s.id,
-            serviceId: s.serviceId,
-            serviceName: s.serviceName,
-            teamType: normalizedTeam,
-            stage: OperationStage.OPERATION,
-            internalStage: "Doc Collection",
-            status: "In-process",
-            assignedEmployeeIds: [],
-            workflowData: initialWorkflowData,
-          },
-        });
-        spawnedCount++;
-      } else {
-        // Sync team type if modified in Legal
-        if (existing.teamType !== normalizedTeam) {
-          await db.internalOperation.update({
-            where: { id: existing.id },
-            data: { teamType: normalizedTeam },
-          });
-        }
-      }
-    }
+    if (!txResult) return { success: false, error: "Deal not found." };
+    const { deal, spawnedCount } = txResult;
 
     // Notify Operations HOD & TLs
     try {

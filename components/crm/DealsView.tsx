@@ -604,6 +604,7 @@ export default function DealsView({
           )
         );
         toast.success("Deal dispatched to Operations! Child execution files auto-spawned.");
+        router.refresh();
         if (selectedDeal && selectedDeal.id === dealId) {
           setSelectedDeal((prev) =>
             prev

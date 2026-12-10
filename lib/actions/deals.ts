@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
 import { requirePermission, checkPermission, hasDashboardAccess, isSuperAdminUser } from "@/lib/auth/rbac";
+import { spawnMissingOperationsForDealTx, toIstMiddayDate } from "@/lib/crm/operations-spawn";
 import { getOperationRbacFlags, canUserReadOperation, OPERATION_FULL_INCLUDE } from "@/lib/crm/operations-helpers";
 import {
   dealFormSchema,
@@ -1402,28 +1403,73 @@ export async function sendDealToOperationAction(dealId: string): Promise<ActionR
     const perm = await requirePermission(user, "CRM", "deals", "canEdit");
     if (!perm.allowed) return { success: false, error: perm.error };
 
-    const deal = await db.deal.findUnique({
-      where: { id: dealId },
-      include: { services: true },
+    const txRes = await db.$transaction(async (tx) => {
+      const deal = await tx.deal.findUnique({
+        where: { id: dealId },
+        include: { services: true },
+      });
+
+      if (!deal) {
+        return { ok: false as const, error: "Deal not found." };
+      }
+
+      if (deal.services.length === 0) {
+        return {
+          ok: false as const,
+          error: "Add at least one service to this Deal before sending to Operation.",
+        };
+      }
+
+      await tx.deal.update({
+        where: { id: dealId },
+        data: {
+          accountsStatus: "SENT_TO_OPERATION",
+          internalLegalStatus: LegalStatus.EXECUTED,
+          stage: DealStage.CLOSED_WON,
+        },
+      });
+
+      const spawned = await spawnMissingOperationsForDealTx(tx, {
+        dealId,
+        projectAssignDate: toIstMiddayDate(new Date()),
+        companyType: (deal as any).companyType || "PVT LTD",
+      });
+
+      return { ok: true as const, deal, spawnedCount: spawned.spawnedCount };
     });
 
-    if (!deal) return { success: false, error: "Deal not found." };
+    if (!txRes.ok) {
+      return { success: false, error: txRes.error };
+    }
 
-    // Advance deal status to SENT_TO_OPERATION & EXECUTED
-    await db.deal.update({
-      where: { id: dealId },
-      data: {
-        accountsStatus: "SENT_TO_OPERATION",
-        internalLegalStatus: LegalStatus.EXECUTED,
-        stage: DealStage.CLOSED_WON,
-      },
-    });
+    // Best-effort notification to Operations HOD & TLs (outside tx so it never rolls back valid ops)
+    try {
+      const operationLeaders = await db.employee.findMany({
+        where: {
+          department: "Operation",
+          systemRole: { in: ["HOD", "TEAM_LEADER"] },
+        },
+        select: { id: true },
+      });
 
-    // Auto-spawn child operations (1 per service!)
-    await autoSpawnDealOperationsAction(dealId);
+      if (operationLeaders.length > 0 && txRes.spawnedCount > 0) {
+        await db.notification.createMany({
+          data: operationLeaders.map((leader) => ({
+            recipientId: leader.id,
+            title: `New Operation Case(s) Spawned (${txRes.deal.dealNumber || "Deal"})`,
+            message: `${txRes.spawnedCount} execution file(s) created for ${txRes.deal.companyName}.`,
+            type: "ACTION_REQUIRED",
+            actionUrl: "/crm/operations",
+          })),
+        });
+      }
+    } catch (notifyErr) {
+      console.warn("[SendToOperation Notification Error]:", notifyErr);
+    }
 
     revalidatePath("/crm/deals");
     revalidatePath("/crm/operations");
+    revalidatePath("/admin");
 
     return { success: true };
   } catch (error: any) {

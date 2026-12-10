@@ -80,6 +80,27 @@ export async function generateNextReceiptNumber(
 }
 
 /**
+ * Generates the next sequential Operation Number for the given IST year (`OP-YYYY-XXXX`).
+ */
+export async function generateNextOperationNumber(
+  tx: DbOrTx = db,
+  year: number = getCurrentIstYear(),
+  offset = 0
+): Promise<string> {
+  const prefix = `OP-${year}-`;
+  const existing = await tx.internalOperation.findMany({
+    where: { operationNumber: { startsWith: prefix } },
+    select: { operationNumber: true },
+  });
+  return computeNextSequentialCode(
+    existing.map((o) => o.operationNumber),
+    prefix,
+    4,
+    offset
+  );
+}
+
+/**
  * Generates the next sequential Quotation Number for the given IST year (`QT-YYYY-XXXX`).
  */
 export async function generateNextQuotationNumber(
