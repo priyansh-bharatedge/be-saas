@@ -365,7 +365,7 @@ export const MODULE_REGISTRY: Record<string, ModuleConfig> = {
         key: "minimumPrice",
         label: "Min Price (₹)",
         type: "number",
-        required: true,
+        required: false,
         aliases: ["min price", "minimum price", "base price", "price", "cost", "fee", "min. price"],
         sampleValue: 9999,
       },
