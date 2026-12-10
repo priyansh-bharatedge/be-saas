@@ -200,6 +200,36 @@ export interface SerializedOpActivityRecord {
   projectAssignDate: string; // YYYY-MM-DD (IST)
   ageingDays: number;
   ageingBucketKey: AgeingBucketKey;
+  rolesOnCase?: string[];
+  isQualityCompleted?: boolean;
+}
+
+export interface EmployeeDirectoryOption {
+  id: string;
+  employeeId: string;
+  name: string;
+  designation: string;
+  department: string;
+  teams: OperationsTeamType[];
+  totalCases: number;
+  primaryRole: "TL" | "TM" | "Fulfillment";
+}
+
+export interface SelectedEmployeeSummary {
+  id: string;
+  employeeId: string;
+  name: string;
+  designation: string;
+  department: string;
+  teams: OperationsTeamType[];
+  primaryRole: string;
+  reportingTlName: string | null;
+  assignedTmNames: string[];
+  totalCases: number;
+  inProgressCount: number;
+  pendingCount: number;
+  qualityCompletedCount: number;
+  approvedSubTasksCount: number;
 }
 
 export interface DailyReportDetailChip {
@@ -331,4 +361,6 @@ export interface OperationsActivityPayload {
   }>;
   dailyReportEntries: DailyReportEntry[];
   records: SerializedOpActivityRecord[];
+  employeeDirectory?: EmployeeDirectoryOption[];
+  selectedEmployee?: SelectedEmployeeSummary | null;
 }

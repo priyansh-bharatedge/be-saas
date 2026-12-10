@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Calendar,
   ClipboardCheck,
@@ -123,8 +123,13 @@ function formatWorkDateDisplay(yyyyMmDd: string): string {
 
 export function OperationsActivityPanel() {
   const [teamType, setTeamType] = useState<OperationsTeamType>("Incorporation");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>("");
   const [employeeSearchInput, setEmployeeSearchInput] = useState("");
   const [employeeSearchQuery, setEmployeeSearchQuery] = useState("");
+  const [isEmpDropdownOpen, setIsEmpDropdownOpen] = useState(false);
+  const empSearchContainerRef = useRef<HTMLDivElement | null>(null);
+  const [empCaseSearch, setEmpCaseSearch] = useState("");
+  const [empCaseStageFilter, setEmpCaseStageFilter] = useState<string>("ALL");
   const [stageScope, setStageScope] = useState<"all" | "active">("all");
   const [stageFrom, setStageFrom] = useState("");
   const [stageTo, setStageTo] = useState("");
@@ -156,6 +161,20 @@ export function OperationsActivityPanel() {
     records: [],
   });
 
+  // Close autocomplete dropdown on outside click
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (
+        empSearchContainerRef.current &&
+        !empSearchContainerRef.current.contains(e.target as Node)
+      ) {
+        setIsEmpDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
   // Debounce employee search input
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -170,7 +189,8 @@ export function OperationsActivityPanel() {
     try {
       const params = new URLSearchParams();
       params.set("teamType", teamType);
-      if (employeeSearchQuery) params.set("employeeSearch", employeeSearchQuery);
+      if (selectedEmployeeId) params.set("selectedEmployeeId", selectedEmployeeId);
+      else if (employeeSearchQuery) params.set("employeeSearch", employeeSearchQuery);
       params.set("stageScope", stageScope);
       if (stageFrom) params.set("stageFrom", stageFrom);
       if (stageTo) params.set("stageTo", stageTo);
@@ -191,7 +211,7 @@ export function OperationsActivityPanel() {
     } finally {
       setIsLoading(false);
     }
-  }, [teamType, employeeSearchQuery, stageScope, stageFrom, stageTo, ageingFrom, ageingTo]);
+  }, [teamType, selectedEmployeeId, employeeSearchQuery, stageScope, stageFrom, stageTo, ageingFrom, ageingTo]);
 
   useEffect(() => {
     fetchOperationsActivity();
@@ -349,6 +369,50 @@ export function OperationsActivityPanel() {
     );
   };
 
+  const selectedEmp = data?.selectedEmployee || null;
+
+  const empDropdownSuggestions = useMemo(() => {
+    const dir = data?.employeeDirectory || [];
+    const q = employeeSearchInput.trim().toLowerCase();
+    const list = q
+      ? dir.filter(
+          (e) =>
+            e.name.toLowerCase().includes(q) ||
+            e.employeeId.toLowerCase().includes(q) ||
+            e.designation.toLowerCase().includes(q) ||
+            e.teams.some((t) => t.toLowerCase().includes(q))
+        )
+      : dir;
+    return list.slice(0, 12);
+  }, [data?.employeeDirectory, employeeSearchInput]);
+
+  const clearSelectedEmployee = () => {
+    setSelectedEmployeeId("");
+    setEmployeeSearchInput("");
+    setEmployeeSearchQuery("");
+    setEmpCaseSearch("");
+    setEmpCaseStageFilter("ALL");
+    setIsEmpDropdownOpen(false);
+  };
+
+  const filteredEmployeeCases = useMemo(() => {
+    if (!selectedEmp) return [];
+    const q = empCaseSearch.trim().toLowerCase();
+    return (data?.records || []).filter((r) => {
+      if (empCaseStageFilter !== "ALL" && r.operationStage !== empCaseStageFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        r.operationNumber.toLowerCase().includes(q) ||
+        r.companyName.toLowerCase().includes(q) ||
+        r.dealNumber.toLowerCase().includes(q) ||
+        r.serviceName.toLowerCase().includes(q) ||
+        r.operationStage.toLowerCase().includes(q)
+      );
+    });
+  }, [selectedEmp, data?.records, empCaseSearch, empCaseStageFilter]);
+
   return (
     <div className="space-y-6">
       {/* =========================================================================
@@ -382,30 +446,99 @@ export function OperationsActivityPanel() {
           })}
         </div>
 
-        <div className="relative w-full lg:w-80">
+        <div ref={empSearchContainerRef} className="relative w-full lg:w-80">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={employeeSearchInput}
-            onChange={(e) => setEmployeeSearchInput(e.target.value)}
+            onFocus={() => setIsEmpDropdownOpen(true)}
+            onChange={(e) => {
+              setEmployeeSearchInput(e.target.value);
+              setIsEmpDropdownOpen(true);
+              if (selectedEmployeeId && e.target.value.trim() === "") {
+                setSelectedEmployeeId("");
+              }
+            }}
             placeholder="Search employee by name or ID..."
             className="w-full h-9 pl-10 pr-8 rounded-full bg-slate-50 border border-slate-200/80 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
           />
-          {employeeSearchInput && (
+          {(employeeSearchInput || selectedEmployeeId) && (
             <button
               type="button"
-              onClick={() => {
-                setEmployeeSearchInput("");
-                setEmployeeSearchQuery("");
-              }}
+              onClick={clearSelectedEmployee}
               title="Clear employee search"
               className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           )}
+
+          {isEmpDropdownOpen && empDropdownSuggestions.length > 0 && (
+            <div className="absolute right-0 mt-1.5 w-full min-w-[300px] max-h-72 overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl z-40 p-1.5 space-y-0.5">
+              {empDropdownSuggestions.map((emp) => (
+                <button
+                  key={emp.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedEmployeeId(emp.id);
+                    setEmployeeSearchInput(emp.name);
+                    setIsEmpDropdownOpen(false);
+                    setEmpCaseSearch("");
+                    setEmpCaseStageFilter("ALL");
+                    if (emp.teams.length > 0 && !emp.teams.includes(teamType)) {
+                      setTeamType(emp.teams[0]);
+                    }
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-100/90 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900 truncate">
+                      {emp.name}
+                      {emp.employeeId && (
+                        <span className="ml-1.5 text-[10px] font-mono text-slate-400">
+                          {emp.employeeId}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      {emp.primaryRole}
+                      {emp.designation ? ` • ${emp.designation}` : ""}
+                      {emp.teams.length > 0 ? ` • ${emp.teams.join(", ")}` : ""}
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-900/5 text-slate-700 text-[10px] font-bold shrink-0 tabular-nums">
+                    {emp.totalCases} cases
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
+
+      {selectedEmp && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-900 text-white px-4 py-2.5 text-xs shadow-xs">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-slate-300 font-medium">Filtered by Employee:</span>
+            <span className="font-bold">
+              {selectedEmp.name} ({selectedEmp.primaryRole}
+              {selectedEmp.teams.length > 0 ? ` • ${selectedEmp.teams.join(", ")}` : ""})
+            </span>
+            {selectedEmp.employeeId && (
+              <span className="px-2 py-0.5 rounded-full bg-white/15 font-mono text-[10px]">
+                {selectedEmp.employeeId}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={clearSelectedEmployee}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold transition-colors cursor-pointer"
+          >
+            Clear Filter <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-4 text-xs text-rose-700 font-medium flex items-center justify-between">
@@ -480,62 +613,294 @@ export function OperationsActivityPanel() {
           </div>
         </button>
 
-        {/* Card 3: Team Leaders */}
-        <button
-          type="button"
-          onClick={() =>
-            openDrillDown(
-              `${teamType} — Team Leaders Cases`,
-              `Cases assigned across ${data?.kpis.teamLeadersCount ?? 0} active Team Leaders`,
-              (r) => r.tlId !== "__UNASSIGNED_TL__"
-            )
-          }
-          className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-purple-200/80 shadow-xs hover:border-purple-400 hover:shadow-md transition-all cursor-pointer group"
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-              Team Leaders
-            </span>
-            <div className="h-8 w-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center group-hover:scale-105 transition-transform">
-              <Users className="h-4 w-4" />
+        {/* Card 3: Team Leaders OR Role & Team Breakdown */}
+        {selectedEmp ? (
+          <div className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-purple-200/80 shadow-xs">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                Role & Team Breakdown
+              </span>
+              <div className="h-8 w-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center">
+                <Users className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="text-xl font-black tracking-tight text-purple-700 truncate">
+              {selectedEmp.primaryRole} • {selectedEmp.teams.join(", ") || teamType}
+            </div>
+            <div className="text-[10px] text-purple-600 font-bold uppercase tracking-wider mt-1.5 truncate">
+              {selectedEmp.reportingTlName
+                ? `Reports to TL: ${selectedEmp.reportingTlName}`
+                : selectedEmp.assignedTmNames.length > 0
+                ? `Manages ${selectedEmp.assignedTmNames.length} TM(s)`
+                : selectedEmp.designation || "Operations Staff"}
             </div>
           </div>
-          <div className="text-3xl font-black tracking-tight tabular-nums text-purple-700">
-            {isLoading && !data ? "—" : data?.kpis.teamLeadersCount ?? 0}
-          </div>
-          <div className="text-[10px] text-purple-600 font-bold uppercase tracking-wider mt-1">
-            Distinct active TLs • Click to inspect
-          </div>
-        </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() =>
+              openDrillDown(
+                `${teamType} — Team Leaders Cases`,
+                `Cases assigned across ${data?.kpis.teamLeadersCount ?? 0} active Team Leaders`,
+                (r) => r.tlId !== "__UNASSIGNED_TL__"
+              )
+            }
+            className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-purple-200/80 shadow-xs hover:border-purple-400 hover:shadow-md transition-all cursor-pointer group"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                Team Leaders
+              </span>
+              <div className="h-8 w-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <Users className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="text-3xl font-black tracking-tight tabular-nums text-purple-700">
+              {isLoading && !data ? "—" : data?.kpis.teamLeadersCount ?? 0}
+            </div>
+            <div className="text-[10px] text-purple-600 font-bold uppercase tracking-wider mt-1">
+              Distinct active TLs • Click to inspect
+            </div>
+          </button>
+        )}
 
-        {/* Card 4: Team Members */}
-        <button
-          type="button"
-          onClick={() =>
-            openDrillDown(
-              `${teamType} — Team Members Cases`,
-              `Cases assigned across ${data?.kpis.teamMembersCount ?? 0} active Team Members`,
-              (r) => r.tmId !== "__UNASSIGNED_TM__"
-            )
-          }
-          className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-emerald-200/80 shadow-xs hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer group"
-        >
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-              Team Members
-            </span>
-            <div className="h-8 w-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition-transform">
-              <UserCheck className="h-4 w-4" />
+        {/* Card 4: Team Members OR Completed / Quality Handover Cases */}
+        {selectedEmp ? (
+          <button
+            type="button"
+            onClick={() =>
+              openDrillDown(
+                `${selectedEmp.name} — Completed / Quality Cases`,
+                "Cases moved to Quality or completed for this employee",
+                (r) => Boolean(r.isQualityCompleted)
+              )
+            }
+            className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-emerald-200/80 shadow-xs hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer group"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                Completed / Quality
+              </span>
+              <div className="h-8 w-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <ShieldCheck className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="text-3xl font-black tracking-tight tabular-nums text-emerald-700">
+              {selectedEmp.qualityCompletedCount}
+            </div>
+            <div className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider mt-1">
+              Quality / Completed • Click to inspect
+            </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() =>
+              openDrillDown(
+                `${teamType} — Team Members Cases`,
+                `Cases assigned across ${data?.kpis.teamMembersCount ?? 0} active Team Members`,
+                (r) => r.tmId !== "__UNASSIGNED_TM__"
+              )
+            }
+            className="text-left relative overflow-hidden rounded-3xl bg-white/85 backdrop-blur-xl p-5 border border-emerald-200/80 shadow-xs hover:border-emerald-400 hover:shadow-md transition-all cursor-pointer group"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                Team Members
+              </span>
+              <div className="h-8 w-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <UserCheck className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="text-3xl font-black tracking-tight tabular-nums text-emerald-700">
+              {isLoading && !data ? "—" : data?.kpis.teamMembersCount ?? 0}
+            </div>
+            <div className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider mt-1">
+              Distinct active TMs • Click to inspect
+            </div>
+          </button>
+        )}
+      </div>
+
+      {/* =========================================================================
+          SELECTED EMPLOYEE OPERATIONS PROFILE & CASE TABLE
+         ========================================================================= */}
+      {selectedEmp && (
+        <div className="rounded-3xl bg-white/90 backdrop-blur-xl p-6 border border-slate-200/90 shadow-xs space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="flex items-start gap-3">
+              <div className="h-11 w-11 rounded-2xl bg-slate-900 text-white font-black text-sm flex items-center justify-center shrink-0">
+                {selectedEmp.name
+                  .split(" ")
+                  .map((p) => p[0])
+                  .join("")
+                  .slice(0, 2)
+                  .toUpperCase()}
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-bold text-slate-900">{selectedEmp.name}</h3>
+                  {selectedEmp.employeeId && (
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-mono text-[10px] font-bold">
+                      {selectedEmp.employeeId}
+                    </span>
+                  )}
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                    {selectedEmp.primaryRole}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedEmp.designation || "Operations Executive"}
+                  {selectedEmp.teams.length > 0
+                    ? ` • Teams: ${selectedEmp.teams.join(", ")}`
+                    : ""}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="rounded-2xl bg-slate-50 border border-slate-200/70 px-3.5 py-2">
+                <p className="text-[10px] font-bold text-slate-400 uppercase">Total Handled</p>
+                <p className="text-lg font-black text-slate-900 tabular-nums">
+                  {selectedEmp.totalCases}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-amber-50/70 border border-amber-200/70 px-3.5 py-2">
+                <p className="text-[10px] font-bold text-amber-700 uppercase">In Progress</p>
+                <p className="text-lg font-black text-amber-700 tabular-nums">
+                  {selectedEmp.inProgressCount}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200/70 px-3.5 py-2">
+                <p className="text-[10px] font-bold text-emerald-700 uppercase">Sent to Quality</p>
+                <p className="text-lg font-black text-emerald-700 tabular-nums">
+                  {selectedEmp.qualityCompletedCount}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-sky-50/70 border border-sky-200/70 px-3.5 py-2">
+                <p className="text-[10px] font-bold text-sky-700 uppercase">Approved Sub-Tasks</p>
+                <p className="text-lg font-black text-sky-700 tabular-nums">
+                  {selectedEmp.approvedSubTasksCount}
+                </p>
+              </div>
             </div>
           </div>
-          <div className="text-3xl font-black tracking-tight tabular-nums text-emerald-700">
-            {isLoading && !data ? "—" : data?.kpis.teamMembersCount ?? 0}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={empCaseSearch}
+                onChange={(e) => setEmpCaseSearch(e.target.value)}
+                placeholder="Filter employee cases..."
+                className="w-full h-8 pl-8 pr-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+              />
+            </div>
+
+            <select
+              value={empCaseStageFilter}
+              onChange={(e) => setEmpCaseStageFilter(e.target.value)}
+              className="h-8 px-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-700 focus:outline-none"
+            >
+              <option value="ALL">All Stages ({(data?.records || []).length})</option>
+              {Array.from(new Set((data?.records || []).map((r) => r.operationStage))).map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
           </div>
-          <div className="text-[10px] text-emerald-700 font-bold uppercase tracking-wider mt-1">
-            Distinct active TMs • Click to inspect
+
+          <div className="w-full overflow-x-auto scrollbar-thin rounded-2xl border border-slate-200/80">
+            <table className="w-full text-left border-collapse min-w-[760px]">
+              <thead>
+                <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                  <th className="py-3 px-4">Operation # & Date</th>
+                  <th className="py-3 px-4">Parent Deal & Company</th>
+                  <th className="py-3 px-4">Service Name & Team Type</th>
+                  <th className="py-3 px-4">Role on Case</th>
+                  <th className="py-3 px-4">Current Operation Stage & Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {filteredEmployeeCases.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-400">
+                      No matching operation cases found for {selectedEmp.name}.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEmployeeCases.map((rec) => (
+                    <tr
+                      key={rec.id}
+                      onClick={() =>
+                        openDrillDown(
+                          `${rec.operationNumber} — ${rec.serviceName}`,
+                          `${rec.companyName} (${rec.teamType})`,
+                          (r) => r.id === rec.id
+                        )
+                      }
+                      className="hover:bg-slate-50/80 transition-colors cursor-pointer"
+                    >
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-bold text-slate-900">{rec.operationNumber}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {formatWorkDateDisplay(rec.projectAssignDate)}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">{rec.companyName}</div>
+                        {rec.dealNumber && (
+                          <div className="text-[11px] text-slate-500 font-mono">
+                            {rec.dealNumber}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-800">{rec.serviceName}</div>
+                        <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 text-[10px] font-semibold">
+                          {rec.teamType}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-wrap gap-1">
+                          {(rec.rolesOnCase && rec.rolesOnCase.length > 0
+                            ? rec.rolesOnCase
+                            : ["Assigned"]
+                          ).map((roleLabel) => (
+                            <span
+                              key={roleLabel}
+                              className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/60 text-[10px] font-bold"
+                            >
+                              {roleLabel}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-800">{rec.operationStage}</div>
+                        <span
+                          className={cn(
+                            "inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold",
+                            rec.isQualityCompleted
+                              ? "bg-emerald-50 text-emerald-700"
+                              : rec.isPending
+                              ? "bg-amber-50 text-amber-700"
+                              : "bg-sky-50 text-sky-700"
+                          )}
+                        >
+                          {rec.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
-        </button>
-      </div>
+        </div>
+      )}
 
       {/* =========================================================================
           DAILY REPORT (APPROVED FULFILLMENT SUBSECTION LOGS — 3 CLEAN COLUMNS)
@@ -549,14 +914,16 @@ export function OperationsActivityPanel() {
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  Daily Report — {teamType}
+                  Daily Report — {selectedEmp ? selectedEmp.name : teamType}
                 </h3>
                 <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[10px] font-bold tabular-nums">
                   {visibleDailyEntries.length} Approved
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
-                {teamType === "Incorporation"
+                {selectedEmp
+                  ? `Approved fulfillment entries for ${selectedEmp.name} across ${selectedEmp.teams.join(", ") || teamType} • Click any row to inspect`
+                  : teamType === "Incorporation"
                   ? "Approved entries in DSC Creation & Registration or Final Filing • Click any row to inspect"
                   : teamType === "Funding"
                   ? "Approved entries in Application Submission • Click any row to inspect"
@@ -567,7 +934,7 @@ export function OperationsActivityPanel() {
             </div>
           </div>
 
-          {DAILY_REPORT_SUBSECTIONS[teamType].length > 0 && (
+          {(selectedEmp || DAILY_REPORT_SUBSECTIONS[teamType].length > 0) && (
             <div className="flex items-center gap-2 flex-wrap">
               {/* Quick Date Pills */}
               <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-full">

@@ -11,11 +11,13 @@ import {
   DAILY_REPORT_SUBSECTIONS,
   DailyReportDetailChip,
   DailyReportEntry,
+  EmployeeDirectoryOption,
   getAgeingBucketForDays,
   isStagePendingForTeam,
   normalizeOperationsTeamType,
   OperationsActivityPayload,
   OperationsTeamType,
+  SelectedEmployeeSummary,
   SerializedOpActivityRecord,
   TEAM_STAGES_MAP,
   WORKFLOW_SECTION_LABELS,
@@ -48,6 +50,61 @@ function teamTypeWhereValues(teamType: OperationsTeamType): string[] {
   return [teamType];
 }
 
+const WORKFLOW_ROLE_LABELS: Record<string, string> = {
+  dprPitchDeck: "DPR Creator",
+  finance: "Finance Creator",
+  applicationSubmission: "App Submitter",
+  finalFiling: "Final Filing",
+  finalApplication: "App Submitter",
+  dscCreation: "DSC Creator",
+  docCollection: "Doc Collection",
+  docCollectionDsc: "Doc Collection",
+  accounting: "Accounting",
+  audit: "Audit",
+  companyItr: "Company ITR",
+  directorItr: "Director ITR",
+  boardResolution: "Board Resolution",
+  executionTracker: "Execution",
+  serviceScope: "Onboarding",
+};
+
+function extractWorkflowEmployeeDetails(rawWf: unknown): {
+  employeeIds: Set<string>;
+  rolesByEmpId: Map<string, Set<string>>;
+  approvedCountByEmpId: Map<string, number>;
+} {
+  const employeeIds = new Set<string>();
+  const rolesByEmpId = new Map<string, Set<string>>();
+  const approvedCountByEmpId = new Map<string, number>();
+
+  if (!rawWf || typeof rawWf !== "object" || Array.isArray(rawWf)) {
+    return { employeeIds, rolesByEmpId, approvedCountByEmpId };
+  }
+
+  for (const [secKey, rawSec] of Object.entries(rawWf as Record<string, unknown>)) {
+    if (!rawSec || typeof rawSec !== "object" || Array.isArray(rawSec)) continue;
+    const sec = rawSec as Record<string, unknown>;
+    const empId =
+      (typeof sec.employeeId === "string" && sec.employeeId.trim()) ||
+      (typeof sec.assigneeId === "string" && sec.assigneeId.trim()) ||
+      (typeof sec.assignedTo === "string" && sec.assignedTo.trim()) ||
+      "";
+    if (!empId) continue;
+
+    employeeIds.add(empId);
+    const roleSet = rolesByEmpId.get(empId) || new Set<string>();
+    roleSet.add(WORKFLOW_ROLE_LABELS[secKey] || "Fulfillment");
+    rolesByEmpId.set(empId, roleSet);
+
+    const statusStr = typeof sec.status === "string" ? sec.status.trim().toLowerCase() : "";
+    if (statusStr === "approved") {
+      approvedCountByEmpId.set(empId, (approvedCountByEmpId.get(empId) || 0) + 1);
+    }
+  }
+
+  return { employeeIds, rolesByEmpId, approvedCountByEmpId };
+}
+
 export async function GET(req: NextRequest) {
   try {
     const user = await getCurrentUser();
@@ -66,6 +123,7 @@ export async function GET(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const teamType = normalizeOperationsTeamType(searchParams.get("teamType"));
+    const selectedEmployeeId = (searchParams.get("selectedEmployeeId") || "").trim();
     const employeeSearch = (searchParams.get("employeeSearch") || "").trim();
     const stageScope = searchParams.get("stageScope") === "active" ? "active" : "all";
     const stageFrom = (searchParams.get("stageFrom") || "").trim();
@@ -73,25 +131,8 @@ export async function GET(req: NextRequest) {
     const ageingFrom = (searchParams.get("ageingFrom") || "").trim();
     const ageingTo = (searchParams.get("ageingTo") || "").trim();
 
-    const teamVariants = teamTypeWhereValues(teamType);
-
-    const rawOps = await db.internalOperation.findMany({
-      where: scope
-        ? {
-            AND: [
-              {
-                OR: teamVariants.map((tv) => ({
-                  teamType: { equals: tv, mode: "insensitive" as const },
-                })),
-              },
-              scope.operation,
-            ],
-          }
-        : {
-            OR: teamVariants.map((tv) => ({
-              teamType: { equals: tv, mode: "insensitive" as const },
-            })),
-          },
+    const allScopedOps = await db.internalOperation.findMany({
+      where: scope ? scope.operation : undefined,
       select: {
         id: true,
         operationNumber: true,
@@ -102,6 +143,7 @@ export async function GET(req: NextRequest) {
         internalStage: true,
         status: true,
         projectAssignDate: true,
+        assignedEmployeeIds: true,
         workflowData: true,
         createdAt: true,
         updatedAt: true,
@@ -132,18 +174,131 @@ export async function GET(req: NextRequest) {
       orderBy: [{ projectAssignDate: "desc" }, { createdAt: "desc" }],
     });
 
+    // Build cross-team employeeDirectory for autocomplete search
+    const dirTrackMap = new Map<
+      string,
+      {
+        teams: Set<OperationsTeamType>;
+        opIds: Set<string>;
+        tlCount: number;
+        tmCount: number;
+        fulfillmentCount: number;
+      }
+    >();
+    const trackDirEmp = (
+      empId: string,
+      opId: string,
+      opTeam: OperationsTeamType,
+      kind: "TL" | "TM" | "Fulfillment"
+    ) => {
+      if (!empId) return;
+      const entry = dirTrackMap.get(empId) || {
+        teams: new Set<OperationsTeamType>(),
+        opIds: new Set<string>(),
+        tlCount: 0,
+        tmCount: 0,
+        fulfillmentCount: 0,
+      };
+      entry.teams.add(opTeam);
+      entry.opIds.add(opId);
+      if (kind === "TL") entry.tlCount++;
+      else if (kind === "TM") entry.tmCount++;
+      else entry.fulfillmentCount++;
+      dirTrackMap.set(empId, entry);
+    };
+
+    for (const op of allScopedOps) {
+      const opTeam = normalizeOperationsTeamType(op.teamType);
+      if (op.assignedTl?.id) trackDirEmp(op.assignedTl.id, op.id, opTeam, "TL");
+      if (op.assignedTm?.id) trackDirEmp(op.assignedTm.id, op.id, opTeam, "TM");
+      const wfMeta = extractWorkflowEmployeeDetails(op.workflowData);
+      for (const wfEmpId of wfMeta.employeeIds) {
+        trackDirEmp(wfEmpId, op.id, opTeam, "Fulfillment");
+      }
+    }
+
+    const activeEmpRows = await db.employee.findMany({
+      where: {
+        OR: [
+          { id: { in: Array.from(dirTrackMap.keys()) } },
+          { department: { contains: "Operation", mode: "insensitive" } },
+        ],
+        status: "ACTIVE",
+      },
+      select: {
+        id: true,
+        employeeId: true,
+        firstName: true,
+        lastName: true,
+        designation: true,
+        department: true,
+        teamLeader: {
+          select: { firstName: true, lastName: true },
+        },
+        teamMembers: {
+          select: { firstName: true, lastName: true },
+        },
+      },
+      orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+    });
+
+    const empByIdMap = new Map(activeEmpRows.map((e) => [e.id, e]));
+    const employeeDirectory: EmployeeDirectoryOption[] = activeEmpRows.map((e) => {
+      const track = dirTrackMap.get(e.id);
+      const primaryRole: EmployeeDirectoryOption["primaryRole"] =
+        track && track.tlCount > 0
+          ? "TL"
+          : track && track.tmCount > 0
+          ? "TM"
+          : (e.designation || "").toLowerCase().includes("lead")
+          ? "TL"
+          : "TM";
+      return {
+        id: e.id,
+        employeeId: e.employeeId,
+        name: `${e.firstName} ${e.lastName}`.trim(),
+        designation: e.designation || "",
+        department: e.department || "",
+        teams: track ? Array.from(track.teams) : [],
+        totalCases: track ? track.opIds.size : 0,
+        primaryRole,
+      };
+    });
+
+    // Determine working operations set:
+    // If selectedEmployeeId is active, show ALL cross-team operations assigned to that employee!
+    // Otherwise, scope to the selected Operations Team Type tab.
+    const teamVariants = new Set(teamTypeWhereValues(teamType).map((v) => v.toLowerCase()));
+    const rawOps = selectedEmployeeId
+      ? allScopedOps.filter((op) => {
+          if (op.assignedTl?.id === selectedEmployeeId) return true;
+          if (op.assignedTm?.id === selectedEmployeeId) return true;
+          if (Array.isArray(op.assignedEmployeeIds) && op.assignedEmployeeIds.includes(selectedEmployeeId)) {
+            return true;
+          }
+          const wfMeta = extractWorkflowEmployeeDetails(op.workflowData);
+          return wfMeta.employeeIds.has(selectedEmployeeId);
+        })
+      : allScopedOps.filter((op) => teamVariants.has((op.teamType || "").trim().toLowerCase()));
+
     const todayIstStr = toIstDateStr(new Date());
 
-    // Serialize all records for selected teamType
+    // Serialize records
     const allTeamRecords: SerializedOpActivityRecord[] = rawOps.map((op) => {
+      const opTeam = normalizeOperationsTeamType(op.teamType);
       const assignRefDate = op.projectAssignDate || op.createdAt;
       const assignDateStr = toIstDateStr(assignRefDate);
       const ageingDays = diffIstDays(assignDateStr, todayIstStr);
       const ageingBucket = getAgeingBucketForDays(ageingDays);
 
       const operationStage = (op.internalStage || "").trim() || "Document pending from client";
-      const isPending = isStagePendingForTeam(teamType, operationStage);
+      const isPending = isStagePendingForTeam(opTeam, operationStage);
       const upperStatus = (op.status || "").toUpperCase();
+      const isQualityCompleted =
+        op.stage === "QUALITY" ||
+        upperStatus === "APPROVED" ||
+        upperStatus === "COMPLETED" ||
+        operationStage.toLowerCase().includes("completed");
       const isActiveCase =
         upperStatus !== "COMPLETED" &&
         upperStatus !== "CANCELLED";
@@ -155,6 +310,19 @@ export async function GET(req: NextRequest) {
         ? `${op.assignedTm.firstName} ${op.assignedTm.lastName}`.trim()
         : "Unassigned TM";
 
+      const rolesOnCase: string[] = [];
+      if (selectedEmployeeId) {
+        if (op.assignedTl?.id === selectedEmployeeId) rolesOnCase.push("TL");
+        if (op.assignedTm?.id === selectedEmployeeId) rolesOnCase.push("TM");
+        const wfMeta = extractWorkflowEmployeeDetails(op.workflowData);
+        const wfRoles = wfMeta.rolesByEmpId.get(selectedEmployeeId);
+        if (wfRoles) {
+          for (const r of wfRoles) {
+            if (!rolesOnCase.includes(r)) rolesOnCase.push(r);
+          }
+        }
+      }
+
       return {
         id: op.id,
         operationNumber: op.operationNumber,
@@ -163,11 +331,13 @@ export async function GET(req: NextRequest) {
         companyName: op.deal?.companyName || "Unknown Company",
         clientName: op.deal?.contactName || "",
         serviceName: op.serviceName || "Unassigned Scheme",
-        teamType,
+        teamType: opTeam,
         operationStage,
         status: op.status,
         isPending,
         isActiveCase,
+        isQualityCompleted,
+        rolesOnCase,
         tlId: op.assignedTl?.id || "__UNASSIGNED_TL__",
         tlName,
         tlEmployeeId: op.assignedTl?.employeeId || "",
@@ -483,10 +653,10 @@ export async function GET(req: NextRequest) {
 
     const workflowAssigneeIds = new Set<string>();
 
-    const allowedSubsections = new Set(DAILY_REPORT_SUBSECTIONS[teamType]);
-
     for (const op of rawOps) {
-      if (allowedSubsections.size === 0) break;
+      const opTeam = normalizeOperationsTeamType(op.teamType);
+      const allowedSubsections = new Set(DAILY_REPORT_SUBSECTIONS[opTeam]);
+      if (allowedSubsections.size === 0) continue;
 
       const wf =
         op.workflowData && typeof op.workflowData === "object" && !Array.isArray(op.workflowData)
@@ -592,7 +762,11 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    if (searchLower) {
+    if (selectedEmployeeId) {
+      dailyReportEntries = dailyReportEntries.filter(
+        (e) => e.assigneeId === selectedEmployeeId
+      );
+    } else if (searchLower) {
       dailyReportEntries = dailyReportEntries.filter(
         (e) =>
           e.assigneeName.toLowerCase().includes(searchLower) ||
@@ -607,6 +781,44 @@ export async function GET(req: NextRequest) {
         a.assigneeName.localeCompare(b.assigneeName) ||
         a.operationNumber.localeCompare(b.operationNumber)
     );
+
+    let selectedEmployee: SelectedEmployeeSummary | null = null;
+    if (selectedEmployeeId) {
+      const empRow = empByIdMap.get(selectedEmployeeId);
+      const dirOption = employeeDirectory.find((d) => d.id === selectedEmployeeId);
+      let approvedSubTasksCount = 0;
+      for (const op of rawOps) {
+        const wfMeta = extractWorkflowEmployeeDetails(op.workflowData);
+        approvedSubTasksCount += wfMeta.approvedCountByEmpId.get(selectedEmployeeId) || 0;
+      }
+      const qualityCompletedCount = filteredRecords.filter((r) => r.isQualityCompleted).length;
+      const inProgressCount = filteredRecords.filter((r) => !r.isQualityCompleted).length;
+      const reportingTlName = empRow?.teamLeader
+        ? `${empRow.teamLeader.firstName} ${empRow.teamLeader.lastName}`.trim()
+        : null;
+      const assignedTmNames = empRow?.teamMembers
+        ? empRow.teamMembers.map((m) => `${m.firstName} ${m.lastName}`.trim())
+        : [];
+
+      selectedEmployee = {
+        id: selectedEmployeeId,
+        employeeId: empRow?.employeeId || dirOption?.employeeId || "",
+        name: empRow
+          ? `${empRow.firstName} ${empRow.lastName}`.trim()
+          : dirOption?.name || "Selected Employee",
+        designation: empRow?.designation || dirOption?.designation || "",
+        department: empRow?.department || dirOption?.department || "",
+        teams: dirOption?.teams || [],
+        primaryRole: dirOption?.primaryRole || "TM",
+        reportingTlName,
+        assignedTmNames,
+        totalCases: filteredRecords.length,
+        inProgressCount,
+        pendingCount: totalPendingCases,
+        qualityCompletedCount,
+        approvedSubTasksCount,
+      };
+    }
 
     const payload: OperationsActivityPayload = {
       teamType,
@@ -633,6 +845,8 @@ export async function GET(req: NextRequest) {
       schemeSummary,
       dailyReportEntries,
       records: filteredRecords,
+      employeeDirectory,
+      selectedEmployee,
     };
 
     return NextResponse.json({ success: true, data: payload });
