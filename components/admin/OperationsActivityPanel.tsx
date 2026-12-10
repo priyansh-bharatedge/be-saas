@@ -418,7 +418,7 @@ export function OperationsActivityPanel() {
       {/* =========================================================================
           TOP TEAM SELECTOR (5 OPERATIONS TEAMS ONLY) + GLOBAL EMPLOYEE SEARCH
          ========================================================================= */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-3xl bg-white/80 backdrop-blur-xl p-3.5 border border-slate-200/80 shadow-xs">
+      <div className="relative z-40 flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-3xl bg-white/80 backdrop-blur-xl p-3.5 border border-slate-200/80 shadow-xs">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2">
             Operations Team:
@@ -474,7 +474,7 @@ export function OperationsActivityPanel() {
           )}
 
           {isEmpDropdownOpen && empDropdownSuggestions.length > 0 && (
-            <div className="absolute right-0 mt-1.5 w-full min-w-[300px] max-h-72 overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl z-40 p-1.5 space-y-0.5">
+            <div className="absolute right-0 mt-1.5 w-full min-w-[300px] max-h-72 overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl z-[9999] p-1.5 space-y-0.5">
               {empDropdownSuggestions.map((emp) => (
                 <button
                   key={emp.id}
