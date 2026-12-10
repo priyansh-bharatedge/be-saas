@@ -49,7 +49,7 @@ export default function ServiceFormModal({
       code: "",
       remarks: "",
       description: "",
-      minimumPrice: 5000,
+      minimumPrice: "" as unknown as number,
       govtFee: 0,
       profFee: 0,
       outsourceCost: 0,
@@ -97,7 +97,7 @@ export default function ServiceFormModal({
         code: "",
         remarks: "",
         description: "",
-        minimumPrice: 5000,
+        minimumPrice: "" as unknown as number,
         govtFee: 0,
         profFee: 0,
         outsourceCost: 0,
@@ -112,9 +112,11 @@ export default function ServiceFormModal({
   const handleFormSubmit = async (data: ServiceFormData) => {
     const gFee = Number(data.govtFee) || 0;
     const pFee = Number(data.profFee) || 0;
+    const minPrice = Number.isFinite(Number(data.minimumPrice)) ? Math.max(0, Number(data.minimumPrice)) : 0;
     const autoCost = gFee + pFee;
     await onSubmit({
       ...data,
+      minimumPrice: minPrice,
       govtFee: gFee,
       profFee: pFee,
       outsourceCost: autoCost,
@@ -248,12 +250,11 @@ export default function ServiceFormModal({
           {/* Pricing & Tax: Min Floor Price, SAC Code, GST Rate */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-slate-700">
-                Min Price (₹) <span className="text-rose-500">*</span>
-              </Label>
+              <Label className="text-xs font-semibold text-slate-700">Min Price (₹)</Label>
               <Input
                 type="number"
                 step="any"
+                placeholder="0"
                 {...register("minimumPrice", { valueAsNumber: true })}
                 className="h-9 text-xs rounded-xl font-medium"
               />

@@ -173,9 +173,9 @@ export const dealFormSchema = z.object({
   panNumber: z
     .string()
     .trim()
-    .regex(/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/, "Invalid PAN format (e.g. ABCDE1234F)")
-    .optional()
-    .or(z.literal("")),
+    .transform((v) => v.toUpperCase())
+    .refine((v) => v.length > 0, "PAN Card Number is required")
+    .refine((v) => /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(v), "Invalid PAN format (e.g. ABCDE1234F)"),
   stage: z.nativeEnum(DealStage).default(DealStage.LEAD),
 
   // Client Section
@@ -187,7 +187,7 @@ export const dealFormSchema = z.object({
   clientGender: z.string().trim().optional().or(z.literal("")),
   clientState: z.string().trim().optional().or(z.literal("")),
   clientCity: z.string().trim().optional().or(z.literal("")),
-  clientAddress: z.string().trim().optional().or(z.literal("")),
+  clientAddress: z.string().trim().min(1, "Client Address is required"),
 
   // Company Section
   companyName: z.string().trim().min(2, "Company / Entity name is required"),

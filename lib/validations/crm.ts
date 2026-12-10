@@ -8,7 +8,16 @@ export const serviceSchema = z.object({
   name: z.string().trim().min(2, "Particular / Service name must be at least 2 characters").max(255),
   code: z.string().trim().max(50).optional().or(z.literal("")),
   description: z.string().trim().max(2000).optional().or(z.literal("")),
-  minimumPrice: z.coerce.number().min(0, "Min Price cannot be negative"),
+  minimumPrice: z.preprocess(
+    (val) =>
+      val === "" ||
+      val === null ||
+      val === undefined ||
+      (typeof val === "number" && Number.isNaN(val))
+        ? 0
+        : val,
+    z.coerce.number().min(0, "Min Price cannot be negative").default(0)
+  ),
   govtFee: z.coerce.number().min(0, "Govt Fee cannot be negative").default(0),
   profFee: z.coerce.number().min(0, "Prof Fee cannot be negative").default(0),
   outsourceCost: z.coerce.number().min(0).optional().default(0),

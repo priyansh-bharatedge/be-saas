@@ -898,12 +898,17 @@ export default function DealFormModal({
               </div>
 
               <div className="md:col-span-3">
-                <Label className="text-xs font-medium text-slate-700">Client Address</Label>
+                <Label className="text-xs font-medium text-slate-700">
+                  Client Address <span className="text-rose-500">*</span>
+                </Label>
                 <Input
                   {...register("clientAddress")}
                   placeholder="Full residential or commercial address"
                   className="mt-1 text-xs"
                 />
+                {errors.clientAddress && (
+                  <p className="text-[10px] text-rose-500 mt-1">{errors.clientAddress.message}</p>
+                )}
               </div>
             </div>
           </div>
@@ -982,10 +987,17 @@ export default function DealFormModal({
               </div>
 
               <div>
-                <Label className="text-xs font-medium text-slate-700">PAN Card Number</Label>
+                <Label className="text-xs font-medium text-slate-700">
+                  PAN Card Number <span className="text-rose-500">*</span>
+                </Label>
                 <Input
-                  {...register("panNumber")}
+                  {...register("panNumber", {
+                    onChange: (e) => {
+                      e.target.value = e.target.value.toUpperCase();
+                    },
+                  })}
                   placeholder="e.g. ABCDE1234F"
+                  maxLength={10}
                   className="mt-1 text-xs uppercase font-mono"
                 />
                 {errors.panNumber && (
