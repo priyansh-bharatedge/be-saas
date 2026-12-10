@@ -1228,29 +1228,59 @@ export async function deletePaymentRecordAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized.", statusCode: 401 };
-
-    const perm = await requirePermission(user, "CRM", "payment_records", "canView");
-    if (!perm.allowed) return { success: false, error: perm.error, statusCode: 403 };
+    if (!isSuperAdminUser(user as Parameters<typeof isSuperAdminUser>[0])) {
+      return {
+        success: false,
+        error: "Forbidden: Only Super Admin can delete payment records.",
+        statusCode: 403,
+      };
+    }
 
     const payment = await db.paymentRecord.findUnique({
       where: { id },
-      select: { id: true, status: true, recordedById: true },
+      select: { id: true, dealId: true },
     });
     if (!payment) {
       return { success: false, error: "Payment record not found.", statusCode: 404 };
     }
 
-    const auth = authorizePaymentModification(user, payment);
-    if (!auth.allowed) {
-      return {
-        success: false,
-        error: auth.error || "Forbidden.",
-        statusCode: auth.statusCode || 403,
-      };
-    }
+    await db.$transaction(async (tx) => {
+      await tx.paymentRecord.delete({ where: { id } });
 
-    await db.paymentRecord.delete({ where: { id } });
+      if (payment.dealId) {
+        const [deal, verifiedPayments] = await Promise.all([
+          tx.deal.findUnique({
+            where: { id: payment.dealId },
+            select: { id: true, totalValue: true, value: true },
+          }),
+          tx.paymentRecord.findMany({
+            where: { dealId: payment.dealId, status: "VERIFIED" },
+            select: { amount: true },
+          }),
+        ]);
+
+        if (deal) {
+          const totalReceived = verifiedPayments.reduce(
+            (sum, p) => sum + Number(p.amount || 0),
+            0
+          );
+          const totalVal = Number(deal.totalValue ?? deal.value ?? 0);
+          const pending = Math.max(0, Math.round((totalVal - totalReceived) * 100) / 100);
+          await tx.deal.update({
+            where: { id: deal.id },
+            data: {
+              amountReceived: totalReceived,
+              amountPending: pending,
+            },
+          });
+        }
+      }
+    });
+
     revalidatePath("/crm/payments");
+    revalidatePath("/crm/deals");
+    revalidatePath("/admin");
+    revalidatePath("/crm/dashboard");
     return { success: true };
   } catch (error: unknown) {
     return {

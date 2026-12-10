@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requirePermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import { LeadStatus, SystemRole } from "@prisma/client";
 
 export interface ActionResult<T = unknown> {
@@ -1383,9 +1383,9 @@ export async function deleteProspectRowAction(rowId: string): Promise<ActionResu
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-
-    const perm = await requirePermission(user, "CRM", "prospects", "canDelete");
-    if (!perm.allowed) return { success: false, error: perm.error };
+    if (!isSuperAdminUser(user)) {
+      return { success: false, error: "Forbidden: Only Super Admin can delete prospect rows." };
+    }
 
     await db.prospectRow.delete({ where: { id: rowId } });
     revalidatePath("/crm/prospects");

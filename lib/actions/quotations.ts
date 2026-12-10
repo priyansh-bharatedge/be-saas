@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requirePermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import { generateQuotationPdf } from "@/lib/pdf/quotation";
 import { uploadToR2 } from "@/lib/storage/r2";
 import { sendQuotationEmail } from "@/lib/mail";
@@ -522,19 +522,16 @@ export async function deleteQuotationAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-
-    const perm = await requirePermission(user, "CRM", "quotations", "canDelete");
-    if (!perm.allowed) return { success: false, error: perm.error };
-
-    const existing = await db.quotation.findUnique({ where: { id } });
-    if (!existing) return { success: false, error: "Quotation not found." };
-
-    const scope = await getCrmUserScope(user, "quotations");
-    if (!canUserModifyRecord(scope, existing.preparedById)) {
-      return { success: false, error: "You do not have permission to delete this quotation." };
+    if (!isSuperAdminUser(user)) {
+      return { success: false, error: "Forbidden: Only Super Admin can delete quotations." };
     }
 
-    await db.quotation.delete({ where: { id } });
+    const existing = await db.quotation.findUnique({ where: { id }, select: { id: true } });
+    if (!existing) return { success: false, error: "Quotation not found." };
+
+    await db.$transaction(async (tx) => {
+      await tx.quotation.delete({ where: { id } });
+    });
     revalidatePath("/crm/quotations");
     return { success: true };
   } catch (error: any) {

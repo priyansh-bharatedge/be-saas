@@ -495,12 +495,12 @@ export default function LeadsView({
                             <Edit2 className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {canDeleteLead && (
+                        {isSuperAdmin && (
                           <button
                             type="button"
                             onClick={() => setDeletingLead(lead)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                            title="Delete Lead"
+                            className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
+                            title="Delete Lead (Super Admin Only)"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

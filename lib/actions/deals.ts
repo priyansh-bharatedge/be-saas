@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
-import { requirePermission, checkPermission, hasDashboardAccess } from "@/lib/auth/rbac";
+import { requirePermission, checkPermission, hasDashboardAccess, isSuperAdminUser } from "@/lib/auth/rbac";
 import { getOperationRbacFlags, canUserReadOperation, OPERATION_FULL_INCLUDE } from "@/lib/crm/operations-helpers";
 import {
   dealFormSchema,
@@ -1439,20 +1439,32 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-
-    const perm = await requirePermission(user, "CRM", "deals", "canDelete");
-    if (!perm.allowed) return { success: false, error: perm.error };
-
-    const deal = await db.deal.findUnique({ where: { id: dealId } });
-    if (!deal) return { success: false, error: "Deal not found." };
-
-    const scope = await getCrmUserScope(user);
-    if (!canUserModifyRecord(scope, deal.assignedEmployeeId)) {
-      return { success: false, error: "You do not have permission to delete this deal." };
+    if (!isSuperAdminUser(user)) {
+      return { success: false, error: "Forbidden: Only Super Admin can delete deals." };
     }
 
-    await db.deal.delete({ where: { id: dealId } });
+    const deal = await db.deal.findUnique({ where: { id: dealId }, select: { id: true } });
+    if (!deal) return { success: false, error: "Deal not found." };
+
+    await db.$transaction(async (tx) => {
+      await tx.paymentRecord.updateMany({
+        where: { dealId },
+        data: { dealId: null },
+      });
+      await tx.internalOperation.deleteMany({
+        where: { dealId },
+      });
+      await tx.dealService.deleteMany({
+        where: { dealId },
+      });
+      await tx.deal.delete({ where: { id: dealId } });
+    });
+
     revalidatePath("/crm/deals");
+    revalidatePath("/crm/operations");
+    revalidatePath("/crm/payments");
+    revalidatePath("/admin");
+    revalidatePath("/crm/dashboard");
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message || "Failed to delete deal." };

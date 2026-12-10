@@ -890,8 +890,8 @@ export default function PaymentsView({
                               </Button>
                             )}
 
-                            {/* Delete Button (SUPER_ADMIN always, or creator BDM while Pending Accounts) */}
-                            {canDeleteRow && (
+                            {/* Delete Button (Super Admin Only) */}
+                            {isSuperAdmin && (
                               <Button
                                 variant="ghost"
                                 size="icon"

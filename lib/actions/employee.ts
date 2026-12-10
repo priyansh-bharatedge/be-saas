@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { employeeFormSchema, EmployeeFormData } from "@/lib/validations/employee";
 import { EmployeeStatus, Language, SalaryEntity, SystemRole, Role, NotificationType, ApprovalStatus, TrackerStatus } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getScopeFilter, canCreateEmployee, requirePermission } from "@/lib/auth/rbac";
+import { getScopeFilter, canCreateEmployee, requirePermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import {
   canDeleteEmployeeRecord,
   canManageHrEmployeeFields,
@@ -784,16 +784,11 @@ export async function deleteEmployeeAction(id: string): Promise<ActionResult<{ s
       };
     }
 
-    if (!canDeleteEmployeeRecord(user)) {
+    if (!isSuperAdminUser(user)) {
       return {
         success: false,
-        error: "Access Denied: Only Super Admins or HR Admins can delete employee records.",
+        error: "Forbidden: Only Super Admin can delete employee records.",
       };
-    }
-
-    const perm = await requirePermission(user, "HRMS", "employees", "canDelete");
-    if (!perm.allowed) {
-      return { success: false, error: perm.error };
     }
 
     const employee = await db.employee.findUnique({

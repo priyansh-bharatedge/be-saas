@@ -47,6 +47,7 @@ import FunnelColumnsModal from "@/components/crm/FunnelColumnsModal";
 import FunnelUndoMassDeleteModal from "@/components/crm/FunnelUndoMassDeleteModal";
 import FunnelHodApprovalsModal from "@/components/crm/FunnelHodApprovalsModal";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { SuperAdminDeleteDialog } from "@/components/shared/SuperAdminDeleteDialog";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
@@ -273,6 +274,29 @@ export default function SalesFunnelView({
 
   // Modals
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [deleteTargetEntry, setDeleteTargetEntry] = useState<{ id: string; label: string } | null>(
+    null
+  );
+  const [isDeletingEntry, setIsDeletingEntry] = useState(false);
+
+  const handleConfirmDeleteEntry = async () => {
+    if (!deleteTargetEntry) return;
+    setIsDeletingEntry(true);
+    try {
+      const res = await deleteFunnelEntryAction(deleteTargetEntry.id);
+      if (res.success) {
+        setEntries((prev) => prev.filter((item) => item.id !== deleteTargetEntry.id));
+        setDeleteTargetEntry(null);
+        toast.success("Record deleted successfully");
+        reloadWorkspace(activeSheet?.id);
+        router.refresh();
+      } else {
+        toast.error(res.error || "Delete failed.");
+      }
+    } finally {
+      setIsDeletingEntry(false);
+    }
+  };
   const [isColumnsModalOpen, setIsColumnsModalOpen] = useState(false);
   const [isAddSheetOpen, setIsAddSheetOpen] = useState(false);
   const [newSheetBdmId, setNewSheetBdmId] = useState("");
@@ -2074,22 +2098,19 @@ export default function SalesFunnelView({
                   )}
                 </Button>
 
-                {canManageWorkspace && canDeleteFunnel && (
+                {isSuperAdmin && (
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    title="Delete Row"
-                    onClick={async () => {
-                      const res = await deleteFunnelEntryAction(entry.id);
-                      if (res.success) {
-                        toast.success("Entry deleted.");
-                        reloadWorkspace(activeSheet?.id);
-                      } else {
-                        toast.error(res.error || "Delete failed.");
-                      }
-                    }}
-                    className="h-7 w-7 p-0 text-slate-400 hover:text-rose-600"
+                    title="Delete Row (Super Admin Only)"
+                    onClick={() =>
+                      setDeleteTargetEntry({
+                        id: entry.id,
+                        label: entry.companyName || entry.id,
+                      })
+                    }
+                    className="h-7 w-7 p-0 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </Button>
@@ -2808,6 +2829,17 @@ export default function SalesFunnelView({
           }}
         />
       )}
+
+      <SuperAdminDeleteDialog
+        open={Boolean(deleteTargetEntry)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTargetEntry(null);
+        }}
+        entityName="Sales Funnel Entry"
+        recordLabel={deleteTargetEntry?.label || ""}
+        isDeleting={isDeletingEntry}
+        onConfirm={handleConfirmDeleteEntry}
+      />
 
       <SuperAdminBulkActionBar
         isSuperAdmin={canBulkDeleteFunnel}

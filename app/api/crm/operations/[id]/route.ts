@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { NotificationType, Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
+import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import {
@@ -217,6 +218,57 @@ export async function PATCH(
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to update operation.";
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+    if (!isSuperAdminUser(user)) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: Only Super Admin can delete operation records." },
+        { status: 403 }
+      );
+    }
+
+    const { id } = await params;
+    const existing = await db.internalOperation.findUnique({
+      where: { id },
+      select: { id: true, operationNumber: true },
+    });
+
+    if (!existing) {
+      return NextResponse.json(
+        { success: false, error: "Operation record not found." },
+        { status: 404 }
+      );
+    }
+
+    await db.$transaction(async (tx) => {
+      await tx.internalOperation.delete({
+        where: { id: existing.id },
+      });
+    });
+
+    revalidatePath("/crm/operations");
+    revalidatePath("/crm/deals");
+    revalidatePath("/admin");
+    revalidatePath("/crm/dashboard");
+
+    return NextResponse.json({
+      success: true,
+      deletedId: existing.id,
+      operationNumber: existing.operationNumber,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Failed to delete operation.";
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }

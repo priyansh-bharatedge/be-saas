@@ -5,11 +5,12 @@ import { useRouter } from "next/navigation";
 import { ApprovalStatus } from "@prisma/client";
 import { reviewLeaveAsTLAction, reviewLeaveAsHRAction } from "@/lib/actions/leave";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, XCircle, Clock, ShieldCheck, UserCheck } from "lucide-react";
+import { CheckCircle2, XCircle, Clock, ShieldCheck, UserCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { SuperAdminDeleteDialog } from "@/components/shared/SuperAdminDeleteDialog";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSuperAdminBulkSelect } from "@/hooks/useSuperAdminBulkSelect";
@@ -79,6 +80,35 @@ export default function LeaveApprovalQueue({
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<{ id: string; action: "APPROVED" | "REJECTED"; tier: "tl" | "hr" } | null>(null);
   const [comments, setComments] = useState("");
+  const [deleteTargetItem, setDeleteTargetItem] = useState<QueueItem | null>(null);
+  const [isDeletingItem, setIsDeletingItem] = useState(false);
+
+  const handleConfirmDeleteItem = async () => {
+    if (!deleteTargetItem) return;
+    setIsDeletingItem(true);
+    try {
+      const res = await fetch("/api/bulk-delete/leaves", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [deleteTargetItem.id] }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to delete leave request.");
+        return;
+      }
+      setTlItems((prev) => prev.filter((item) => item.id !== deleteTargetItem.id));
+      setHrItems((prev) => prev.filter((item) => item.id !== deleteTargetItem.id));
+      setDeleteTargetItem(null);
+      toast.success("Record deleted successfully");
+      router.refresh();
+      onRefresh?.();
+    } catch {
+      toast.error("Failed to delete leave request.");
+    } finally {
+      setIsDeletingItem(false);
+    }
+  };
 
   const handleOpenReview = (id: string, action: "APPROVED" | "REJECTED", tier: "tl" | "hr") => {
     setSelectedRequest({ id, action, tier });
@@ -252,27 +282,42 @@ export default function LeaveApprovalQueue({
               </div>
 
               {/* Action Buttons */}
-              {canApproveLeave && (
+              {(canApproveLeave || isSuperAdmin) && (
                 <div className="flex items-center gap-2 self-end md:self-center shrink-0">
-                  <Button
-                    size="sm"
-                    onClick={() => handleOpenReview(item.id, "APPROVED", activeTab)}
-                    disabled={isPending}
-                    className="bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold px-4 rounded-xl shadow-2xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Approve
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => handleOpenReview(item.id, "REJECTED", activeTab)}
-                    disabled={isPending}
-                    className="border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold px-4 rounded-xl flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    Reject
-                  </Button>
+                  {canApproveLeave && (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => handleOpenReview(item.id, "APPROVED", activeTab)}
+                        disabled={isPending}
+                        className="bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold px-4 rounded-xl shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleOpenReview(item.id, "REJECTED", activeTab)}
+                        disabled={isPending}
+                        className="border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs font-semibold px-4 rounded-xl flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        Reject
+                      </Button>
+                    </>
+                  )}
+                  {isSuperAdmin && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => setDeleteTargetItem(item)}
+                      className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl"
+                      title="Delete Leave Request (Super Admin Only)"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -324,6 +369,21 @@ export default function LeaveApprovalQueue({
           </div>
         </DialogContent>
       </Dialog>
+
+      <SuperAdminDeleteDialog
+        open={Boolean(deleteTargetItem)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTargetItem(null);
+        }}
+        entityName="Leave Request"
+        recordLabel={
+          deleteTargetItem
+            ? `${deleteTargetItem.employeeName} — ${deleteTargetItem.leaveType} (${deleteTargetItem.startDate})`
+            : ""
+        }
+        isDeleting={isDeletingItem}
+        onConfirm={handleConfirmDeleteItem}
+      />
 
       <SuperAdminBulkActionBar
         isSuperAdmin={canBulkDeleteLeave}

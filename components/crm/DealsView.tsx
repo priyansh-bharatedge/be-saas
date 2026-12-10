@@ -1679,8 +1679,8 @@ export default function DealsView({
                                     </Button>
                                   )}
 
-                                  {/* Delete Deal */}
-                                  {canDeleteDeal && (canManageAll || d.accountsStatus === "DRAFT") && (
+                                  {/* Delete Deal (Super Admin Only) */}
+                                  {isSuperAdmin && (
                                     <Button
                                       variant="ghost"
                                       size="icon"

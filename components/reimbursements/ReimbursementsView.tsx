@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { SuperAdminDeleteDialog } from "@/components/shared/SuperAdminDeleteDialog";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
@@ -21,6 +22,7 @@ import {
   CreditCard,
   FileCheck,
   Filter,
+  Trash2,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
@@ -87,6 +89,34 @@ export default function ReimbursementsView({
   } | null>(null);
   const [remarks, setRemarks] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [deleteTargetClaim, setDeleteTargetClaim] = useState<ReimbursementRecord | null>(null);
+  const [isDeletingClaim, setIsDeletingClaim] = useState(false);
+
+  const handleConfirmDeleteClaim = async () => {
+    if (!deleteTargetClaim) return;
+    setIsDeletingClaim(true);
+    try {
+      const res = await fetch("/api/bulk-delete/reimbursements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [deleteTargetClaim.id] }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to delete reimbursement.");
+        return;
+      }
+      setMyRecords((prev) => prev.filter((item) => item.id !== deleteTargetClaim.id));
+      setAllRecords((prev) => prev.filter((item) => item.id !== deleteTargetClaim.id));
+      setDeleteTargetClaim(null);
+      toast.success("Record deleted successfully");
+      router.refresh();
+    } catch {
+      toast.error("Failed to delete reimbursement.");
+    } finally {
+      setIsDeletingClaim(false);
+    }
+  };
 
   const handleOpenReview = (id: string, action: ReimbursementStatus) => {
     setSelectedClaim({ id, action });
@@ -339,9 +369,9 @@ export default function ReimbursementsView({
               </div>
 
               {/* Review Desk Action Buttons */}
-              {activeTab === "desk" && canApproveClaim && (
+              {((activeTab === "desk" && canApproveClaim) || isSuperAdmin) && (
                 <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                  {item.status === "PENDING" && (
+                  {activeTab === "desk" && canApproveClaim && item.status === "PENDING" && (
                     <>
                       <Button
                         size="sm"
@@ -365,7 +395,7 @@ export default function ReimbursementsView({
                     </>
                   )}
 
-                  {item.status === "APPROVED" && (
+                  {activeTab === "desk" && canApproveClaim && item.status === "APPROVED" && (
                     <Button
                       size="sm"
                       onClick={() => handleOpenReview(item.id, "PAID")}
@@ -374,6 +404,18 @@ export default function ReimbursementsView({
                     >
                       <CreditCard className="h-3.5 w-3.5" />
                       Mark Settled / Paid
+                    </Button>
+                  )}
+
+                  {isSuperAdmin && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => setDeleteTargetClaim(item)}
+                      className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl"
+                      title="Delete Reimbursement (Super Admin Only)"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   )}
                 </div>
@@ -430,6 +472,21 @@ export default function ReimbursementsView({
           </div>
         </DialogContent>
       </Dialog>
+
+      <SuperAdminDeleteDialog
+        open={Boolean(deleteTargetClaim)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTargetClaim(null);
+        }}
+        entityName="Reimbursement Claim"
+        recordLabel={
+          deleteTargetClaim
+            ? `${deleteTargetClaim.title} — ₹${deleteTargetClaim.amount}`
+            : ""
+        }
+        isDeleting={isDeletingClaim}
+        onConfirm={handleConfirmDeleteClaim}
+      />
 
       <SuperAdminBulkActionBar
         isSuperAdmin={canBulkDeleteClaim}

@@ -21,6 +21,7 @@ import {
   ArrowDown,
   Check,
   X,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,6 +33,7 @@ import OperationDetailModal from "@/components/crm/OperationDetailModal";
 import RelationalCrmImportModal from "@/components/crm/RelationalCrmImportModal";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { SuperAdminDeleteDialog } from "@/components/shared/SuperAdminDeleteDialog";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
@@ -133,6 +135,31 @@ export default function OperationsView({
 
   // Bulk Upload Modal
   const [isBulkOpen, setIsBulkOpen] = useState(false);
+  const [deleteTargetOp, setDeleteTargetOp] = useState<SerializedOperation | null>(null);
+  const [isDeletingOp, setIsDeletingOp] = useState(false);
+
+  const handleConfirmDeleteOp = async () => {
+    if (!deleteTargetOp) return;
+    setIsDeletingOp(true);
+    try {
+      const res = await fetch(`/api/crm/operations/${deleteTargetOp.id}`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to delete operation record.");
+        return;
+      }
+      setOperations((prev) => prev.filter((item) => item.id !== deleteTargetOp.id));
+      setDeleteTargetOp(null);
+      toast.success("Record deleted successfully");
+      router.refresh();
+    } catch {
+      toast.error("Failed to delete operation record.");
+    } finally {
+      setIsDeletingOp(false);
+    }
+  };
   const {
     selectedIds: selectedOperationIds,
     isDeleting: isBulkDeleting,
@@ -973,6 +1000,19 @@ export default function OperationsView({
                   <Edit2 className="h-3.5 w-3.5" />
                 </Button>
               )}
+
+              {/* Super Admin Only: Delete Operation */}
+              {isSuperAdmin && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setDeleteTargetOp(op)}
+                  className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50 shrink-0"
+                  title="Delete Operation (Super Admin Only)"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              )}
             </div>
           </td>
         );
@@ -1486,6 +1526,21 @@ export default function OperationsView({
             onSuccess={() => window.location.reload()}
           />
         )}
+
+        <SuperAdminDeleteDialog
+          open={Boolean(deleteTargetOp)}
+          onOpenChange={(open) => {
+            if (!open) setDeleteTargetOp(null);
+          }}
+          entityName="Operation Record"
+          recordLabel={
+            deleteTargetOp
+              ? `${deleteTargetOp.operationNumber} — ${deleteTargetOp.serviceName}`
+              : ""
+          }
+          isDeleting={isDeletingOp}
+          onConfirm={handleConfirmDeleteOp}
+        />
 
         <SuperAdminBulkActionBar
           isSuperAdmin={canBulkDeleteOperation}

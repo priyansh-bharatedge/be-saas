@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requirePermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import {
   serviceSchema,
   companySchema,
@@ -246,9 +246,9 @@ export async function deleteServiceAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-
-    const perm = await requirePermission(user, "CRM", "services", "canDelete");
-    if (!perm.allowed) return { success: false, error: perm.error };
+    if (!isSuperAdminUser(user)) {
+      return { success: false, error: "Forbidden: Only Super Admin can delete services." };
+    }
 
     // Check if referenced in deals or quotations
     const linkedDeals = await db.dealService.count({ where: { serviceId: id } });
@@ -259,7 +259,9 @@ export async function deleteServiceAction(id: string): Promise<ActionResult> {
       };
     }
 
-    await db.service.delete({ where: { id } });
+    await db.$transaction(async (tx) => {
+      await tx.service.delete({ where: { id } });
+    });
     revalidatePath("/crm/services");
     return { success: true };
   } catch (error: any) {
@@ -587,20 +589,15 @@ export async function deleteCompanyAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-
-    const perm = await requirePermission(user, "CRM", "companies", "canDelete");
-    if (!perm.allowed) return { success: false, error: perm.error };
+    if (!isSuperAdminUser(user)) {
+      return { success: false, error: "Forbidden: Only Super Admin can delete companies." };
+    }
 
     const existing = await db.company.findUnique({
       where: { id },
       include: { _count: { select: { clients: true, deals: true } } },
     });
     if (!existing) return { success: false, error: "Company not found." };
-
-    const scope = await getCrmUserScope(user);
-    if (!canUserModifyRecord(scope, existing.createdById)) {
-      return { success: false, error: "You do not have permission to delete this company record." };
-    }
 
     if (existing._count.clients > 0 || existing._count.deals > 0) {
       return {
@@ -609,7 +606,9 @@ export async function deleteCompanyAction(id: string): Promise<ActionResult> {
       };
     }
 
-    await db.company.delete({ where: { id } });
+    await db.$transaction(async (tx) => {
+      await tx.company.delete({ where: { id } });
+    });
     revalidatePath("/crm/companies");
     return { success: true };
   } catch (error: any) {
@@ -978,9 +977,9 @@ export async function deleteClientAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-
-    const perm = await requirePermission(user, "CRM", "clients", "canDelete");
-    if (!perm.allowed) return { success: false, error: perm.error };
+    if (!isSuperAdminUser(user)) {
+      return { success: false, error: "Forbidden: Only Super Admin can delete clients." };
+    }
 
     const existing = await db.client.findUnique({
       where: { id },
@@ -989,11 +988,6 @@ export async function deleteClientAction(id: string): Promise<ActionResult> {
       },
     });
     if (!existing) return { success: false, error: "Client not found." };
-
-    const scope = await getCrmUserScope(user, "clients");
-    if (!canUserModifyRecord(scope, existing.createdById, existing.assignedEmployeeId)) {
-      return { success: false, error: "You do not have permission to delete this client record." };
-    }
 
     if (
       existing._count.deals > 0 ||
@@ -1006,7 +1000,9 @@ export async function deleteClientAction(id: string): Promise<ActionResult> {
       };
     }
 
-    await db.client.delete({ where: { id } });
+    await db.$transaction(async (tx) => {
+      await tx.client.delete({ where: { id } });
+    });
     revalidatePath("/crm/clients");
     return { success: true };
   } catch (error: any) {
@@ -1309,19 +1305,16 @@ export async function deleteLeadAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-
-    const perm = await requirePermission(user, "CRM", "leads", "canDelete");
-    if (!perm.allowed) return { success: false, error: perm.error };
-
-    const existing = await db.lead.findUnique({ where: { id } });
-    if (!existing) return { success: false, error: "Lead not found." };
-
-    const scope = await getCrmUserScope(user, "leads");
-    if (!canUserModifyRecord(scope, existing.createdById, existing.assignedEmployeeId)) {
-      return { success: false, error: "You do not have permission to delete this lead." };
+    if (!isSuperAdminUser(user)) {
+      return { success: false, error: "Forbidden: Only Super Admin can delete leads." };
     }
 
-    await db.lead.delete({ where: { id } });
+    const existing = await db.lead.findUnique({ where: { id }, select: { id: true } });
+    if (!existing) return { success: false, error: "Lead not found." };
+
+    await db.$transaction(async (tx) => {
+      await tx.lead.delete({ where: { id } });
+    });
     revalidatePath("/crm/leads");
     return { success: true };
   } catch (error: any) {

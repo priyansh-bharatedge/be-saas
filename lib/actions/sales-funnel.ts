@@ -2171,15 +2171,10 @@ export async function deleteFunnelEntryAction(entryId: string): Promise<ActionRe
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-
-    const empRecord = await db.employee.findUnique({
-      where: { id: user.id },
-      select: { designation: true },
-    });
-    if (!canManageFunnelWorkspace(user, empRecord?.designation)) {
+    if (!isSuperAdminUser(user)) {
       return {
         success: false,
-        error: "Forbidden: Only Lead Handler, Sales HOD, or Super Admin can delete funnel entries.",
+        error: "Forbidden: Only Super Admin can delete funnel entries.",
       };
     }
 

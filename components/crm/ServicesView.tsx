@@ -428,12 +428,12 @@ export default function ServicesView({
                                 <Edit2 className="h-3.5 w-3.5" />
                               </button>
                             )}
-                            {canDeleteService && (
+                            {isSuperAdmin && (
                               <button
                                 type="button"
                                 onClick={() => setDeletingService(service)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                                title="Delete Service"
+                                className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                                title="Delete Service (Super Admin Only)"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>

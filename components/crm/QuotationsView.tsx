@@ -591,8 +591,8 @@ export default function QuotationsView({
                             </Button>
                           )}
 
-                          {/* Delete Quotation */}
-                          {canDeleteQuotation && (
+                          {/* Delete Quotation (Super Admin Only) */}
+                          {isSuperAdmin && (
                             <Button
                               variant="ghost"
                               size="icon"

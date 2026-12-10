@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { SuperAdminDeleteDialog } from "@/components/shared/SuperAdminDeleteDialog";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
@@ -24,6 +25,7 @@ import {
   Save,
   Search,
   Download,
+  Trash2,
 } from "lucide-react";
 import { PayrollPaymentStatus } from "@prisma/client";
 import {
@@ -135,6 +137,34 @@ export default function PayrollView({
   );
   const [myRecords, setMyRecords] = useState<PayrollItem[]>(initialMyRecords);
   const [allRecords, setAllRecords] = useState<PayrollItem[]>(initialAllRecords);
+  const [deleteTargetPayroll, setDeleteTargetPayroll] = useState<PayrollItem | null>(null);
+  const [isDeletingPayroll, setIsDeletingPayroll] = useState(false);
+
+  const handleConfirmDeletePayroll = async () => {
+    if (!deleteTargetPayroll) return;
+    setIsDeletingPayroll(true);
+    try {
+      const res = await fetch("/api/bulk-delete/payroll", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [deleteTargetPayroll.id] }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to delete payroll record.");
+        return;
+      }
+      setMyRecords((prev) => prev.filter((item) => item.id !== deleteTargetPayroll.id));
+      setAllRecords((prev) => prev.filter((item) => item.id !== deleteTargetPayroll.id));
+      setDeleteTargetPayroll(null);
+      toast.success("Record deleted successfully");
+      router.refresh();
+    } catch {
+      toast.error("Failed to delete payroll record.");
+    } finally {
+      setIsDeletingPayroll(false);
+    }
+  };
 
   // Filter period for Admin desk
   const [filterMonth, setFilterMonth] = useState(currentMonth);
@@ -869,6 +899,18 @@ export default function PayrollView({
                     Payslip
                   </Button>
                 )}
+
+                {isSuperAdmin && (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    onClick={() => setDeleteTargetPayroll(item)}
+                    className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl"
+                    title="Delete Payroll Record (Super Admin Only)"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                )}
               </div>
             </div>
           ))}
@@ -1127,6 +1169,21 @@ export default function PayrollView({
           </div>
         </DialogContent>
       </Dialog>
+
+      <SuperAdminDeleteDialog
+        open={Boolean(deleteTargetPayroll)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTargetPayroll(null);
+        }}
+        entityName="Payroll Record"
+        recordLabel={
+          deleteTargetPayroll
+            ? `${deleteTargetPayroll.employeeName || deleteTargetPayroll.employeeId} — ${MONTH_NAMES[deleteTargetPayroll.month - 1]} ${deleteTargetPayroll.year}`
+            : ""
+        }
+        isDeleting={isDeletingPayroll}
+        onConfirm={handleConfirmDeletePayroll}
+      />
 
       <SuperAdminBulkActionBar
         isSuperAdmin={canBulkDeletePayroll}

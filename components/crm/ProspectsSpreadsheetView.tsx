@@ -1227,12 +1227,12 @@ export default function ProspectsSpreadsheetView({
                                   </span>
                                 )}
 
-                                {canDeleteProspect && (
+                                {isSuperAdmin && (
                                   <button
                                     type="button"
                                     onClick={() => setDeletingRowId(row.id)}
-                                    title="Delete Row"
-                                    className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                    title="Delete Row (Super Admin Only)"
+                                    className="p-1 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>

@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { SuperAdminDeleteDialog } from "@/components/shared/SuperAdminDeleteDialog";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
@@ -22,6 +23,7 @@ import {
   ExternalLink,
   ShieldCheck,
   Tag,
+  Trash2,
 } from "lucide-react";
 import { HelpdeskStatus, TicketPriority } from "@prisma/client";
 import CreateTicketModal from "./CreateTicketModal";
@@ -92,6 +94,34 @@ export default function HelpdeskView({
   const [selectedTicket, setSelectedTicket] = useState<TicketItem | null>(null);
   const [commentText, setCommentText] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [deleteTargetTicket, setDeleteTargetTicket] = useState<TicketItem | null>(null);
+  const [isDeletingTicket, setIsDeletingTicket] = useState(false);
+
+  const handleConfirmDeleteTicket = async () => {
+    if (!deleteTargetTicket) return;
+    setIsDeletingTicket(true);
+    try {
+      const res = await fetch("/api/bulk-delete/helpdesk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [deleteTargetTicket.id] }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to delete ticket.");
+        return;
+      }
+      setMyTickets((prev) => prev.filter((item) => item.id !== deleteTargetTicket.id));
+      setAllTickets((prev) => prev.filter((item) => item.id !== deleteTargetTicket.id));
+      setDeleteTargetTicket(null);
+      toast.success("Record deleted successfully");
+      router.refresh();
+    } catch {
+      toast.error("Failed to delete ticket.");
+    } finally {
+      setIsDeletingTicket(false);
+    }
+  };
 
   const handlePostComment = (e: React.FormEvent) => {
     e.preventDefault();
@@ -332,6 +362,17 @@ export default function HelpdeskView({
                   <MessageSquare className="h-3.5 w-3.5 text-[#588594]" />
                   Discussion Thread
                 </Button>
+                {isSuperAdmin && (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    onClick={() => setDeleteTargetTicket(item)}
+                    className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl"
+                    title="Delete Ticket (Super Admin Only)"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                )}
               </div>
             </div>
           ))}
@@ -428,6 +469,21 @@ export default function HelpdeskView({
           </DialogContent>
         </Dialog>
       )}
+
+      <SuperAdminDeleteDialog
+        open={Boolean(deleteTargetTicket)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTargetTicket(null);
+        }}
+        entityName="Helpdesk Ticket"
+        recordLabel={
+          deleteTargetTicket
+            ? `${deleteTargetTicket.ticketNumber} — ${deleteTargetTicket.subject}`
+            : ""
+        }
+        isDeleting={isDeletingTicket}
+        onConfirm={handleConfirmDeleteTicket}
+      />
 
       <SuperAdminBulkActionBar
         isSuperAdmin={canBulkDeleteTicket}

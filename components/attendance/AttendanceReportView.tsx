@@ -21,6 +21,7 @@ import {
   CheckSquare,
   Pencil,
   Plus,
+  Trash2,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ import AdminAttendanceOverrideModal from "@/components/attendance/AdminAttendanc
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
 import BulkExportMenu from "@/components/shared/BulkExportMenu";
 import SuperAdminBulkActionBar from "@/components/shared/SuperAdminBulkActionBar";
+import { SuperAdminDeleteDialog } from "@/components/shared/SuperAdminDeleteDialog";
 import { useIsSuperAdmin } from "@/hooks/useIsSuperAdmin";
 import { usePermissions } from "@/hooks/usePermissions";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
@@ -171,6 +173,33 @@ export default function AttendanceReportView({
   const [viewRecord, setViewRecord] = useState<AttendanceRecordRow | null>(null);
   const [editRecord, setEditRecord] = useState<AttendanceRecordRow | null>(null);
   const [isOverrideModalOpen, setIsOverrideModalOpen] = useState(false);
+  const [deleteTargetRecord, setDeleteTargetRecord] = useState<AttendanceRecordRow | null>(null);
+  const [isDeletingRecord, setIsDeletingRecord] = useState(false);
+
+  const handleConfirmDeleteRecord = async () => {
+    if (!deleteTargetRecord) return;
+    setIsDeletingRecord(true);
+    try {
+      const res = await fetch("/api/bulk-delete/attendance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: [deleteTargetRecord.id] }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to delete attendance record.");
+        return;
+      }
+      setDeleteTargetRecord(null);
+      toast.success("Record deleted successfully");
+      refetchData(currentPage);
+      router.refresh();
+    } catch {
+      toast.error("Failed to delete attendance record.");
+    } finally {
+      setIsDeletingRecord(false);
+    }
+  };
   const pageSize = 10;
   const [isPending, startTransition] = useTransition();
 
@@ -1252,6 +1281,17 @@ export default function AttendanceReportView({
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </Button>
+                          {isSuperAdmin && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setDeleteTargetRecord(r)}
+                              className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
+                              title="Delete Attendance Record (Super Admin Only)"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1359,6 +1399,21 @@ export default function AttendanceReportView({
           onSuccess={() => window.location.reload()}
         />
       )}
+
+      <SuperAdminDeleteDialog
+        open={Boolean(deleteTargetRecord)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTargetRecord(null);
+        }}
+        entityName="Attendance Record"
+        recordLabel={
+          deleteTargetRecord
+            ? `${deleteTargetRecord.employeeName} — ${deleteTargetRecord.date}`
+            : ""
+        }
+        isDeleting={isDeletingRecord}
+        onConfirm={handleConfirmDeleteRecord}
+      />
 
       <SuperAdminBulkActionBar
         isSuperAdmin={canBulkDeleteAttendance}

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { requirePermission } from "@/lib/auth/rbac";
+import { requirePermission, isSuperAdminUser } from "@/lib/auth/rbac";
 import { deleteLeadAction, updateLeadAction } from "@/lib/actions/crm";
 
 export const dynamic = "force-dynamic";
@@ -45,9 +45,11 @@ export async function DELETE(
       return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
     }
 
-    const guard = await requirePermission(user, "CRM", "leads", "canDelete");
-    if (!guard.allowed) {
-      return NextResponse.json({ success: false, error: guard.error }, { status: guard.status });
+    if (!isSuperAdminUser(user)) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: Only Super Admin can delete leads." },
+        { status: 403 }
+      );
     }
 
     const { id } = await context.params;
