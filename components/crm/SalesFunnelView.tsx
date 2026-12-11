@@ -74,6 +74,7 @@ import {
   updateFunnelEntryAction,
   createManualFunnelEntryAction,
   claimOpenPoolLeadAction,
+  bulkClaimOpenPoolLeadsAction,
   deleteFunnelEntryAction,
   assignBdmBranchManagerAction,
   runSalesFunnelEscalationsAction,
@@ -670,22 +671,61 @@ export default function SalesFunnelView({
     }
   };
 
+  const [isBulkMovingBucket, setIsBulkMovingBucket] = useState(false);
+
   const handleClaimOpenPoolLead = async (entry: SerializedFunnelEntry) => {
     setClaimingRowId(entry.id);
     try {
       const res = await claimOpenPoolLeadAction(entry.id);
       if (!res.success || !res.data) {
-        toast.error(res.error || "Failed to claim Open Sheet lead.");
+        toast.error(res.error || "Failed to move lead to your Sales Funnel sheet.");
         return;
       }
-      toast.success(
-        `Claimed "${entry.companyName || entry.contactPersonName || "Prospect"}" into your BDM Sheet!`
+      setEntries((prev) => prev.filter((item) => item.id !== entry.id));
+      setOpenPoolCount((prev) => Math.max(0, prev - 1));
+      setSheets((prev) =>
+        prev.map((s) =>
+          s.id === res.data!.newSheetId
+            ? { ...s, entriesCount: (s.entriesCount || 0) + 1 }
+            : s
+        )
       );
-      reloadWorkspace(res.data.newSheetId);
+      toast.success("Moved to your Sales Funnel sheet");
+      reloadWorkspace(activeSheet?.id);
     } catch {
-      toast.error("Network error claiming lead.");
+      toast.error("Network error moving lead.");
     } finally {
       setClaimingRowId(null);
+    }
+  };
+
+  const handleBulkMoveToMyBucket = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setIsBulkMovingBucket(true);
+    try {
+      const res = await bulkClaimOpenPoolLeadsAction(ids);
+      if (!res.success || !res.data) {
+        toast.error(res.error || "Failed to move selected leads to your Sales Funnel sheet.");
+        return;
+      }
+      const movedCount = res.data.claimedCount;
+      setEntries((prev) => prev.filter((item) => !selectedIds.has(item.id)));
+      setSelectedIds(new Set());
+      setOpenPoolCount((prev) => Math.max(0, prev - movedCount));
+      setSheets((prev) =>
+        prev.map((s) =>
+          s.id === res.data!.newSheetId
+            ? { ...s, entriesCount: (s.entriesCount || 0) + movedCount }
+            : s
+        )
+      );
+      toast.success(`Moved ${movedCount} lead(s) to your Sales Funnel sheet`);
+      reloadWorkspace(activeSheet?.id);
+    } catch {
+      toast.error("Network error moving selected leads.");
+    } finally {
+      setIsBulkMovingBucket(false);
     }
   };
 
@@ -1443,7 +1483,7 @@ export default function SalesFunnelView({
 
   return (
     <PermissionGuard product="CRM" moduleKey="sales_funnel">
-      <div className="space-y-4">
+      <div className="space-y-4 min-w-0 w-full">
         {/* Top Action & Stats Bar */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 p-4 rounded-2xl bg-white/80 dark:bg-[#0E131F]/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -1802,21 +1842,39 @@ export default function SalesFunnelView({
               </Badge>
             )}
             {isOpenPoolView && (
-              <Badge
-                variant="outline"
-                className="bg-rose-50/80 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 gap-1"
-              >
-                <HandHelping className="w-3 h-3" />
-                {openPoolSheet?.shareWithAllSales
-                  ? "Shared with Entire Sales Team — Claim Available"
-                  : "Selective Open Pool — Claim Available"}
-              </Badge>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge
+                  variant="outline"
+                  className="bg-rose-50/80 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 gap-1"
+                >
+                  <HandHelping className="w-3 h-3" />
+                  {openPoolSheet?.shareWithAllSales
+                    ? "Shared with Entire Sales Team — Claim Available"
+                    : "Selective Open Pool — Claim Available"}
+                </Badge>
+                {selectedIds.size > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isBulkMovingBucket}
+                    onClick={handleBulkMoveToMyBucket}
+                    className="h-8 px-3 text-xs font-bold bg-[#F0944D] hover:bg-[#d87c35] text-white gap-1.5"
+                  >
+                    {isBulkMovingBucket ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <HandHelping className="w-3.5 h-3.5" />
+                    )}
+                    Move Selected to My Bucket ({selectedIds.size})
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </div>
 
         {/* Main Sheet Container */}
-        <div className="rounded-2xl bg-white/85 dark:bg-[#0E131F]/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs overflow-hidden">
+        <div className="min-w-0 rounded-2xl bg-white/85 dark:bg-[#0E131F]/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
           {/* Toolbar Filters & Export */}
           <div className="relative z-30 p-3.5 border-b border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/60 dark:bg-slate-900/40">
             <div className="flex flex-wrap items-center gap-2 flex-1">
@@ -1934,9 +1992,9 @@ export default function SalesFunnelView({
           </div>
 
               {/* Dynamic Spreadsheet Table */}
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
+              <div className="w-full overflow-x-auto overflow-y-auto max-h-[calc(100vh-310px)] pb-2 be-hscroll-pill">
+                <table className="min-w-[1400px] w-max text-left border-collapse text-xs">
+                  <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900">
                     <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       {canBulkDeleteFunnel && (
                         <th className="py-2.5 px-3 w-9">
@@ -2038,12 +2096,13 @@ export default function SalesFunnelView({
                             {visibleColumns.map((col) => renderDynamicCell(col, entry))}
 
               {isOpenPoolView && (
-                <td className="py-2.5 px-3 min-w-[165px]">
+                <td className="py-2.5 px-3 min-w-[190px]">
                   <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                     Prev: {entry.previousBdmName || entry.bdmName}
                   </div>
-                  <div className="text-[10px] text-rose-600 dark:text-rose-400 font-medium">
-                    Moved {formatIstShortDate(entry.movedToOpenAt)} (3d+ inactive)
+                  <div className="text-[10px] text-rose-600 dark:text-rose-400 font-medium leading-snug">
+                    {entry.followUpReviewNote ||
+                      `Moved ${formatIstShortDate(entry.movedToOpenAt)} (3d+ inactive)`}
                   </div>
                 </td>
               )}
@@ -2063,7 +2122,7 @@ export default function SalesFunnelView({
                     ) : (
                       <HandHelping className="w-3.5 h-3.5" />
                     )}
-                    Claim Lead
+                    My Bucket
                   </Button>
                 )}
 

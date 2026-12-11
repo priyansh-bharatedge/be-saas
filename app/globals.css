@@ -208,3 +208,27 @@
 .dark .be-hscroll::-webkit-scrollbar-thumb:hover {
   background: rgba(240, 148, 77, 0.85);
 }
+
+.be-hscroll-pill {
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #f1f5f9;
+}
+
+.be-hscroll-pill::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+.be-hscroll-pill::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 9999px;
+}
+
+.be-hscroll-pill::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 9999px;
+}
+
+.be-hscroll-pill::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}

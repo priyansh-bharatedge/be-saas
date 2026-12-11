@@ -2082,6 +2082,7 @@ export async function claimOpenPoolLeadAction(
       isSalesHod ||
       isBm ||
       scope.isTeamLeader ||
+      scope.canViewAll ||
       openSheet.sharedWithEmployeeIds.includes(user.id) ||
       (openSheet.shareWithAllSales && isSalesEmp);
 
@@ -2121,6 +2122,9 @@ export async function claimOpenPoolLeadAction(
         bdmEmail: claimerEmp.workEmail,
         claimedByBdmId: claimerEmp.id,
         claimedAt: now,
+        remarkUpdatedAt: now,
+        lastReminderSentAt: null,
+        lastReminderSentDate: null,
         ticketTier: tierEval.tierMeta.tier,
         assignedTlId: tierEval.assignedTlId,
         assignedBmId: tierEval.assignedBmId,
@@ -2163,6 +2167,108 @@ export async function claimOpenPoolLeadAction(
     return {
       success: false,
       error: err instanceof Error ? err.message : "Failed to claim Open Pool lead.",
+    };
+  }
+}
+
+export async function bulkClaimOpenPoolLeadsAction(
+  entryIds: string[]
+): Promise<ActionResult<{ claimedCount: number; newSheetId: string }>> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return { success: false, error: "Unauthorized." };
+
+    const uniqueIds = Array.from(new Set(entryIds.filter(Boolean)));
+    if (uniqueIds.length === 0) {
+      return { success: false, error: "No rows selected." };
+    }
+
+    const scope = await getCrmUserScope(user, "sales_funnel");
+    const [openSheet, allEmployees] = await Promise.all([
+      ensureOpenPoolSheet(user.id),
+      db.employee.findMany({
+        where: { status: { not: "TERMINATED" } },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          workEmail: true,
+          branch: true,
+          department: true,
+          designation: true,
+          jobTitle: true,
+          systemRole: true,
+          teamLeaderId: true,
+          reportingManagerId: true,
+          branchManagerId: true,
+        },
+      }),
+    ]);
+
+    const claimerEmp = allEmployees.find((e) => e.id === user.id);
+    if (!claimerEmp) {
+      return { success: false, error: "Employee profile not found." };
+    }
+
+    const canManage = canManageFunnelWorkspace(user, claimerEmp.designation);
+    const hasOpenAccess =
+      canManage ||
+      isSalesHodEmployee(claimerEmp) ||
+      isBranchManagerTitle(claimerEmp.designation, claimerEmp.jobTitle) ||
+      scope.isTeamLeader ||
+      scope.canViewAll ||
+      openSheet.sharedWithEmployeeIds.includes(user.id) ||
+      (openSheet.shareWithAllSales && isSalesDepartmentEmployee(claimerEmp));
+
+    if (!hasOpenAccess) {
+      return {
+        success: false,
+        error: "Forbidden: You do not have shared access to move leads from the Open Sheet.",
+      };
+    }
+
+    const claimerSheet = await ensureSalesFunnelSheetForEmployee(claimerEmp.id, user.id);
+    if (!claimerSheet) {
+      return { success: false, error: "Could not provision personal BDM sheet." };
+    }
+
+    const now = new Date();
+    const res = await db.salesFunnelEntry.updateMany({
+      where: {
+        id: { in: uniqueIds },
+        isOpenPool: true,
+      },
+      data: {
+        isOpenPool: false,
+        sheetId: claimerSheet.id,
+        bdmId: claimerEmp.id,
+        bdmEmail: claimerEmp.workEmail,
+        claimedByBdmId: claimerEmp.id,
+        claimedAt: now,
+        remarkUpdatedAt: now,
+        isMissedFollowUp: false,
+        missedEscalationTier: null,
+        missedDetectedAt: null,
+        followUpApprovalStatus: "NONE",
+        requestedFollowUpDate: null,
+        approvedFollowUpDate: null,
+        followUpApprovalRequestedAt: null,
+        followUpApprovalRequestedById: null,
+        followUpReviewedById: null,
+        followUpReviewedAt: null,
+        followUpReviewNote: null,
+      },
+    });
+
+    revalidatePath("/crm/sales-funnel");
+    return {
+      success: true,
+      data: { claimedCount: res.count, newSheetId: claimerSheet.id },
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to move leads to My Bucket.",
     };
   }
 }

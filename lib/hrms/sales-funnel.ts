@@ -1716,7 +1716,6 @@ export async function runSalesFunnelEscalationEngine(
           { NOT: { status: { equals: "Converted", mode: "insensitive" } } },
           { NOT: { status: { equals: "Not Interested", mode: "insensitive" } } },
         ],
-        followUpDate: { not: null },
       },
       include: {
         bdm: {
@@ -1778,12 +1777,13 @@ export async function runSalesFunnelEscalationEngine(
   }> = [];
 
   for (const entry of activeEntries) {
-    if (!entry.followUpDate && !entry.approvedFollowUpDate) continue;
     const effectiveFollowUpDate =
       entry.followUpApprovalStatus === "APPROVED" && entry.approvedFollowUpDate
         ? entry.approvedFollowUpDate
-        : entry.followUpDate!;
-    const followUpKey = effectiveFollowUpDate.toISOString().slice(0, 10);
+        : entry.followUpDate;
+    const followUpKey = effectiveFollowUpDate
+      ? effectiveFollowUpDate.toISOString().slice(0, 10)
+      : null;
     const tierMeta = getMissedEscalationTier(entry.ticketSize);
     const recipients = resolveEscalationRecipients(
       entry.bdm,
@@ -1798,11 +1798,19 @@ export async function runSalesFunnelEscalationEngine(
     const formattedTicket = `₹${Number(entry.ticketSize || 0).toLocaleString("en-IN", {
       maximumFractionDigits: 0,
     })}`;
-    const formattedFollowUpDate = effectiveFollowUpDate.toLocaleDateString("en-IN", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
+    const formattedFollowUpDate = effectiveFollowUpDate
+      ? effectiveFollowUpDate.toLocaleDateString("en-IN", {
+          day: "2-digit",
+          month: "short",
+          year: "numeric",
+        })
+      : "Not set";
+    const existingCustomFields =
+      entry.customFields &&
+      typeof entry.customFields === "object" &&
+      !Array.isArray(entry.customFields)
+        ? (entry.customFields as Record<string, unknown>)
+        : {};
 
     // 0. Pending >14-Day Sales HOD Approval Gate (>3 days unapproved -> auto-rotate to Open Sheet)
     if (entry.followUpApprovalStatus === "PENDING_HOD") {
@@ -1861,7 +1869,7 @@ export async function runSalesFunnelEscalationEngine(
     }
 
     // 1. Due Today Follow-Up Reminders (idempotent per IST day, sent to all tier stakeholders)
-    if (followUpKey === todayKey) {
+    if (followUpKey && followUpKey === todayKey) {
       if (entry.isMissedFollowUp) {
         await db.salesFunnelEntry.update({
           where: { id: entry.id },
@@ -1902,7 +1910,7 @@ export async function runSalesFunnelEscalationEngine(
     }
 
     // 2. Past Follow-Up Date checks
-    if (followUpKey < todayKey) {
+    if (followUpKey && followUpKey < todayKey) {
       const followUpPlus3Key = addDaysToYmdKey(followUpKey, 3);
       // Start of followUpDate in IST (UTC = YYYY-MM-DDT00:00:00Z minus 5h30m)
       const [fy, fm, fd] = followUpKey.split("-").map(Number);
@@ -1911,18 +1919,26 @@ export async function runSalesFunnelEscalationEngine(
       );
 
       const hasRecentRemark = Boolean(
-        entry.remarkUpdatedAt && entry.remarkUpdatedAt >= startOfFollowUpDateIST
+        (entry.remarkUpdatedAt && entry.remarkUpdatedAt >= startOfFollowUpDateIST) ||
+          (entry.claimedAt && entry.claimedAt >= startOfFollowUpDateIST)
       );
 
-      // Strict 3-Day Remark-Inactivity Auto-Transfer to Open Sheet:
-      // todayIST > followUpDate + 3 days AND remark not updated on or after followUpDate
+      // Strict 3-Day Overdue Follow-Up Auto-Transfer to Open Sheet:
+      // todayIST > followUpDate + 3 days AND no remark/claim activity since Follow-Up Date
       if (todayKey > followUpPlus3Key && !hasRecentRemark) {
+        const reason = `Overdue follow-up (>3 days past ${formattedFollowUpDate} with no update)`;
         await db.salesFunnelEntry.update({
           where: { id: entry.id },
           data: {
             isOpenPool: true,
             movedToOpenAt: now,
             previousBdmId: entry.bdmId,
+            followUpReviewNote: reason,
+            customFields: {
+              ...existingCustomFields,
+              previousSheetId: entry.sheetId,
+              escalationReason: reason,
+            },
             isMissedFollowUp: true,
             missedEscalationTier: tierMeta.tier,
             missedDetectedAt: entry.missedDetectedAt || now,
@@ -1987,6 +2003,50 @@ export async function runSalesFunnelEscalationEngine(
           },
         });
         escalationsTriggered += 1;
+      }
+    } else if (!followUpKey) {
+      // 3. Untouched / Inactive (>3 Days) with no Follow-Up Date set
+      const lastActivityAt =
+        entry.remarkUpdatedAt || entry.claimedAt || entry.updatedAt || entry.importedAt;
+      const lastActivityKey = getIstDateKey(lastActivityAt);
+      const inactiveDeadlineKey = addDaysToYmdKey(lastActivityKey, 3);
+
+      if (todayKey > inactiveDeadlineKey) {
+        const reason = "Untouched / inactive (>3 days with no activity)";
+        await db.salesFunnelEntry.update({
+          where: { id: entry.id },
+          data: {
+            isOpenPool: true,
+            movedToOpenAt: now,
+            previousBdmId: entry.bdmId,
+            followUpReviewNote: reason,
+            customFields: {
+              ...existingCustomFields,
+              previousSheetId: entry.sheetId,
+              escalationReason: reason,
+            },
+            isMissedFollowUp: true,
+            missedEscalationTier: tierMeta.tier,
+            missedDetectedAt: entry.missedDetectedAt || now,
+            ticketTier: tierMeta.tier,
+            assignedTlId: recipients.tlIds[0] || entry.assignedTlId,
+            assignedBmId: recipients.bmIds[0] || entry.assignedBmId,
+            assignedHodId: recipients.salesHodIds[0] || entry.assignedHodId,
+          },
+        });
+
+        for (const recipientId of recipients.allRecipientIds) {
+          notificationsToCreate.push({
+            recipientId,
+            title: `Moved to Open Sheet (3-Day Untouched): ${displayLabel}`,
+            message: `${displayLabel} (${displayService}, Ticket: ${formattedTicket}) previously assigned to ${bdmFullName} was moved to the Open Sheet after 3+ days with no activity.`,
+            type: NotificationType.WARNING,
+            actionUrl: `/crm/sales-funnel?sheetId=${encodeURIComponent(openPoolSheet.id)}&entryId=${encodeURIComponent(entry.id)}`,
+          });
+        }
+
+        movedToOpenPool += 1;
+        continue;
       }
     } else if (entry.isMissedFollowUp) {
       await db.salesFunnelEntry.update({
