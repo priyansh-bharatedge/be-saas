@@ -54,14 +54,13 @@ export function formatShiftHHMMTo12h(hhmm?: string | null): string {
 
 export function deriveDefaultShiftWindows(
   startTimeIST: string,
-  options?: { isSaturdayOnly?: boolean }
+  _options?: { isSaturdayOnly?: boolean }
 ) {
   const start = parseShiftHHMMToMinutes(startTimeIST) ?? 570;
-  const isSat = Boolean(options?.isSaturdayOnly);
   return {
     earlyLockStartIST: minutesToShiftHHMM(start - 30),
     earlyClockInOpenIST: minutesToShiftHHMM(start - 10),
-    flexEndIST: minutesToShiftHHMM(isSat ? start : start + 15),
+    flexEndIST: minutesToShiftHHMM(start + 15),
     lateMarkEndIST: minutesToShiftHHMM(start + 30),
   };
 }

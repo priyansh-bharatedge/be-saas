@@ -60,7 +60,7 @@ export const DEFAULT_SATURDAY_SHIFT_DEF = {
   endTimeIST: "18:00",
   earlyLockStartIST: "09:30",
   earlyClockInOpenIST: "09:50",
-  flexEndIST: "10:00",
+  flexEndIST: "10:15",
   lateMarkEndIST: "10:30",
   applicableDays: ["SAT"],
   applyToAll: true,
@@ -134,14 +134,13 @@ export function computeShiftDurationMinutes(
 
 export function deriveShiftWindows(
   startTimeIST: string,
-  options?: { isSaturdayOnly?: boolean }
+  _options?: { isSaturdayOnly?: boolean }
 ) {
   const start = parseHHMMToMinutes(startTimeIST) ?? 570;
-  const isSat = Boolean(options?.isSaturdayOnly);
   return {
     earlyLockStartIST: minutesToHHMM(start - 30),
     earlyClockInOpenIST: minutesToHHMM(start - 10),
-    flexEndIST: minutesToHHMM(isSat ? start : start + 15),
+    flexEndIST: minutesToHHMM(start + 15),
     lateMarkEndIST: minutesToHHMM(start + 30),
   };
 }
@@ -374,6 +373,17 @@ export async function ensureDefaultShifts(createdById?: string | null) {
       create: {
         ...DEFAULT_SATURDAY_SHIFT_DEF,
         createdById: createdById || null,
+      },
+    });
+  } else {
+    await db.shift.updateMany({
+      where: {
+        name: DEFAULT_SATURDAY_SHIFT_DEF.name,
+        startTimeIST: "10:00",
+        flexEndIST: "10:00",
+      },
+      data: {
+        flexEndIST: "10:15",
       },
     });
   }
