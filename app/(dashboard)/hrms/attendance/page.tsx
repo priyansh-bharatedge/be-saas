@@ -78,6 +78,7 @@ export default async function HRMSAttendancePage() {
       onBreakNow: 0,
       idleNow: 0,
       clockedOut: 0,
+      absentCount: 0,
       avgWorkingHours: 0,
     };
 

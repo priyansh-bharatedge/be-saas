@@ -10,6 +10,7 @@ import { resolveUserPermissions } from "@/lib/auth/permissions";
 import {
   TrackerStatus,
   AttendanceStatus,
+  ApprovalStatus,
   Role,
   SystemRole,
   NotificationType,
@@ -1706,8 +1707,9 @@ export interface AttendanceRecordRow {
   clockInTime: string | null;
   clockOutTime: string | null;
   totalActiveHours: number;
-  currentStatus: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK";
+  currentStatus: "ACTIVE" | "IDLE" | "CLOCKED_OUT" | "MEETING_MODE" | "ON_BREAK" | "ABSENT" | "ON_LEAVE";
   attendanceStatus: AttendanceStatus;
+  isAbsentPlaceholder?: boolean;
   isLateComing: boolean;
   isHalfDay: boolean;
   lateReason: string | null;
@@ -1741,6 +1743,7 @@ export async function getAttendanceReportAction(
       onBreakNow: number;
       idleNow: number;
       clockedOut: number;
+      absentCount: number;
       avgWorkingHours: number;
     };
   }>
@@ -1764,52 +1767,110 @@ export async function getAttendanceReportAction(
       pageSize = 10,
     } = params;
 
+    const isSingleDateView = Boolean(
+      (!startDate && !endDate) || (startDate && endDate && startDate === endDate)
+    );
+    const targetDate = startDate
+      ? getNormalizedDate(new Date(`${startDate}T12:00:00+05:30`))
+      : getNormalizedDate();
+    const targetDateIso = targetDate.toISOString();
+
+    const shouldMergeAbsent =
+      isSingleDateView && (status === "ALL" || status === "ABSENT");
+
     const where = buildAttendanceReportWhere({
       allowedEmployeeIds: scope.allowedEmployeeIds,
       canViewAll: scope.canViewAll,
       startDate,
       endDate,
       department,
-      status,
+      status: status === "ABSENT" ? "ALL" : status,
       search,
     });
 
-    const [total, rawRecords, allTodayRecords, totalStaffCount] = await Promise.all([
-      db.attendance.count({ where }),
-      db.attendance.findMany({
-        where,
-        orderBy: [{ date: "desc" }, { clockInTime: "desc" }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-        include: {
-          shift: {
-            select: { name: true },
-          },
-          employee: {
-            select: {
-              id: true,
-              employeeId: true,
-              firstName: true,
-              lastName: true,
-              department: true,
-              designation: true,
-              branch: true,
-              workEmail: true,
+    const employeeFilterWhere: Record<string, unknown> = {
+      status: "ACTIVE",
+      ...(!scope.canViewAll && scope.allowedEmployeeIds !== null
+        ? { id: { in: scope.allowedEmployeeIds } }
+        : {}),
+    };
+    if (department && department !== "ALL") {
+      if (department === "Other") {
+        employeeFilterWhere.NOT = [
+          { department: { contains: "Sales", mode: "insensitive" } },
+          { department: { contains: "Account", mode: "insensitive" } },
+          { department: { contains: "Legal", mode: "insensitive" } },
+          { department: { contains: "Operation", mode: "insensitive" } },
+          { department: { contains: "Quality", mode: "insensitive" } },
+          { department: { contains: "IT", mode: "insensitive" } },
+          { department: { contains: "HR", mode: "insensitive" } },
+          { department: { contains: "Executive Management", mode: "insensitive" } },
+        ];
+      } else {
+        employeeFilterWhere.department = { contains: department, mode: "insensitive" };
+      }
+    }
+    const cleanSearch = (search || "").trim();
+    if (cleanSearch) {
+      employeeFilterWhere.OR = [
+        { firstName: { contains: cleanSearch, mode: "insensitive" } },
+        { lastName: { contains: cleanSearch, mode: "insensitive" } },
+        { employeeId: { contains: cleanSearch, mode: "insensitive" } },
+        { designation: { contains: cleanSearch, mode: "insensitive" } },
+      ];
+    }
+
+    const [
+      dbTotal,
+      rawRecords,
+      allStatsRecords,
+      totalStaffCount,
+      scopedEmployeesForAbsent,
+      punchedOnTargetDate,
+      approvedLeavesOnTargetDate,
+    ] = await Promise.all([
+      status === "ABSENT" && isSingleDateView
+        ? Promise.resolve(0)
+        : db.attendance.count({ where }),
+      status === "ABSENT" && isSingleDateView
+        ? Promise.resolve([])
+        : db.attendance.findMany({
+            where,
+            orderBy: [{ date: "desc" }, { clockInTime: "desc" }],
+            ...(shouldMergeAbsent
+              ? {}
+              : {
+                  skip: (page - 1) * pageSize,
+                  take: pageSize,
+                }),
+            include: {
+              shift: {
+                select: { name: true },
+              },
+              employee: {
+                select: {
+                  id: true,
+                  employeeId: true,
+                  firstName: true,
+                  lastName: true,
+                  department: true,
+                  designation: true,
+                  branch: true,
+                  workEmail: true,
+                },
+              },
+              sessions: {
+                select: { id: true, status: true, startTime: true, endTime: true, durationMinutes: true },
+              },
+              breaks: {
+                select: { durationMinutes: true, breakInAt: true, breakOutAt: true },
+              },
             },
-          },
-          sessions: {
-            select: { id: true, status: true, startTime: true, endTime: true, durationMinutes: true },
-          },
-          breaks: {
-            select: { durationMinutes: true, breakInAt: true, breakOutAt: true },
-          },
-        },
-      }),
-      // Query today's status distribution across ACTIVE staff within the viewer's RBAC scope
-      // (Active + In Meeting + On Break + Idle + Clocked Out === totalStaffCount)
+          }),
+      // Query selected single date (or today) status distribution across ACTIVE staff within RBAC scope
       db.attendance.findMany({
         where: {
-          date: getNormalizedDate(),
+          date: targetDate,
           employee: {
             status: "ACTIVE",
             ...(!scope.canViewAll && scope.allowedEmployeeIds
@@ -1839,11 +1900,42 @@ export async function getAttendanceReportAction(
             : {}),
         },
       }),
+      shouldMergeAbsent
+        ? db.employee.findMany({
+            where: employeeFilterWhere as any,
+            orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+            select: {
+              id: true,
+              employeeId: true,
+              firstName: true,
+              lastName: true,
+              department: true,
+              designation: true,
+              branch: true,
+              workEmail: true,
+            },
+          })
+        : Promise.resolve([]),
+      shouldMergeAbsent
+        ? db.attendance.findMany({
+            where: { date: targetDate },
+            select: { employeeId: true },
+          })
+        : Promise.resolve([]),
+      shouldMergeAbsent
+        ? db.leaveRequest.findMany({
+            where: {
+              hrStatus: ApprovalStatus.APPROVED,
+              startDate: { lte: targetDate },
+              endDate: { gte: targetDate },
+            },
+            select: { employeeId: true },
+          })
+        : Promise.resolve([]),
     ]);
 
     const reportNow = new Date();
 
-    // Compute exact live status breakdown so Active + In Meeting + On Break + Idle + Clocked Out === totalStaffCount
     let activeNow = 0;
     let inMeetingNow = 0;
     let onBreakNow = 0;
@@ -1851,7 +1943,7 @@ export async function getAttendanceReportAction(
     let clockedOut = 0;
     let sumHours = 0;
 
-    for (const r of allTodayRecords) {
+    for (const r of allStatsRecords) {
       if (r.currentStatus === TrackerStatus.ACTIVE) {
         activeNow++;
       } else if (r.currentStatus === TrackerStatus.MEETING_MODE) {
@@ -1875,15 +1967,14 @@ export async function getAttendanceReportAction(
       }).netHours;
     }
 
-    // Remaining active staff who haven't clocked in today count as clocked out / off
-    const unrecordedToday = Math.max(0, totalStaffCount - allTodayRecords.length);
+    const unrecordedToday = Math.max(0, totalStaffCount - allStatsRecords.length);
     clockedOut += unrecordedToday;
 
     const avgWorkingHours =
-      allTodayRecords.length > 0 ? Number((sumHours / allTodayRecords.length).toFixed(1)) : 0;
+      allStatsRecords.length > 0 ? Number((sumHours / allStatsRecords.length).toFixed(1)) : 0;
 
-    // Serialize records for client components
-    const records: AttendanceRecordRow[] = rawRecords.map((r) => {
+    // Serialize DB records for client components
+    const dbSerializedRecords: AttendanceRecordRow[] = rawRecords.map((r) => {
       // Calculate net working hours & tracker stopped minutes directly from shift timestamps minus breaks
       const durationInfo = calculateNetWorkingDuration({
         clockInTime: r.clockInTime,
@@ -1937,6 +2028,53 @@ export async function getAttendanceReportAction(
       };
     });
 
+    let records = dbSerializedRecords;
+    let total = dbTotal;
+
+    if (shouldMergeAbsent) {
+      const punchedSet = new Set(punchedOnTargetDate.map((p) => p.employeeId));
+      const approvedLeaveSet = new Set(approvedLeavesOnTargetDate.map((l) => l.employeeId));
+
+      const absentRows: AttendanceRecordRow[] = scopedEmployeesForAbsent
+        .filter((emp) => !punchedSet.has(emp.id))
+        .map((emp) => {
+          const isOnLeave = approvedLeaveSet.has(emp.id);
+          return {
+            id: `absent::${emp.id}::${targetDateIso.slice(0, 10)}`,
+            employeeId: emp.employeeId,
+            employeeDbId: emp.id,
+            employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
+            department: emp.department,
+            designation: emp.designation,
+            branch: emp.branch,
+            workEmail: emp.workEmail,
+            date: targetDateIso,
+            clockInTime: null,
+            clockOutTime: null,
+            totalActiveHours: 0,
+            currentStatus: isOnLeave ? "ON_LEAVE" : "ABSENT",
+            attendanceStatus: isOnLeave ? AttendanceStatus.ON_LEAVE : AttendanceStatus.ABSENT,
+            isAbsentPlaceholder: true,
+            isLateComing: false,
+            isHalfDay: false,
+            lateReason: null,
+            lopDays: 0,
+            sessionsCount: 0,
+            totalBreakMinutes: 0,
+            totalStoppedMinutes: 0,
+            shiftName: null,
+            arrivalCategory: null,
+            requiredShiftEndIST: null,
+            compensationMinutesRequired: 0,
+          };
+        });
+
+      const combined =
+        status === "ABSENT" ? absentRows : [...dbSerializedRecords, ...absentRows];
+      total = combined.length;
+      records = combined.slice((page - 1) * pageSize, page * pageSize);
+    }
+
     return {
       success: true,
       data: {
@@ -1952,6 +2090,7 @@ export async function getAttendanceReportAction(
           onBreakNow,
           idleNow,
           clockedOut,
+          absentCount: unrecordedToday,
           avgWorkingHours,
         },
       },

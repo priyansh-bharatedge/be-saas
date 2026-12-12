@@ -85,8 +85,10 @@ function getAttendanceStatusBadge(r: AttendanceRecordRow): {
     return {
       label: r.attendanceStatus.replace(/_/g, " "),
       className:
-        r.attendanceStatus === "HALF_DAY"
+        r.attendanceStatus === "HALF_DAY" || r.attendanceStatus === "ABSENT"
           ? "bg-rose-50 text-rose-700 border border-rose-200"
+          : r.attendanceStatus === "ON_LEAVE"
+          ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
           : r.attendanceStatus === "LATE_COMING" || r.attendanceStatus === "LATE"
           ? "bg-amber-50 text-amber-700 border border-amber-200"
           : "bg-slate-100 text-slate-600 border border-slate-200",
@@ -114,6 +116,7 @@ interface AttendanceReportViewProps {
     onBreakNow?: number;
     idleNow: number;
     clockedOut: number;
+    absentCount?: number;
     avgWorkingHours: number;
   };
   isSelfService?: boolean;
@@ -128,6 +131,7 @@ const STATUS_OPTIONS = [
   { value: "MEETING_MODE", label: "Meeting Mode" },
   { value: "IDLE", label: "Idle (Paused)" },
   { value: "CLOCKED_OUT", label: "Clocked Out" },
+  { value: "ABSENT", label: "Absent" },
 ];
 
 export default function AttendanceReportView({
@@ -500,7 +504,7 @@ export default function AttendanceReportView({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {/* Total Staff */}
           <button
             type="button"
@@ -588,57 +592,29 @@ export default function AttendanceReportView({
             <p className="text-[11px] text-amber-700 mt-1 font-medium">Scheduled break</p>
           </button>
 
-          {/* Idle / Paused (Brand Sunset Amber Accent #F0944D) */}
+          {/* Absent */}
           <button
             type="button"
             onClick={() => {
-              const next = selectedStatus === "IDLE" ? "ALL" : "IDLE";
+              const next = selectedStatus === "ABSENT" ? "ALL" : "ABSENT";
               setSelectedStatus(next);
               refetchData(1, selectedDept, next);
             }}
-            className="text-left p-4 rounded-[24px] bg-[#FDEFE6]/85 backdrop-blur-xl border border-[#F0944D]/35 shadow-[0_8px_30px_rgba(0,0,0,0.02)] hover:border-[#F0944D] transition-all cursor-pointer"
+            className={`text-left p-4 rounded-[24px] backdrop-blur-xl border shadow-[0_8px_30px_rgba(0,0,0,0.02)] transition-all cursor-pointer ${
+              selectedStatus === "ABSENT"
+                ? "bg-rose-100/90 border-rose-400 ring-2 ring-rose-300/60"
+                : "bg-rose-50/85 border-rose-200/80 hover:border-rose-400"
+            }`}
           >
-            <div className="flex items-center justify-between text-xs font-semibold text-[#C66318] mb-1">
-              <span>Idle / Paused</span>
-              <Coffee className="h-4 w-4 text-[#F0944D]" />
+            <div className="flex items-center justify-between text-xs font-semibold text-rose-800 mb-1">
+              <span>Absent</span>
+              <UserX className="h-4 w-4 text-rose-600" />
             </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-[#9C4206] tracking-tight tabular-nums">
-              {stats.idleNow}
+            <div className="text-2xl sm:text-3xl font-extrabold text-rose-900 tracking-tight tabular-nums">
+              {stats.absentCount ?? 0}
             </div>
-            <p className="text-[11px] text-[#C66318] mt-1 font-medium">&gt; 20m inactivity</p>
+            <p className="text-[11px] text-rose-700 mt-1 font-medium">Not clocked in / absent</p>
           </button>
-
-          {/* Clocked Out / Off */}
-          <button
-            type="button"
-            onClick={() => {
-              const next = selectedStatus === "CLOCKED_OUT" ? "ALL" : "CLOCKED_OUT";
-              setSelectedStatus(next);
-              refetchData(1, selectedDept, next);
-            }}
-            className="text-left p-4 rounded-[24px] bg-white/75 backdrop-blur-xl border border-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)] hover:border-slate-300 transition-all cursor-pointer"
-          >
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-1">
-              <span>Clocked Out / Off</span>
-              <UserX className="h-4 w-4 text-slate-400" />
-            </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
-              {stats.clockedOut}
-            </div>
-            <p className="text-[11px] text-slate-400 mt-1 font-medium">Shift completed / off</p>
-          </button>
-
-          {/* Avg Working Hours */}
-          <div className="p-4 rounded-[24px] bg-white/75 backdrop-blur-xl border border-white/80 shadow-[0_8px_30px_rgba(0,0,0,0.02)] col-span-2 sm:col-span-1">
-            <div className="flex items-center justify-between text-xs font-semibold text-slate-500 mb-1">
-              <span>Avg Working Hours</span>
-              <Clock className="h-4 w-4 text-[#588594]" />
-            </div>
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight tabular-nums">
-              {stats.avgWorkingHours}h
-            </div>
-            <p className="text-[11px] text-slate-400 mt-1 font-medium">Today&apos;s shift average</p>
-          </div>
         </div>
       )}
 
@@ -995,7 +971,10 @@ export default function AttendanceReportView({
                 </tr>
               ) : (
                 records.map((r) => {
-                  const isOngoing = r.currentStatus !== "CLOCKED_OUT";
+                  const isOngoing =
+                    r.currentStatus !== "CLOCKED_OUT" &&
+                    r.currentStatus !== "ABSENT" &&
+                    r.currentStatus !== "ON_LEAVE";
 
                   const renderCell = (colKey: AttendanceColumnKey) => {
                     switch (colKey) {
@@ -1167,7 +1146,7 @@ export default function AttendanceReportView({
                               ) : (
                                 <span className="text-slate-400">0 min</span>
                               )}
-                              {!visibleColumnSet.has("totalStoppedMinutes") && (
+                              {!r.isAbsentPlaceholder && !visibleColumnSet.has("totalStoppedMinutes") && (
                                 <span
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
                                     (r.totalStoppedMinutes ?? 0) > 0
@@ -1233,6 +1212,18 @@ export default function AttendanceReportView({
                                 Clocked Out
                               </span>
                             )}
+                            {r.currentStatus === "ABSENT" && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-xs">
+                                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                                Absent
+                              </span>
+                            )}
+                            {r.currentStatus === "ON_LEAVE" && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-xs">
+                                <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                                On Leave
+                              </span>
+                            )}
                           </td>
                         );
                     }
@@ -1245,12 +1236,14 @@ export default function AttendanceReportView({
                     >
                       {canBulkDeleteAttendance && (
                         <td className="py-4 px-3 text-center" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            checked={selectAllFiltered || selectedRecordIds.includes(r.id)}
-                            onChange={() => toggleAttendanceOne(r.id)}
-                            className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
-                          />
+                          {!r.isAbsentPlaceholder && (
+                            <input
+                              type="checkbox"
+                              checked={selectAllFiltered || selectedRecordIds.includes(r.id)}
+                              onChange={() => toggleAttendanceOne(r.id)}
+                              className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D] cursor-pointer"
+                            />
+                          )}
                         </td>
                       )}
                       {visibleColumnKeys.map((colKey) => renderCell(colKey))}
@@ -1258,7 +1251,7 @@ export default function AttendanceReportView({
                       {/* Actions */}
                       <td className="py-4 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1">
-                          {isSuperAdmin && (
+                          {isSuperAdmin && !r.isAbsentPlaceholder && (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -1281,7 +1274,7 @@ export default function AttendanceReportView({
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </Button>
-                          {isSuperAdmin && (
+                          {isSuperAdmin && !r.isAbsentPlaceholder && (
                             <Button
                               variant="ghost"
                               size="icon"
