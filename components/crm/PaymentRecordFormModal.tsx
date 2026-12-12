@@ -105,6 +105,7 @@ export default function PaymentRecordFormModal({
 
   // Client search query
   const [clientSearchTerm, setClientSearchTerm] = useState("");
+  const [globalClientResults, setGlobalClientResults] = useState<PaymentMasterData["clients"]>([]);
 
   const {
     register,
@@ -172,11 +173,51 @@ export default function PaymentRecordFormModal({
   );
 
   // Filter clients by search (name, phone with normalized digits, email, companyName)
+  // Live global client lookup fallback when searching across all CRM clients
+  useEffect(() => {
+    const q = clientSearchTerm.trim();
+    if (!open || q.length < 3) {
+      setGlobalClientResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/crm/clients/search?query=${encodeURIComponent(q)}&limit=15`);
+        const json = await res.json();
+        if (!cancelled && json?.success && Array.isArray(json.clients)) {
+          setGlobalClientResults(
+            json.clients.map((c: any) => ({
+              id: c.id,
+              name: c.name,
+              phone: c.phone,
+              email: c.email || null,
+              companyId: c.companyId || null,
+              companyName: c.companyName || c.company?.name || null,
+            }))
+          );
+        }
+      } catch {
+        // Ignore network errors on optional global lookup
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, clientSearchTerm]);
+
   const filteredClients = useMemo(() => {
-    if (!clientSearchTerm.trim()) return masterData.clients;
+    const combinedMap = new Map<string, PaymentMasterData["clients"][number]>();
+    for (const c of masterData.clients) combinedMap.set(c.id, c);
+    for (const c of globalClientResults) {
+      if (!combinedMap.has(c.id)) combinedMap.set(c.id, c);
+    }
+    const allClients = Array.from(combinedMap.values());
+    if (!clientSearchTerm.trim()) return allClients;
     const q = clientSearchTerm.toLowerCase().trim();
     const qDigits = normalizePhoneLast10(clientSearchTerm);
-    return masterData.clients.filter((c) => {
+    return allClients.filter((c) => {
       const phoneDigits = normalizePhoneLast10(c.phone);
       return (
         c.name.toLowerCase().includes(q) ||
@@ -186,7 +227,7 @@ export default function PaymentRecordFormModal({
         (c.companyName && c.companyName.toLowerCase().includes(q))
       );
     });
-  }, [masterData.clients, clientSearchTerm]);
+  }, [masterData.clients, globalClientResults, clientSearchTerm]);
 
   // Synchronous local OR match from masterData.deals + live PostgreSQL lookup results
   const clientDeals = useMemo(() => {
@@ -404,6 +445,7 @@ export default function PaymentRecordFormModal({
   // Quick Client Creation handler
   const handleQuickClientSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     if (!quickClientName.trim() || !quickClientPhone.trim()) {
       toast.error("Please provide client name and phone number.");
       return;
@@ -418,14 +460,18 @@ export default function PaymentRecordFormModal({
       });
 
       if (res.success && res.data) {
-        toast.success(`Client ${res.data.name} created successfully!`);
+        toast.success(
+          res.data.alreadyExisted
+            ? `Existing client selected: ${res.data.name} (${res.data.phone})`
+            : `Client ${res.data.name} created successfully!`
+        );
         onClientCreated?.({
           id: res.data.id,
           name: res.data.name,
           phone: res.data.phone,
           email: res.data.email,
-          companyId: null,
-          companyName: null,
+          companyId: res.data.companyId ?? null,
+          companyName: res.data.companyName ?? null,
         });
 
         // Set as selected client

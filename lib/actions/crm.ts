@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope, canUserModifyRecord } from "@/lib/auth/crm-scope";
 import { requirePermission, isSuperAdminUser } from "@/lib/auth/rbac";
+import { computeNextSequentialCode } from "@/lib/crm/deal-number";
 import {
   serviceSchema,
   companySchema,
@@ -808,9 +809,16 @@ export async function createClientAction(
       };
     }
 
-    // Generate unique sequential Client Number (e.g. CLI-001)
-    const count = await db.client.count();
-    const clientNumber = `CLI-${String(count + 1).padStart(4, "0")}`;
+    // Generate collision-proof sequential Client Number (e.g. CLI-0001)
+    const existingCliNumbers = await db.client.findMany({
+      where: { clientNumber: { startsWith: "CLI-" } },
+      select: { clientNumber: true },
+    });
+    const clientNumber = computeNextSequentialCode(
+      existingCliNumbers.map((c) => c.clientNumber),
+      "CLI-",
+      4
+    );
 
     // If companyId provided, resolve company name
     let companyName = parsed.companyName;

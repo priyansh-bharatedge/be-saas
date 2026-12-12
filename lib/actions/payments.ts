@@ -39,6 +39,7 @@ import {
   formatPrismaFriendlyError,
   generateNextDealNumber,
   generateNextReceiptNumber,
+  computeNextSequentialCode,
   getCurrentIstYear,
   withUniqueCodeRetry,
 } from "@/lib/crm/deal-number";
@@ -438,26 +439,62 @@ export async function createPaymentRecordAction(
  */
 export async function createQuickClientAction(
   raw: QuickClientFormData
-): Promise<ActionResult<{ id: string; name: string; phone: string; email: string | null }>> {
+): Promise<
+  ActionResult<{
+    id: string;
+    name: string;
+    phone: string;
+    email: string | null;
+    companyId: string | null;
+    companyName: string | null;
+    alreadyExisted?: boolean;
+  }>
+> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
 
     const parsed = quickClientSchema.parse(raw);
+    const last10 = normalizePhoneLast10(parsed.phone);
 
-    const existingPhone = await db.client.findUnique({
-      where: { phone: parsed.phone },
-    });
+    const existingPhone =
+      (await db.client.findUnique({
+        where: { phone: parsed.phone },
+        select: { id: true, name: true, phone: true, email: true, companyId: true, companyName: true },
+      })) ||
+      (last10.length === 10
+        ? await db.client.findFirst({
+            where: { phone: { endsWith: last10 } },
+            select: { id: true, name: true, phone: true, email: true, companyId: true, companyName: true },
+          })
+        : null);
 
     if (existingPhone) {
       return {
-        success: false,
-        error: `Client with phone number ${parsed.phone} already exists (${existingPhone.name}). Please select existing client.`,
+        success: true,
+        data: {
+          id: existingPhone.id,
+          name: existingPhone.name,
+          phone: existingPhone.phone,
+          email: existingPhone.email,
+          companyId: existingPhone.companyId,
+          companyName: existingPhone.companyName,
+          alreadyExisted: true,
+        },
       };
     }
 
-    const count = await db.client.count();
-    const clientNumber = `CL-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    const istYear = getCurrentIstYear();
+    const prefix = `CL-${istYear}-`;
+    const existingNumbers = await db.client.findMany({
+      where: { clientNumber: { startsWith: prefix } },
+      select: { clientNumber: true },
+    });
+    const clientNumber = computeNextSequentialCode(
+      existingNumbers.map((c) => c.clientNumber),
+      prefix,
+      4
+    );
 
     const client = await db.client.create({
       data: {
@@ -480,6 +517,9 @@ export async function createQuickClientAction(
         name: client.name,
         phone: client.phone,
         email: client.email,
+        companyId: client.companyId,
+        companyName: client.companyName,
+        alreadyExisted: false,
       },
     };
   } catch (error: any) {
