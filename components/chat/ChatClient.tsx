@@ -966,6 +966,52 @@ export function ChatClient({
     setShowMobileChat(false);
   };
 
+  // Super Admin-only: delete conversation
+  const handleDeleteConversation = async (conversationId: string) => {
+    if (!isSuperAdmin) return;
+    try {
+      const res = await fetch(`/api/chat/conversations/${conversationId}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to delete conversation.");
+      }
+      setConversations((prev) => prev.filter((c) => c.id !== conversationId));
+      if (activeId === conversationId) {
+        setActiveId(null);
+        setMessages([]);
+        setShowMobileChat(false);
+      }
+      setInfoDrawerOpen(false);
+    } catch (err) {
+      console.error("Failed to delete conversation:", err);
+    }
+  };
+
+  // Super Admin-only: delete message
+  const handleDeleteMessage = async (messageId: string) => {
+    if (!isSuperAdmin) return;
+    try {
+      const res = await fetch(`/api/chat/messages/${messageId}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to delete message.");
+      }
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, isDeleted: true, content: "This message was deleted." }
+            : m
+        )
+      );
+    } catch (err) {
+      console.error("Failed to delete message:", err);
+    }
+  };
+
   // Handle group avatar update
   const handleUpdateGroupAvatar = (newAvatarUrl: string | null) => {
     if (!activeId) return;
@@ -1136,6 +1182,9 @@ export function ChatClient({
           onCloseChat={handleCloseChat}
           isLoadingMessages={isLoadingMessages}
           onToggleReaction={handleToggleReaction}
+          onDeleteConversation={isSuperAdmin ? handleDeleteConversation : undefined}
+          onDeleteMessage={isSuperAdmin ? handleDeleteMessage : undefined}
+          canDeleteChat={isSuperAdmin}
           isOversightMode={chatMode === "ALL_ORG_CHATS"}
           isAiThinking={isAiThinking}
           onTriggerTestReport={handleTriggerTestReport}

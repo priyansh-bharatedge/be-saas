@@ -1021,10 +1021,10 @@ export async function updateSalesFunnelColumnAction(params: {
           ? { fieldType: params.fieldType }
           : {}),
         ...(nextOptionsData !== undefined ? { options: nextOptionsData } : {}),
-        ...(existing.key !== "bdmEmail" && params.isRequired !== undefined
+        ...(existing.key !== "bdmEmail" && existing.key !== "ticketSize" && params.isRequired !== undefined
           ? { isRequired: params.isRequired }
           : {}),
-        ...(!isCore && params.isVisible !== undefined
+        ...(!isCore && existing.key !== "ticketSize" && params.isVisible !== undefined
           ? { isVisible: params.isVisible }
           : {}),
       },
@@ -1415,6 +1415,13 @@ export async function updateFunnelEntryAction(raw: {
 
     const nextTicketSize =
       d.ticketSize !== undefined ? Number(d.ticketSize || 0) : existing.ticketSize;
+    if (!Number.isFinite(nextTicketSize) || nextTicketSize <= 0) {
+      return {
+        success: false,
+        statusCode: 400,
+        error: "Ticket Size is required and must be greater than 0.",
+      };
+    }
     const nextCompanyName =
       d.companyName !== undefined ? normStr(d.companyName) : existing.companyName;
     const nextContactPerson =

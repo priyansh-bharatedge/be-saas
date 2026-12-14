@@ -13,6 +13,7 @@ import {
   X,
   Plus,
   Smile,
+  Trash2,
 } from "lucide-react";
 import { MessageItem, ChatAttachmentItem } from "@/lib/actions/chat";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
@@ -27,6 +28,8 @@ interface MessageItemBubbleProps {
   dateLabel?: string;
   isGroup?: boolean;
   onToggleReaction?: (messageId: string, emoji: string) => void;
+  onDeleteMessage?: (messageId: string) => void;
+  canDeleteMessage?: boolean;
   isOversightMode?: boolean;
 }
 
@@ -38,6 +41,8 @@ export function MessageItemBubble({
   dateLabel,
   isGroup,
   onToggleReaction,
+  onDeleteMessage,
+  canDeleteMessage = false,
   isOversightMode = false,
 }: MessageItemBubbleProps) {
   const [activeLightboxUrl, setActiveLightboxUrl] = useState<string | null>(null);
@@ -216,6 +221,24 @@ export function MessageItemBubble({
                       title="React with emoji"
                     />
                   </div>
+
+                  {canDeleteMessage && onDeleteMessage && !message.isDeleted && (
+                    <>
+                      <div className="w-[1px] h-3.5 bg-slate-200 mx-0.5" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm("Delete this message?")) {
+                            onDeleteMessage(message.id);
+                          }
+                        }}
+                        className="h-6 w-6 flex items-center justify-center rounded-full text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
+                        title="Delete message (Super Admin)"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}

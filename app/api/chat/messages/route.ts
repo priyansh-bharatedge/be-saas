@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
+import { SystemRole } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
+import { db } from "@/lib/db";
 import {
   getMessagesAction,
   sendMessageAction,
@@ -95,6 +98,56 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ success: true, message: res.data }, { status: 201 });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Internal error";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
+    }
+
+    if (user.systemRole !== SystemRole.SUPER_ADMIN) {
+      return NextResponse.json(
+        { error: "Forbidden: Only Super Admins can delete messages." },
+        { status: 403 }
+      );
+    }
+
+    const { searchParams } = new URL(req.url);
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const messageId =
+      searchParams.get("id") ||
+      (typeof body.messageId === "string" ? body.messageId : "") ||
+      (typeof body.id === "string" ? body.id : "");
+
+    if (!messageId) {
+      return NextResponse.json({ error: "messageId is required." }, { status: 400 });
+    }
+
+    const existing = await db.chatMessage.findUnique({
+      where: { id: messageId },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      return NextResponse.json({ error: "Message not found." }, { status: 404 });
+    }
+
+    await db.chatMessage.update({
+      where: { id: messageId },
+      data: {
+        isDeleted: true,
+        content: "This message was deleted.",
+      },
+    });
+    revalidatePath("/chat");
+
+    return NextResponse.json({ success: true });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal error";
     return NextResponse.json({ error: message }, { status: 500 });

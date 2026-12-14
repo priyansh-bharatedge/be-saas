@@ -168,7 +168,7 @@ interface RowDraftState {
   city: string;
   state: string;
   serviceInquired: string;
-  ticketSize: number;
+  ticketSize: number | "";
   status: FunnelEntryStatus;
   notInterestedReason: string;
   followUpDate: string;
@@ -335,7 +335,7 @@ export default function SalesFunnelView({
     status: "Pending",
     notInterestedReason: "",
     followUpDate: "",
-    ticketSize: "0",
+    ticketSize: "",
     city: "",
     state: "",
     remark: "",
@@ -605,8 +605,25 @@ export default function SalesFunnelView({
       }
     }
 
+    const numericTicket = Number(draft.ticketSize);
+    if (
+      draft.ticketSize === "" ||
+      !Number.isFinite(numericTicket) ||
+      numericTicket <= 0
+    ) {
+      setDrafts((prev) => ({
+        ...prev,
+        [entry.id]: {
+          ...draft,
+          errorMsg: "Ticket Size must be greater than 0.",
+        },
+      }));
+      toast.error("Ticket Size must be greater than 0");
+      return;
+    }
+
     for (const col of visibleColumns) {
-      if (col.key === "bdmEmail" || !col.isRequired) continue;
+      if (col.key === "bdmEmail" || col.key === "ticketSize" || !col.isRequired) continue;
       let val = "";
       if (STANDARD_FUNNEL_KEYS.has(col.key)) {
         val = String(
@@ -639,7 +656,7 @@ export default function SalesFunnelView({
         city: draft.city.trim() || null,
         state: draft.state.trim() || null,
         serviceInquired: draft.serviceInquired.trim(),
-        ticketSize: Number(draft.ticketSize || 0),
+        ticketSize: numericTicket,
         status: draft.status,
         notInterestedReason: isNotInterestedStatus(draft.status)
           ? draft.notInterestedReason.trim()
@@ -750,6 +767,16 @@ export default function SalesFunnelView({
 
   const handleSaveModal = async () => {
     if (!editingEntry) return;
+    const numericTicket = Number(modalForm.ticketSize);
+    if (
+      !modalForm.ticketSize.trim() ||
+      !Number.isFinite(numericTicket) ||
+      numericTicket <= 0
+    ) {
+      setModalError("Ticket Size is required and must be greater than 0.");
+      toast.error("Ticket Size is required and must be greater than 0.");
+      return;
+    }
     if (isNotInterestedStatus(modalForm.status)) {
       if (modalForm.notInterestedReason.trim().length < 2) {
         setModalError("Not Interested Reason is mandatory.");
@@ -765,7 +792,7 @@ export default function SalesFunnelView({
     try {
       const res = await updateFunnelEntryAction({
         entryId: editingEntry.id,
-        ticketSize: Number(modalForm.ticketSize || 0),
+        ticketSize: numericTicket,
         city: modalForm.city.trim() || null,
         state: modalForm.state.trim() || null,
         status: modalForm.status,
@@ -918,6 +945,15 @@ export default function SalesFunnelView({
     if (!activeSheet || activeSheet.sheetType !== "BDM_SHEET") return;
 
     for (const col of addRowColumns) {
+      if (col.key === "ticketSize") {
+        const rawTicket = (manualValues.ticketSize || "").trim();
+        const numericTicket = Number(rawTicket);
+        if (!rawTicket || !Number.isFinite(numericTicket) || numericTicket <= 0) {
+          toast.error("Ticket Size is required and must be greater than 0.");
+          return;
+        }
+        continue;
+      }
       if (col.isRequired && !(manualValues[col.key] || "").trim()) {
         toast.error(`${col.label} is required.`);
         return;
@@ -1027,7 +1063,9 @@ export default function SalesFunnelView({
 
   const renderDynamicCell = (col: SerializedFunnelColumn, entry: SerializedFunnelEntry) => {
     const draft = getDraft(entry);
-    const tierMeta = getMissedEscalationTier(draft.ticketSize ?? entry.ticketSize);
+    const tierMeta = getMissedEscalationTier(
+      Number(draft.ticketSize || entry.ticketSize || 0)
+    );
     const editableCell = effectiveCanEditSheet && !isOpenPoolView;
 
     switch (col.key) {
@@ -1202,21 +1240,30 @@ export default function SalesFunnelView({
           </td>
         );
 
-      case "ticketSize":
+      case "ticketSize": {
+        const numericVal = Number(draft.ticketSize || 0);
+        const isInvalidTicket =
+          draft.ticketSize === "" || !Number.isFinite(numericVal) || numericVal <= 0;
         return (
           <td key={col.id} className="py-2.5 px-3 min-w-[120px] whitespace-nowrap">
             {editableCell ? (
               <div className="space-y-1">
                 <input
                   type="number"
-                  min={0}
+                  min={1}
+                  placeholder="> 0"
                   value={draft.ticketSize}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const raw = e.target.value;
                     updateRowDraft(entry, {
-                      ticketSize: Math.max(0, Number(e.target.value || 0)),
-                    })
-                  }
-                  className="w-full h-7 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums"
+                      ticketSize: raw === "" ? "" : Math.max(0, Number(raw)),
+                    });
+                  }}
+                  className={`w-full h-7 px-2 rounded-lg border text-xs font-bold tabular-nums transition-colors ${
+                    isInvalidTicket
+                      ? "border-rose-400 bg-rose-50/50 text-rose-700 dark:border-rose-500/70 dark:bg-rose-950/20 dark:text-rose-300"
+                      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400"
+                  }`}
                 />
                 <div className="text-[10px] text-slate-400">
                   {tierMeta.audienceSummary}
@@ -1224,7 +1271,13 @@ export default function SalesFunnelView({
               </div>
             ) : (
               <div>
-                <span className="font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                <span
+                  className={`font-extrabold tabular-nums ${
+                    entry.ticketSize <= 0
+                      ? "inline-block px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50/60 text-amber-700 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-300"
+                      : "text-emerald-700 dark:text-emerald-400"
+                  }`}
+                >
                   ₹{entry.ticketSize.toLocaleString("en-IN")}
                 </span>
                 <div className="text-[10px] text-slate-400">{tierMeta.audienceSummary}</div>
@@ -1232,6 +1285,7 @@ export default function SalesFunnelView({
             )}
           </td>
         );
+      }
 
       case "status": {
         const showNotInterestedInline = isNotInterestedStatus(draft.status);
@@ -2499,8 +2553,9 @@ export default function SalesFunnelView({
                             ? "tel"
                             : "text"
                   }
+                  min={col.key === "ticketSize" ? 1 : undefined}
                   value={val}
-                  placeholder={col.label}
+                  placeholder={col.key === "ticketSize" ? "Enter amount (> 0)" : col.label}
                   onChange={(e) => updateField(e.target.value)}
                   className="h-8 text-xs mt-1"
                 />
@@ -2612,16 +2667,22 @@ export default function SalesFunnelView({
                   </div>
 
                   <div className="space-y-1">
-                    <label className="font-semibold">Ticket Size (₹)</label>
+                    <label className="font-semibold">
+                      Ticket Size (₹) <span className="text-rose-500">*</span>
+                    </label>
                     <Input
                       type="number"
-                      min={0}
+                      min={1}
                       disabled={!effectiveCanEditSheet || isOpenPoolView}
                       value={modalForm.ticketSize}
                       onChange={(e) =>
                         setModalForm((p) => ({ ...p, ticketSize: e.target.value }))
                       }
-                      className="h-9 text-xs"
+                      className={`h-9 text-xs ${
+                        !modalForm.ticketSize.trim() || Number(modalForm.ticketSize) <= 0
+                          ? "border-rose-400 dark:border-rose-500/70"
+                          : ""
+                      }`}
                     />
                   </div>
 

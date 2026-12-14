@@ -15,7 +15,6 @@ import {
   Layers,
   Building2,
   ChevronDown,
-  Pin,
   Bot,
   FileSpreadsheet,
   AlertTriangle,
@@ -137,7 +136,7 @@ export function ConversationList({
                 className="h-8 px-2.5 rounded-xl border-slate-200 bg-white hover:bg-[#EBF3F6] text-[#3D6472] text-xs font-semibold shadow-2xs gap-1.5"
               >
                 <Users className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">New Group</span>
+                <span>+ New Group</span>
               </Button>
             </div>
           )}
@@ -517,15 +516,6 @@ export function ConversationList({
                         >
                           {conv.name}
                         </h4>
-                        {conv.isAiAgent && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-gradient-to-r from-[#588594] to-[#F0944D] text-white tracking-wider shrink-0 shadow-2xs">
-                            <Sparkles className="h-2.5 w-2.5" />
-                            AI
-                          </span>
-                        )}
-                        {conv.isPinned && (
-                          <Pin className="h-2.5 w-2.5 text-[#F0944D] shrink-0 fill-[#F0944D]" />
-                        )}
                       </div>
                       <span className="text-[10px] text-slate-400 font-mono shrink-0">
                         {formatTimestamp(conv.updatedAt)}

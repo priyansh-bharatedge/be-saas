@@ -229,7 +229,7 @@ export const DEFAULT_FUNNEL_COLUMNS: DefaultFunnelColumnDef[] = [
     key: "ticketSize",
     label: "Ticket Size",
     fieldType: FunnelColumnFieldType.NUMBER,
-    isRequired: false,
+    isRequired: true,
     isSystem: true,
     isVisible: true,
     sortOrder: 8,
@@ -529,7 +529,11 @@ export function validateFunnelRowAgainstColumns(
       }
       case FunnelColumnFieldType.NUMBER: {
         const cleanNum = Number(strVal.replace(/[^0-9.-]/g, ""));
-        if (isNaN(cleanNum) || cleanNum < 0) {
+        if (col.key === "ticketSize") {
+          if (isNaN(cleanNum) || cleanNum <= 0) {
+            errors.push("Ticket Size is required and must be greater than 0");
+          }
+        } else if (isNaN(cleanNum) || cleanNum < 0) {
           errors.push(`${col.label} must be a valid non-negative number`);
         } else if (!STANDARD_COLUMN_KEY_SET.has(col.key)) {
           incomingCustom[col.key] = cleanNum;
@@ -709,7 +713,10 @@ export const funnelEntryUpdateSchema = z
     city: z.string().trim().optional().nullable(),
     state: z.string().trim().optional().nullable(),
     serviceInquired: z.string().trim().optional().nullable(),
-    ticketSize: z.coerce.number().min(0).optional(),
+    ticketSize: z.coerce
+      .number()
+      .gt(0, "Ticket Size is required and must be greater than 0")
+      .optional(),
     status: z.string().trim().min(1, "Status is required").optional(),
     notInterestedReason: z.string().trim().optional().nullable(),
     followUpDate: z.string().trim().optional().nullable(),
@@ -747,7 +754,9 @@ export const funnelImportRowSchema = z.object({
   state: z.string().trim().optional().default(""),
   cityState: z.string().trim().optional().default(""),
   serviceInquired: z.string().trim().optional().default(""),
-  ticketSize: z.coerce.number().min(0, "Ticket Size must be >= 0").default(0),
+  ticketSize: z.coerce
+    .number()
+    .gt(0, "Ticket Size is required and must be greater than 0"),
   firstStatus: z.string().trim().optional().default(""),
   talkTimeMinutes: z.coerce.number().min(0, "Talk Time must be >= 0").default(0),
   status: z.string().trim().optional().default("Pending"),
@@ -1303,6 +1312,16 @@ export async function ensureSalesFunnelDefaultColumns(createdById?: string | nul
         createdById: createdById || null,
       })),
       skipDuplicates: true,
+    });
+    changed = true;
+  }
+
+  // Ensure ticketSize column is always marked required & visible across existing databases
+  const ticketSizeCol = existing.find((c) => c.key === "ticketSize");
+  if (ticketSizeCol && (!ticketSizeCol.isRequired || !ticketSizeCol.isVisible)) {
+    await db.salesFunnelColumn.update({
+      where: { id: ticketSizeCol.id },
+      data: { isRequired: true, isVisible: true },
     });
     changed = true;
   }

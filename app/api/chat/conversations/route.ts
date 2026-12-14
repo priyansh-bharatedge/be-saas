@@ -35,12 +35,18 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
+    const isGroupRequest = Boolean(body.isGroup) || body.type === "GROUP";
 
-    if (body.isGroup) {
+    if (isGroupRequest) {
       const { name, participantIds } = body;
-      if (!name || !participantIds || !Array.isArray(participantIds)) {
+      if (
+        typeof name !== "string" ||
+        !name.trim() ||
+        !Array.isArray(participantIds) ||
+        participantIds.length === 0
+      ) {
         return NextResponse.json(
-          { error: "Group name and participantIds array are required." },
+          { error: "Group name and at least one participantId are required." },
           { status: 400 }
         );
       }

@@ -12,6 +12,7 @@ import {
   ChevronDown,
   Bot,
   X,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageItem, ConversationSummary } from "@/lib/actions/chat";
@@ -44,6 +45,9 @@ interface ChatWindowProps {
   onCloseChat?: () => void;
   isLoadingMessages?: boolean;
   onToggleReaction?: (messageId: string, emoji: string) => void;
+  onDeleteConversation?: (conversationId: string) => void;
+  onDeleteMessage?: (messageId: string) => void;
+  canDeleteChat?: boolean;
   isOversightMode?: boolean;
   isAiThinking?: boolean;
   onTriggerTestReport?: (reportType: string) => Promise<void>;
@@ -61,6 +65,9 @@ export function ChatWindow({
   onCloseChat,
   isLoadingMessages,
   onToggleReaction,
+  onDeleteConversation,
+  onDeleteMessage,
+  canDeleteChat = false,
   isOversightMode = false,
   isAiThinking = false,
   onTriggerTestReport,
@@ -404,6 +411,24 @@ export function ChatWindow({
             <Info className="h-4 w-4" />
           </Button>
 
+          {/* Delete Conversation (Super Admin Only) */}
+          {canDeleteChat && !conversation.isAiAgent && onDeleteConversation && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => {
+                if (confirm(`Delete conversation "${conversation.name || "this conversation"}"? This cannot be undone.`)) {
+                  onDeleteConversation(conversation.id);
+                }
+              }}
+              className="h-9 w-9 rounded-xl text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
+              title="Delete conversation (Super Admin)"
+              aria-label="Delete conversation"
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
+
           {/* Close Chat Button (WhatsApp Web Style) */}
           {onCloseChat && (
             <Button
@@ -466,6 +491,8 @@ export function ChatWindow({
                 dateLabel={isFirstOfDay ? getDateLabel(msg.createdAt) : undefined}
                 isGroup={conversation.isGroup || isOversightMode}
                 onToggleReaction={isOversightMode ? undefined : onToggleReaction}
+                onDeleteMessage={canDeleteChat && !isOversightMode ? onDeleteMessage : undefined}
+                canDeleteMessage={canDeleteChat && !isOversightMode}
                 isOversightMode={isOversightMode}
               />
             );
