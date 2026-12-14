@@ -210,13 +210,13 @@
 }
 
 .be-hscroll-pill {
-  scrollbar-width: thin;
-  scrollbar-color: #94a3b8 #f1f5f9;
+  scrollbar-width: auto;
+  scrollbar-color: #cbd5e1 #f1f5f9;
 }
 
 .be-hscroll-pill::-webkit-scrollbar {
-  height: 8px;
-  width: 8px;
+  height: 11px;
+  width: 10px;
 }
 
 .be-hscroll-pill::-webkit-scrollbar-track {
@@ -225,10 +225,28 @@
 }
 
 .be-hscroll-pill::-webkit-scrollbar-thumb {
-  background: #94a3b8;
+  background: #cbd5e1;
   border-radius: 9999px;
+  border: 1px solid #f1f5f9;
 }
 
 .be-hscroll-pill::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.dark .be-hscroll-pill {
+  scrollbar-color: #475569 #0f172a;
+}
+
+.dark .be-hscroll-pill::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+
+.dark .be-hscroll-pill::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-color: #0f172a;
+}
+
+.dark .be-hscroll-pill::-webkit-scrollbar-thumb:hover {
   background: #64748b;
 }
