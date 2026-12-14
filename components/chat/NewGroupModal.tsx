@@ -71,9 +71,9 @@ export function NewGroupModal({ isOpen, onClose, onGroupCreated }: NewGroupModal
 
   const filteredColleagues = colleagues.filter(
     (c) =>
-      c.name.toLowerCase().includes(search.toLowerCase()) ||
-      c.department.toLowerCase().includes(search.toLowerCase()) ||
-      c.designation.toLowerCase().includes(search.toLowerCase())
+      (c.name || "").toLowerCase().includes(search.toLowerCase()) ||
+      (c.department || "").toLowerCase().includes(search.toLowerCase()) ||
+      (c.designation || "").toLowerCase().includes(search.toLowerCase())
   );
 
   const handleCreate = async () => {
@@ -163,7 +163,7 @@ export function NewGroupModal({ isOpen, onClose, onGroupCreated }: NewGroupModal
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold text-slate-700">
-                Select Members ({selectedIds.size} selected)
+                Select Members ({selectedIds.size} selected • Total available: {colleagues.length})
               </label>
               {selectedIds.size > 0 && (
                 <button

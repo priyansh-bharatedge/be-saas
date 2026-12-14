@@ -928,8 +928,7 @@ export async function searchEmployeesForChatAction(
           take: 1,
         },
       },
-      take: 20,
-      orderBy: { firstName: "asc" },
+      orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
     });
 
     const ONLINE_THRESHOLD_MS = 60 * 1000;
