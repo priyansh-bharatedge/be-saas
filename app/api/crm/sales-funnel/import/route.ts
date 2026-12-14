@@ -49,6 +49,20 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const rawRows = Array.isArray(body?.rows) ? body.rows : [];
     const autoCreateSheets = body?.autoCreateSheets !== false;
+    const rawRequiredFields = body?.requiredFields;
+    const requiredFieldsOverride: Record<string, boolean> | undefined =
+      rawRequiredFields &&
+      typeof rawRequiredFields === "object" &&
+      !Array.isArray(rawRequiredFields)
+        ? {
+            ...Object.fromEntries(
+              Object.entries(rawRequiredFields as Record<string, unknown>).map(
+                ([k, v]) => [k, Boolean(v)]
+              )
+            ),
+            bdmEmail: true,
+          }
+        : undefined;
     const fileName =
       typeof body?.fileName === "string" && body.fileName.trim()
         ? body.fileName.trim().slice(0, 200)
@@ -204,7 +218,11 @@ export async function POST(req: NextRequest) {
           customFields,
         },
         columns,
-        { requireBdmEmail: true, defaultBlankStatus: true }
+        {
+          requireBdmEmail: true,
+          defaultBlankStatus: true,
+          requiredFieldsOverride,
+        }
       );
 
       if (!validation.valid) {

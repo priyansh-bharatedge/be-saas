@@ -1,22 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import {
-  canImportSalesReports,
-  normalizeReportDate,
-  parseTalkTimeToMinutes,
-  salesCallRowSchema,
-} from "@/lib/hrms/sales-reports";
 import { checkPermission } from "@/lib/auth/rbac";
+import { canImportSalesReports, normalizeReportDate } from "@/lib/hrms/sales-reports";
+import {
+  ensureSalesReportDefaultColumns,
+  serializeSalesReportColumns,
+  validateSalesReportRowAgainstColumns,
+} from "@/lib/hrms/sales-report-columns";
 
 export const dynamic = "force-dynamic";
 
-/**
- * POST /api/crm/sales-reports/import
- * Commits daily cumulative Sales Talk-Time & Calls snapshot.
- * Strictly OVERWRITES same-day records via @@unique([employeeId, reportDate]) upsert.
- */
 export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
@@ -42,8 +38,8 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const rawRows = Array.isArray(body?.rows) ? body.rows : [];
-    const reportDate = normalizeReportDate(body?.reportDate);
+    const rawRows: Record<string, unknown>[] = Array.isArray(body?.rows) ? body.rows : [];
+    const fallbackDate = normalizeReportDate(body?.reportDate);
 
     if (rawRows.length === 0) {
       return NextResponse.json(
@@ -52,9 +48,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const employees = await db.employee.findMany({
-      select: { id: true, workEmail: true },
-    });
+    const [rawCols, employees] = await Promise.all([
+      ensureSalesReportDefaultColumns(user.id),
+      db.employee.findMany({ select: { id: true, workEmail: true } }),
+    ]);
+
+    const columns = serializeSalesReportColumns(rawCols);
     const emailMap = new Map(
       employees.map((e) => [e.workEmail.toLowerCase().trim(), e.id])
     );
@@ -62,65 +61,94 @@ export async function POST(req: NextRequest) {
     let upsertedCount = 0;
     const skippedUnmatched: string[] = [];
 
-    // Deduplicate within the same sheet by taking the last occurrence per employeeId
     const dedupedUpserts = new Map<
       string,
-      { employeeId: string; totalCalls: number; totalTalkTimeMinutes: number }
+      {
+        employeeId: string;
+        reportDate: Date;
+        totalCalls: number;
+        totalTalkTimeMinutes: number;
+        customFields: Record<string, unknown>;
+      }
     >();
 
     for (const raw of rawRows) {
-      const emailStr = String(raw?.bdmEmail || "").toLowerCase().trim();
-      const parsedMinutes = parseTalkTimeToMinutes(raw?.totalTalkTime);
-      const callsNum = Number(String(raw?.totalCalls ?? "").replace(/[^0-9-]/g, ""));
-
-      const zodRes = salesCallRowSchema.safeParse({
-        bdmName: String(raw?.bdmName || "").trim(),
-        bdmEmail: emailStr,
-        totalCalls: isNaN(callsNum) ? -1 : Math.floor(callsNum),
-        totalTalkTimeMinutes: parsedMinutes ?? -1,
+      const validation = validateSalesReportRowAgainstColumns({
+        raw: raw || {},
+        columns,
+        mode: "TT",
+        fallbackDate,
       });
 
-      if (!zodRes.success) continue;
+      if (!validation.valid) continue;
 
-      const empId = emailMap.get(zodRes.data.bdmEmail);
+      const n = validation.normalized;
+      const empId = emailMap.get(n.bdmEmail);
       if (!empId) {
-        if (zodRes.data.bdmEmail) skippedUnmatched.push(zodRes.data.bdmEmail);
+        if (n.bdmEmail) skippedUnmatched.push(n.bdmEmail);
         continue;
       }
 
-      dedupedUpserts.set(empId, {
+      const dateKey = n.reportDate.toISOString().split("T")[0];
+      dedupedUpserts.set(`${empId}::${dateKey}`, {
         employeeId: empId,
-        totalCalls: zodRes.data.totalCalls,
-        totalTalkTimeMinutes: zodRes.data.totalTalkTimeMinutes,
+        reportDate: n.reportDate,
+        totalCalls: n.totalCalls,
+        totalTalkTimeMinutes: n.totalTalkTimeMinutes,
+        customFields: n.customFields,
       });
     }
 
-    await db.$transaction(async (tx) => {
-      for (const item of dedupedUpserts.values()) {
-        // CRITICAL: Cumulative Snapshot Overwrite Rule (update replaces values cleanly, never adds)
-        await tx.salesCallReport.upsert({
-          where: {
-            employeeId_reportDate: {
-              employeeId: item.employeeId,
-              reportDate,
+    await db.$transaction(
+      async (tx) => {
+        for (const item of dedupedUpserts.values()) {
+          const existing = await tx.salesCallReport.findUnique({
+            where: {
+              employeeId_reportDate: {
+                employeeId: item.employeeId,
+                reportDate: item.reportDate,
+              },
             },
-          },
-          update: {
-            totalCalls: item.totalCalls,
-            totalTalkTimeMinutes: item.totalTalkTimeMinutes,
-            importedById: user.id,
-          },
-          create: {
-            employeeId: item.employeeId,
-            reportDate,
-            totalCalls: item.totalCalls,
-            totalTalkTimeMinutes: item.totalTalkTimeMinutes,
-            importedById: user.id,
-          },
-        });
-        upsertedCount++;
-      }
-    });
+            select: { customFields: true },
+          });
+
+          const existingCustom =
+            existing?.customFields &&
+            typeof existing.customFields === "object" &&
+            !Array.isArray(existing.customFields)
+              ? (existing.customFields as Record<string, unknown>)
+              : {};
+
+          const mergedCustom = { ...existingCustom, ...item.customFields };
+
+          // Non-destructive merge: updates TT, Calls, and customFields without wiping dispositionCounts
+          await tx.salesCallReport.upsert({
+            where: {
+              employeeId_reportDate: {
+                employeeId: item.employeeId,
+                reportDate: item.reportDate,
+              },
+            },
+            update: {
+              totalCalls: item.totalCalls,
+              totalTalkTimeMinutes: item.totalTalkTimeMinutes,
+              customFields: mergedCustom as Prisma.InputJsonValue,
+              importedById: user.id,
+            },
+            create: {
+              employeeId: item.employeeId,
+              reportDate: item.reportDate,
+              totalCalls: item.totalCalls,
+              totalTalkTimeMinutes: item.totalTalkTimeMinutes,
+              customFields: mergedCustom as Prisma.InputJsonValue,
+              importedById: user.id,
+            },
+          });
+          upsertedCount++;
+        }
+      },
+      { timeout: 60000 }
+    );
 
     revalidatePath("/crm/sales-reports");
     revalidatePath("/crm");
@@ -130,7 +158,7 @@ export async function POST(req: NextRequest) {
       success: true,
       upsertedCount,
       skippedUnmatched,
-      reportDate: reportDate.toISOString().split("T")[0],
+      reportDate: fallbackDate.toISOString().split("T")[0],
     });
   } catch (error) {
     console.error("[SalesReport Import Error]:", error);
@@ -143,4 +171,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

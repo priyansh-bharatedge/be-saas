@@ -1,27 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
+import { checkPermission } from "@/lib/auth/rbac";
+import { canImportSalesReports, normalizeReportDate } from "@/lib/hrms/sales-reports";
 import {
-  canImportSalesReports,
-  normalizeReportDate,
-  parseTalkTimeToMinutes,
-  salesCallRowSchema,
-} from "@/lib/hrms/sales-reports";
+  ensureSalesReportDefaultColumns,
+  serializeSalesReportColumns,
+  validateSalesReportRowAgainstColumns,
+} from "@/lib/hrms/sales-report-columns";
 
 export const dynamic = "force-dynamic";
 
-interface RawImportRow {
-  bdmName?: unknown;
-  bdmEmail?: unknown;
-  totalCalls?: unknown;
-  totalTalkTime?: unknown;
-}
-
-/**
- * POST /api/crm/sales-reports/preview
- * Dry-run preview matching uploaded BDM Emails case-insensitively against Employee records,
- * parsing HH:MM:SS / MM:SS / minutes, and indicating whether a same-day record will be overwritten.
- */
 export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
@@ -33,8 +22,8 @@ export async function POST(req: NextRequest) {
       where: { id: user.id },
       select: { designation: true },
     });
-
-    if (!canImportSalesReports(user, currentEmp?.designation)) {
+    const perm = await checkPermission(user, "CRM", "sales_reports", "canImport");
+    if (!canImportSalesReports(user, currentEmp?.designation) && !perm.allowed) {
       return NextResponse.json(
         {
           success: false,
@@ -46,8 +35,8 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const rawRows: RawImportRow[] = Array.isArray(body?.rows) ? body.rows : [];
-    const reportDate = normalizeReportDate(body?.reportDate);
+    const rawRows: Record<string, unknown>[] = Array.isArray(body?.rows) ? body.rows : [];
+    const fallbackDate = normalizeReportDate(body?.reportDate);
 
     if (rawRows.length === 0) {
       return NextResponse.json(
@@ -56,62 +45,70 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const employees = await db.employee.findMany({
-      select: {
-        id: true,
-        employeeId: true,
-        firstName: true,
-        lastName: true,
-        workEmail: true,
-        department: true,
-      },
-    });
+    const [rawCols, employees] = await Promise.all([
+      ensureSalesReportDefaultColumns(user.id),
+      db.employee.findMany({
+        select: {
+          id: true,
+          employeeId: true,
+          firstName: true,
+          lastName: true,
+          workEmail: true,
+          department: true,
+        },
+      }),
+    ]);
 
+    const columns = serializeSalesReportColumns(rawCols);
     const emailMap = new Map(
       employees.map((e) => [e.workEmail.toLowerCase().trim(), e])
     );
 
-    const existingToday = await db.salesCallReport.findMany({
-      where: { reportDate },
-      select: { employeeId: true, totalCalls: true, totalTalkTimeMinutes: true },
+    const existingReports = await db.salesCallReport.findMany({
+      where: { reportDate: fallbackDate },
+      select: {
+        employeeId: true,
+        totalCalls: true,
+        totalTalkTimeMinutes: true,
+        dispositionTotalCalls: true,
+      },
     });
-    const existingMap = new Map(existingToday.map((r) => [r.employeeId, r]));
+    const existingMap = new Map(existingReports.map((r) => [r.employeeId, r]));
 
     const previewRows = rawRows.map((raw, idx) => {
-      const emailStr = String(raw.bdmEmail || "").toLowerCase().trim();
-      const parsedMinutes = parseTalkTimeToMinutes(raw.totalTalkTime);
-      const callsNum = Number(String(raw.totalCalls ?? "").replace(/[^0-9-]/g, ""));
-
-      const zodRes = salesCallRowSchema.safeParse({
-        bdmName: String(raw.bdmName || "").trim(),
-        bdmEmail: emailStr,
-        totalCalls: isNaN(callsNum) ? -1 : callsNum,
-        totalTalkTimeMinutes: parsedMinutes ?? -1,
+      const validation = validateSalesReportRowAgainstColumns({
+        raw: raw || {},
+        columns,
+        mode: "TT",
+        fallbackDate,
       });
 
-      const matchedEmp = emailMap.get(emailStr);
+      const n = validation.normalized;
+      const matchedEmp = emailMap.get(n.bdmEmail);
       const existingRec = matchedEmp ? existingMap.get(matchedEmp.id) : undefined;
 
       let status: "MATCHED" | "OVERWRITE" | "UNMATCHED" | "INVALID" = "MATCHED";
       let errorMessage: string | null = null;
 
-      if (!zodRes.success) {
+      if (!validation.valid) {
         status = "INVALID";
-        errorMessage = zodRes.error.issues[0]?.message || "Invalid row values";
+        errorMessage = validation.firstError || "Invalid row values";
       } else if (!matchedEmp) {
         status = "UNMATCHED";
-        errorMessage = `No employee found with email "${emailStr}"`;
+        errorMessage = `No employee found with email "${n.bdmEmail}"`;
       } else if (existingRec) {
         status = "OVERWRITE";
       }
 
       return {
         rowNumber: idx + 1,
-        bdmName: String(raw.bdmName || "").trim(),
-        bdmEmail: emailStr,
-        rawTalkTime: String(raw.totalTalkTime ?? ""),
-        parsedTalkTimeMinutes: parsedMinutes ?? 0,
-        totalCalls: !isNaN(callsNum) && callsNum >= 0 ? Math.floor(callsNum) : 0,
+        bdmName: n.bdmName,
+        bdmEmail: n.bdmEmail,
+        reportDate: n.reportDate.toISOString().split("T")[0],
+        rawTalkTime: String(raw?.totalTalkTime ?? raw?.totalTalkTimeMinutes ?? ""),
+        parsedTalkTimeMinutes: n.totalTalkTimeMinutes,
+        totalCalls: n.totalCalls,
+        customFields: n.customFields,
         status,
         errorMessage,
         matchedEmployee: matchedEmp
@@ -126,39 +123,34 @@ export async function POST(req: NextRequest) {
           ? {
               totalCalls: existingRec.totalCalls,
               totalTalkTimeMinutes: existingRec.totalTalkTimeMinutes,
+              dispositionTotalCalls: existingRec.dispositionTotalCalls,
             }
           : null,
       };
     });
 
-    const matchedCount = previewRows.filter(
-      (r) => r.status === "MATCHED" || r.status === "OVERWRITE"
-    ).length;
-    const overwriteCount = previewRows.filter((r) => r.status === "OVERWRITE").length;
-    const unmatchedCount = previewRows.filter((r) => r.status === "UNMATCHED").length;
-    const invalidCount = previewRows.filter((r) => r.status === "INVALID").length;
+    const summary = {
+      totalRows: previewRows.length,
+      matchedCount: previewRows.filter((r) => r.status === "MATCHED").length,
+      overwriteCount: previewRows.filter((r) => r.status === "OVERWRITE").length,
+      unmatchedCount: previewRows.filter((r) => r.status === "UNMATCHED").length,
+      invalidCount: previewRows.filter((r) => r.status === "INVALID").length,
+    };
 
     return NextResponse.json({
       success: true,
-      reportDate: reportDate.toISOString().split("T")[0],
-      summary: {
-        totalRows: previewRows.length,
-        matchedCount,
-        overwriteCount,
-        unmatchedCount,
-        invalidCount,
-      },
-      rows: previewRows,
+      reportDate: fallbackDate.toISOString().split("T")[0],
+      summary,
+      previewRows,
     });
   } catch (error) {
     console.error("[SalesReport Preview Error]:", error);
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : "Failed to preview sales call sheet.",
+        error: error instanceof Error ? error.message : "Failed to preview sales call report.",
       },
       { status: 500 }
     );
   }
 }
-

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getDashboardDataAction } from "@/lib/actions/dashboard";
+import { getScopedDispositionSummaryAction } from "@/lib/actions/sales-reports";
 import { getTodayAttendanceAction } from "@/lib/actions/attendance";
 import {
   resolveAuthorizedViewAsUser,
@@ -84,7 +85,7 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
   const isInspecting = viewAsContext.isInspecting;
   const inspectedEmployee = viewAsContext.inspectedEmployee;
 
-  const [res, viewedAttendanceRes] = await Promise.all([
+  const [res, viewedAttendanceRes, dispSummary] = await Promise.all([
     getDashboardDataAction({
       range: (sp.range as ExecutiveDateRange) || "monthly",
       from: sp.from,
@@ -98,6 +99,17 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
     isInspecting && inspectedEmployee
       ? getTodayAttendanceAction(inspectedEmployee.id)
       : Promise.resolve(null),
+    getScopedDispositionSummaryAction(
+      isInspecting && inspectedEmployee
+        ? {
+            id: inspectedEmployee.id,
+            role: user.role,
+            systemRole: user.systemRole,
+            department: user.department,
+            jobTitle: user.jobTitle,
+          }
+        : user
+    ),
   ]);
 
   const viewedAttendance =
@@ -135,6 +147,31 @@ export default async function CrmDashboardPage({ searchParams }: CrmDashboardPag
               viewAsUserId={inspectedEmployee?.id}
               readOnly={isInspecting}
             />
+            {dispSummary.dispositions.length > 0 && (
+              <div className="rounded-2xl bg-white/80 dark:bg-slate-900/75 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Call Dispositions Summary (This Month)
+                  </h2>
+                  <span className="text-xs font-bold text-[#C66318] dark:text-[#F0944D]">
+                    Total: {dispSummary.totalCalls.toLocaleString("en-IN")} calls
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {dispSummary.dispositions.slice(0, 12).map((d) => (
+                    <span
+                      key={d.name}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#EBF3F6] dark:bg-slate-800 text-[#274854] dark:text-slate-200 border border-[#ACCAD5]/50 dark:border-slate-700"
+                    >
+                      <span>{d.name}</span>
+                      <span className="px-1.5 rounded-full bg-white dark:bg-slate-900 text-[#C66318] dark:text-[#F0944D] font-bold text-[11px]">
+                        {d.count.toLocaleString("en-IN")}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
             {isInspecting && inspectedEmployee && (
               <div className="space-y-2 pt-2">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">

@@ -398,6 +398,7 @@ export function validateFunnelRowAgainstColumns(
     enforcedKeys?: Set<string>;
     defaultBlankStatus?: boolean;
     preserveLegacyStatus?: string | null;
+    requiredFieldsOverride?: Record<string, boolean>;
   } = {}
 ): DynamicFunnelValidationResult {
   const {
@@ -405,6 +406,7 @@ export function validateFunnelRowAgainstColumns(
     enforcedKeys,
     defaultBlankStatus = false,
     preserveLegacyStatus = null,
+    requiredFieldsOverride,
   } = options;
   const errors: string[] = [];
 
@@ -445,11 +447,19 @@ export function validateFunnelRowAgainstColumns(
 
   const liveStatusOptions = getStatusColumnOptions(columns);
   const defaultStatus =
+    liveStatusOptions.find((o) => o.toLowerCase() === "introduction") ||
     liveStatusOptions.find((o) => o.toLowerCase() === "pending") ||
     liveStatusOptions[0] ||
-    "Pending";
+    "Introduction";
   const rawStatusStr = String(raw.status ?? "").trim();
-  let status = rawStatusStr || (defaultBlankStatus ? defaultStatus : "");
+  const statusColDef = columns.find((c) => c.key === "status");
+  const isStatusRequired =
+    requiredFieldsOverride &&
+    Object.prototype.hasOwnProperty.call(requiredFieldsOverride, "status")
+      ? Boolean(requiredFieldsOverride.status)
+      : Boolean(statusColDef?.isRequired);
+  let status =
+    rawStatusStr || (defaultBlankStatus && !isStatusRequired ? defaultStatus : "");
   const remark = trimOrNull(raw.remark);
   const notInterestedReason = trimOrNull(raw.notInterestedReason);
   const firstStatus = trimOrNull(raw.firstStatus);
@@ -497,8 +507,15 @@ export function validateFunnelRowAgainstColumns(
       continue;
     }
 
+    const hasOverride =
+      requiredFieldsOverride &&
+      Object.prototype.hasOwnProperty.call(requiredFieldsOverride, col.key);
+    const effectiveRequired = hasOverride
+      ? Boolean(requiredFieldsOverride![col.key])
+      : col.isRequired;
+
     const isRequiredCol =
-      col.isRequired || (requireBdmEmail && col.key === "bdmEmail");
+      effectiveRequired || (requireBdmEmail && col.key === "bdmEmail");
 
     const rawVal = STANDARD_COLUMN_KEY_SET.has(col.key)
       ? standardValueMap[col.key]
@@ -530,8 +547,12 @@ export function validateFunnelRowAgainstColumns(
       case FunnelColumnFieldType.NUMBER: {
         const cleanNum = Number(strVal.replace(/[^0-9.-]/g, ""));
         if (col.key === "ticketSize") {
-          if (isNaN(cleanNum) || cleanNum <= 0) {
-            errors.push("Ticket Size is required and must be greater than 0");
+          if (isRequiredCol) {
+            if (isNaN(cleanNum) || cleanNum <= 0) {
+              errors.push("Ticket Size is required and must be greater than 0");
+            }
+          } else if (isNaN(cleanNum) || cleanNum < 0) {
+            errors.push("Ticket Size must be a valid non-negative number");
           }
         } else if (isNaN(cleanNum) || cleanNum < 0) {
           errors.push(`${col.label} must be a valid non-negative number`);

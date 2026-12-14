@@ -191,6 +191,7 @@ export function FunnelImportWizardModal({
   const [headers, setHeaders] = useState<string[]>([]);
   const [rawRecords, setRawRecords] = useState<Record<string, unknown>[]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [importRequiredFields, setImportRequiredFields] = useState<Record<string, boolean>>({});
   const [autoCreateSheets, setAutoCreateSheets] = useState(true);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewData, setPreviewData] = useState<PreviewResponse | null>(null);
@@ -221,6 +222,7 @@ export function FunnelImportWizardModal({
     setRawRecords([]);
     setPreviewData(null);
     setMapping({});
+    setImportRequiredFields({});
   };
 
   const handleDownloadSampleTemplate = () => {
@@ -264,11 +266,16 @@ export function FunnelImportWizardModal({
 
       const detectedHeaders = Object.keys(rows[0] || {});
       const autoMapped = autoMapColumns(activeColumns, detectedHeaders);
+      const initialRequired: Record<string, boolean> = {};
+      for (const col of activeColumns) {
+        initialRequired[col.key] = col.key === "bdmEmail" ? true : Boolean(col.isRequired);
+      }
 
       setFileName(file.name);
       setHeaders(detectedHeaders);
       setRawRecords(rows);
       setMapping(autoMapped);
+      setImportRequiredFields(initialRequired);
       setStep(2);
     } catch {
       toast.error("Failed to parse spreadsheet. Ensure valid CSV or XLSX format.");
@@ -298,10 +305,14 @@ export function FunnelImportWizardModal({
 
   const missingRequiredMappings = useMemo(
     () =>
-      activeColumns.filter(
-        (col) => (col.isRequired || col.key === "bdmEmail") && !mapping[col.key]
-      ),
-    [activeColumns, mapping]
+      activeColumns.filter((col) => {
+        const isReq =
+          col.key === "bdmEmail"
+            ? true
+            : (importRequiredFields[col.key] ?? col.isRequired);
+        return isReq && !mapping[col.key];
+      }),
+    [activeColumns, mapping, importRequiredFields]
   );
 
   const handleRunDryPreview = async () => {
@@ -320,6 +331,7 @@ export function FunnelImportWizardModal({
         body: JSON.stringify({
           rows: mappedPayloadRows,
           autoCreateSheets,
+          requiredFields: importRequiredFields,
         }),
       });
       const data = await res.json();
@@ -372,6 +384,7 @@ export function FunnelImportWizardModal({
           fileName: fileName || "Sales_Funnel_Import.xlsx",
           rows: mappedPayloadRows,
           autoCreateSheets,
+          requiredFields: importRequiredFields,
         }),
       });
       const data = await res.json();
@@ -511,9 +524,16 @@ export function FunnelImportWizardModal({
                 </label>
               </div>
 
+              <div className="px-3 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-800/50 text-[11px] text-amber-800 dark:text-amber-300">
+                Mandatory toggles here apply only to this import; post-import table rules in Manage Columns remain unchanged.
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {activeColumns.map((col) => {
-                  const isReq = col.isRequired || col.key === "bdmEmail";
+                  const isBdmRouting = col.key === "bdmEmail";
+                  const isReq = isBdmRouting
+                    ? true
+                    : (importRequiredFields[col.key] ?? col.isRequired);
                   const selectedHeader = mapping[col.key] || "";
                   return (
                     <div
@@ -523,7 +543,7 @@ export function FunnelImportWizardModal({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                           {col.label}
-                          {col.key === "bdmEmail" ? " (Routing Key)" : ""}
+                          {isBdmRouting ? " (Routing Key)" : ""}
                           {isReq && <span className="text-rose-500 ml-1">*</span>}
                         </span>
                         <div className="flex items-center gap-1 shrink-0">
@@ -531,6 +551,32 @@ export function FunnelImportWizardModal({
                             <Badge variant="outline" className="text-[9px] uppercase px-1 py-0">
                               Custom
                             </Badge>
+                          )}
+                          {isBdmRouting ? (
+                            <span
+                              title="BDM Email is locked as mandatory for routing"
+                              className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800 cursor-not-allowed opacity-90"
+                            >
+                              Mandatory *
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setImportRequiredFields((prev) => ({
+                                  ...prev,
+                                  [col.key]: !isReq,
+                                }))
+                              }
+                              title={`Click to make ${col.label} ${isReq ? "Optional" : "Mandatory"} for this import`}
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                isReq
+                                  ? "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800"
+                                  : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
+                              }`}
+                            >
+                              {isReq ? "Mandatory *" : "Optional"}
+                            </button>
                           )}
                           {selectedHeader && (
                             <Badge variant="outline" className="text-[10px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">

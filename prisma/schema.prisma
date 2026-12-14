@@ -1160,6 +1160,7 @@ model Employee {
   socialComments        SocialComment[]
 
   // CRM Sales Funnel Relations
+  createdSalesReportColumns SalesReportColumn[] @relation("CreatedSalesReportColumns")
   ownedFunnelSheet          SalesFunnelSheet?        @relation("OwnedFunnelSheet")
   createdFunnelSheets       SalesFunnelSheet[]       @relation("CreatedFunnelSheets")
   createdFunnelColumns      SalesFunnelColumn[]      @relation("CreatedFunnelColumns")
@@ -1708,21 +1709,54 @@ model SocialComment {
 }
 
 model SalesCallReport {
-  id                   String    @id @default(uuid())
-  employeeId           String
-  employee             Employee  @relation("EmployeeSalesCallReports", fields: [employeeId], references: [id], onDelete: Cascade)
-  reportDate           DateTime  @db.Date
-  totalCalls           Int       @default(0)
-  totalTalkTimeMinutes Float     @default(0)
-  importedById         String?
-  importedBy           Employee? @relation("ImportedSalesCallReports", fields: [importedById], references: [id], onDelete: SetNull)
-  createdAt            DateTime  @default(now())
-  updatedAt            DateTime  @updatedAt
+  id                    String    @id @default(uuid())
+  employeeId            String
+  employee              Employee  @relation("EmployeeSalesCallReports", fields: [employeeId], references: [id], onDelete: Cascade)
+  reportDate            DateTime  @db.Date
+  totalCalls            Int       @default(0)
+  totalTalkTimeMinutes  Float     @default(0)
+  dispositionCounts     Json      @default("{}")
+  dispositionTotalCalls Int       @default(0)
+  customFields          Json      @default("{}")
+  importedById          String?
+  importedBy            Employee? @relation("ImportedSalesCallReports", fields: [importedById], references: [id], onDelete: SetNull)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   @@unique([employeeId, reportDate])
   @@index([employeeId])
   @@index([reportDate])
   @@map("sales_call_reports")
+}
+
+enum SalesReportColumnFieldType {
+  TEXT
+  NUMBER
+  DATE
+  SELECT
+  EMAIL
+  DURATION
+  TEXTAREA
+}
+
+model SalesReportColumn {
+  id          String                     @id @default(uuid())
+  key         String                     @unique
+  label       String
+  fieldType   SalesReportColumnFieldType @default(TEXT)
+  options     Json?
+  isRequired  Boolean                    @default(false)
+  isSystem    Boolean                    @default(false)
+  isVisible   Boolean                    @default(true)
+  sortOrder   Int                        @default(0)
+  importScope String                     @default("BOTH") // "TT_ONLY" | "DISPOSITION_ONLY" | "BOTH"
+  createdById String?
+  createdBy   Employee?                  @relation("CreatedSalesReportColumns", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime                   @default(now())
+  updatedAt   DateTime                   @updatedAt
+
+  @@index([sortOrder])
+  @@map("sales_report_columns")
 }
 
 model PayrollConfig {

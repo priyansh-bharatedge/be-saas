@@ -43,7 +43,9 @@ export default async function CRMSalesReportsPage() {
 
         <SalesReportsView
           initialReports={data?.reports || []}
+          initialColumns={data?.columns || []}
           canImport={data?.canImport || false}
+          canManageColumns={data?.canManageColumns || false}
           initialMonth={data?.month || new Date().getMonth() + 1}
           initialYear={data?.year || new Date().getFullYear()}
           todayStr={data?.todayStr || new Date().toISOString().split("T")[0]}
@@ -53,6 +55,9 @@ export default async function CRMSalesReportsPage() {
               dailyTotalTtMinutes: 0,
               monthlyTotalCalls: 0,
               monthlyTotalTtMinutes: 0,
+              dailyDispositionCalls: 0,
+              monthlyDispositionCalls: 0,
+              topDispositions: [],
             }
           }
         />
