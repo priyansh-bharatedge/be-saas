@@ -254,11 +254,13 @@
 /* Sticky Bottom Horizontal Scrollbar & Native Horizontal Scroller Suppression */
 .be-hide-native-hscroll {
   scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
-.be-hide-native-hscroll::-webkit-scrollbar:horizontal {
+.be-hide-native-hscroll::-webkit-scrollbar {
   display: none;
   height: 0;
+  width: 0;
 }
 
 .be-sticky-hscroll {
@@ -306,4 +308,44 @@
   background: linear-gradient(90deg, #accad5, #f5a66a);
   border: 2px solid transparent;
   background-clip: padding-box;
+}
+
+.be-table-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 #f1f5f9;
+}
+
+.be-table-scroll::-webkit-scrollbar {
+  height: 10px;
+  width: 10px;
+}
+
+.be-table-scroll::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 9999px;
+}
+
+.be-table-scroll::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 9999px;
+}
+
+.be-table-scroll::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
+.dark .be-table-scroll {
+  scrollbar-color: #64748b #0f172a;
+}
+
+.dark .be-table-scroll::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+
+.dark .be-table-scroll::-webkit-scrollbar-thumb {
+  background: #475569;
+}
+
+.dark .be-table-scroll::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
 }

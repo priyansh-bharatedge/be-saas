@@ -1629,7 +1629,7 @@ export default function SalesFunnelView({
 
   return (
     <PermissionGuard product="CRM" moduleKey="sales_funnel">
-      <div className="space-y-4 min-w-0 w-full">
+      <div className="space-y-4 min-w-0 max-w-full w-full overflow-x-hidden">
         {/* Top Action & Stats Bar */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 p-4 rounded-2xl bg-white/80 dark:bg-[#0E131F]/90 backdrop-blur-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -2138,7 +2138,7 @@ export default function SalesFunnelView({
           </div>
 
               {/* Dynamic Spreadsheet Table */}
-              <StickyHorizontalTable scrollContainerClassName="overflow-y-auto max-h-[calc(100vh-310px)]">
+              <StickyHorizontalTable>
                 <table className="min-w-[1400px] w-max text-left border-collapse text-xs">
                   <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900">
                     <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">

@@ -1063,7 +1063,7 @@ export default function ProspectsSpreadsheetView({
 
             {/* 4. GOOGLE SHEETS DYNAMIC INTERACTIVE GRID */}
             <div className="rounded-2xl bg-white border border-slate-200/80 shadow-xs overflow-x-clip select-none">
-              <StickyHorizontalTable scrollContainerClassName="max-h-[600px] overflow-y-auto">
+              <StickyHorizontalTable>
                 <table className="w-full text-left text-xs border-collapse">
                   {/* Sticky Table Header */}
                   <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-slate-700 font-bold text-[11px]">
