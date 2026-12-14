@@ -14,6 +14,7 @@ import { StagedAttachment } from "./MessageComposer";
 import { playSendSound, playReceiveSound } from "@/lib/chat/audio";
 import { toast } from "sonner";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
+import { useChatNotifications } from "./ChatNotificationProvider";
 
 interface ChatClientProps {
   initialConversations: ConversationSummary[];
@@ -38,7 +39,8 @@ export function ChatClient({
 }: ChatClientProps) {
   const [conversations, setConversations] = useState<ConversationSummary[]>(initialConversations);
   const searchParams = useSearchParams();
-  const urlConvId = searchParams.get("c");
+  const urlConvId = searchParams.get("c") || searchParams.get("conversationId");
+  const { processIncomingConversations, setActiveConversationId } = useChatNotifications();
 
   // Mode Switcher for Super Admin: "MY_CHATS" vs "ALL_ORG_CHATS"
   const [chatMode, setChatMode] = useState<"MY_CHATS" | "ALL_ORG_CHATS">("MY_CHATS");
@@ -205,7 +207,26 @@ export function ChatClient({
         }
       : conversations.find((c) => c.id === activeId) || null;
 
-  // Sync with URL query param ?c=...
+  // Sync active conversation ID with notification provider (suppresses redundant alerts)
+  useEffect(() => {
+    setActiveConversationId(activeId);
+    return () => setActiveConversationId(null);
+  }, [activeId, setActiveConversationId]);
+
+  // Switch conversation when clicking a bottom-right notification toast while on /chat
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const convId = (e as CustomEvent<{ conversationId?: string }>).detail?.conversationId;
+      if (convId) {
+        setActiveId(convId);
+        setShowMobileChat(true);
+      }
+    };
+    window.addEventListener("chat:open-conversation", handler);
+    return () => window.removeEventListener("chat:open-conversation", handler);
+  }, []);
+
+  // Sync with URL query param ?c=... or ?conversationId=...
   useEffect(() => {
     if (urlConvId) {
       setActiveId((prev) => (prev === urlConvId ? prev : urlConvId));
@@ -326,13 +347,8 @@ export function ChatClient({
 
       if (data.success && data.conversations) {
         const updatedList: ConversationSummary[] = data.conversations;
-
-        // If unread count increased across any conversation, play notification chime
-        const totalUnread = updatedList.reduce((acc, c) => acc + c.unreadCount, 0);
-        if (totalUnread > prevTotalUnreadRef.current) {
-          playReceiveSound();
-        }
-        prevTotalUnreadRef.current = totalUnread;
+        prevTotalUnreadRef.current = updatedList.reduce((acc, c) => acc + c.unreadCount, 0);
+        processIncomingConversations(updatedList);
 
         setConversations((prev) => {
           if (JSON.stringify(prev) === JSON.stringify(updatedList)) {
@@ -346,7 +362,7 @@ export function ChatClient({
       if ((err as { name?: string })?.name === "AbortError") return;
       console.error("Error fetching conversations:", err);
     }
-  }, [dispatchTopBarUnread]);
+  }, [dispatchTopBarUnread, processIncomingConversations]);
 
   // Fetch audit conversations for Super Admin (showLoading=true only on mode/filter switch, NEVER during silent polling)
   const fetchAuditConversations = useCallback(

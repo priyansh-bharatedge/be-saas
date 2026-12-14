@@ -1117,10 +1117,12 @@ model Employee {
   notifications   Notification[]
 
   // Team Chat Relations
-  createdConversations ChatConversation[] @relation("CreatedConversations")
-  chatParticipants     ChatParticipant[]  @relation("EmployeeChatParticipants")
-  sentChatMessages     ChatMessage[]      @relation("SentChatMessages")
-  chatReactions        ChatMessageReaction[] @relation("EmployeeChatReactions")
+  createdConversations ChatConversation[]        @relation("CreatedConversations")
+  chatParticipants     ChatParticipant[]         @relation("EmployeeChatParticipants")
+  sentChatMessages     ChatMessage[]             @relation("SentChatMessages")
+  chatReactions        ChatMessageReaction[]     @relation("EmployeeChatReactions")
+  pushSubscriptions    PushSubscription[]        @relation("EmployeePushSubscriptions")
+  chatNotificationPref ChatNotificationPreference? @relation("EmployeeChatNotificationPref")
 
   // Real-time Online & Last Seen Presence Tracking
   isOnline     Boolean   @default(false)
@@ -1871,6 +1873,35 @@ model AiCronLog {
 
   @@unique([scheduleKey, date])
   @@map("ai_cron_logs")
+}
+
+model PushSubscription {
+  id         String   @id @default(cuid())
+  employeeId String
+  employee   Employee @relation("EmployeePushSubscriptions", fields: [employeeId], references: [id], onDelete: Cascade)
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([employeeId])
+  @@map("push_subscriptions")
+}
+
+model ChatNotificationPreference {
+  id                   String   @id @default(cuid())
+  employeeId           String   @unique
+  employee             Employee @relation("EmployeeChatNotificationPref", fields: [employeeId], references: [id], onDelete: Cascade)
+  desktopEnabled       Boolean  @default(true)
+  inAppPopupEnabled    Boolean  @default(true)
+  soundEnabled         Boolean  @default(true)
+  showMessagePreview   Boolean  @default(true)
+  mutedConversationIds String[] @default([])
+  updatedAt            DateTime @updatedAt
+
+  @@map("chat_notification_preferences")
 }
 
 // ==========================================

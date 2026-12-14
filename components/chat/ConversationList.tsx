@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConversationSummary } from "@/lib/actions/chat";
 import { AuditConversationSummary } from "@/lib/actions/chat-audit";
+import { ChatNotificationSettings } from "./ChatNotificationSettings";
 
 interface ConversationListProps {
   conversations: ConversationSummary[];
@@ -127,6 +128,7 @@ export function ConversationList({
 
           {chatMode === "MY_CHATS" && (
             <div className="flex items-center gap-1.5">
+              <ChatNotificationSettings />
               {/* New Group Button */}
               <Button
                 size="sm"

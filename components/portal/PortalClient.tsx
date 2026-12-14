@@ -6,6 +6,7 @@ import { AuthUser } from "@/lib/auth/session";
 import { canAccessModule, ModuleCode } from "@/lib/auth/rbac";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { logoutAction } from "@/lib/auth/actions";
+import { unsubscribeDesktopPush } from "@/lib/chat/notification-client";
 import type { ResolvedUserPermissions } from "@/lib/auth/permissions";
 import type { DashboardKey } from "@/lib/auth/dashboard-registry";
 import {
@@ -32,6 +33,7 @@ export function PortalClient({ initialUser, initialPermissions = null }: PortalC
   const user = initialUser;
 
   const handleLogout = async () => {
+    await unsubscribeDesktopPush();
     await logoutAction();
   };
 

@@ -18,6 +18,8 @@ import {
 import type { AuthUser } from "@/lib/auth/session";
 import type { ConversationSummary } from "@/lib/actions/chat";
 import { DockedChatWindow } from "./DockedChatWindow";
+import { useChatNotifications } from "./ChatNotificationProvider";
+import { ChatNotificationSettings } from "./ChatNotificationSettings";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
 
@@ -76,6 +78,7 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
   const canViewChat = can("CHAT", "messaging", "canView");
   const isSuperAdmin = user?.systemRole === "SUPER_ADMIN";
   const storageKey = user ? `bharatedge_chat_dock_${user.id}` : null;
+  const { processIncomingConversations, setActiveConversationId } = useChatNotifications();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [openBoxes, setOpenBoxes] = useState<DockedBoxState[]>([]);
@@ -161,6 +164,7 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
           setConversations((prev) =>
             JSON.stringify(prev) === JSON.stringify(list) ? prev : list
           );
+          processIncomingConversations(list);
 
           const totalUnread = list.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
           if (typeof window !== "undefined") {
@@ -176,7 +180,7 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
         if (showLoader && !controller.signal.aborted) setIsLoadingConvs(false);
       }
     },
-    [user, pathname, isSuperAdmin]
+    [user, pathname, isSuperAdmin, processIncomingConversations]
   );
 
   useEffect(() => {
@@ -278,6 +282,27 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
     [isMobileViewport]
   );
 
+  // Sync active docked conversation for notification suppression
+  useEffect(() => {
+    if (shouldHide) return;
+    const activeBox = [...openBoxes].reverse().find((b) => !b.minimized);
+    setActiveConversationId(activeBox ? activeBox.conversationId : null);
+    return () => setActiveConversationId(null);
+  }, [openBoxes, shouldHide, setActiveConversationId]);
+
+  // Open docked conversation when user clicks a bottom-right notification toast
+  useEffect(() => {
+    if (shouldHide) return;
+    const handler = (e: Event) => {
+      const convId = (e as CustomEvent<{ conversationId?: string }>).detail?.conversationId;
+      if (convId) {
+        openConversationBox(convId);
+      }
+    };
+    window.addEventListener("chat:open-conversation", handler);
+    return () => window.removeEventListener("chat:open-conversation", handler);
+  }, [shouldHide, openConversationBox]);
+
   const handleStartDMWithColleague = async (targetEmployeeId: string) => {
     try {
       const res = await fetch("/api/chat/conversations", {
@@ -377,6 +402,7 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
             className="flex items-center gap-0.5 shrink-0"
             onClick={(e) => e.stopPropagation()}
           >
+            <ChatNotificationSettings compact />
             <button
               type="button"
               title="Search or start new chat"

@@ -14,6 +14,7 @@ import { getOrCreateSuperAdminAiConversation, AI_AGENT_EMAIL } from "@/lib/ai/ag
 import { getIstComponents } from "@/lib/hrms/attendance-rules";
 import { calculateNetWorkingDuration } from "@/lib/hrms/attendance-duration";
 import { SERVER_RECENT_HEARTBEAT_GUARD_MS } from "@/lib/hrms/portal-activity";
+import { sendChatPushNotifications } from "@/lib/chat/web-push";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -842,6 +843,22 @@ export async function sendMessageAction(data: {
             actionUrl: `/chat?c=${conversationId}`,
           })),
         });
+
+        // Fire-and-forget Web Push dispatch (non-blocking)
+        void sendChatPushNotifications({
+          recipientIds: otherParticipants.map((p) => p.employeeId),
+          senderId: user.id,
+          payload: {
+            messageId: message.id,
+            conversationId,
+            title: isGroupConv ? `${groupTitle} · ${senderFullName}` : senderFullName,
+            body: notifSnippet,
+            senderName: senderFullName,
+            senderAvatar: message.sender?.avatarUrl || null,
+            url: `/chat?c=${conversationId}`,
+            timestamp: message.createdAt.toISOString(),
+          },
+        }).catch(() => {});
       }
     } catch (notifErr) {
       console.error("Failed to generate chat notifications:", notifErr);

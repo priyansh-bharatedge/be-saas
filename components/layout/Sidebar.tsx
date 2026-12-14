@@ -40,6 +40,7 @@ import {
 import { cn } from "@/lib/utils";
 import { AuthUser } from "@/lib/auth/session";
 import { logoutAction } from "@/lib/auth/actions";
+import { unsubscribeDesktopPush } from "@/lib/chat/notification-client";
 import { UserProfilePhotoModal } from "@/components/profile/UserProfilePhotoModal";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { PermissionProduct } from "@/lib/auth/permission-defaults";
@@ -113,6 +114,7 @@ export function Sidebar({ user }: SidebarProps) {
   };
 
   const handleLogout = async () => {
+    await unsubscribeDesktopPush();
     await logoutAction();
   };
 

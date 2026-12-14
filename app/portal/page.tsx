@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth/permissions";
 import { PortalClient } from "@/components/portal/PortalClient";
 import GlobalChatWidget from "@/components/chat/GlobalChatWidget";
+import { ChatNotificationProvider } from "@/components/chat/ChatNotificationProvider";
 import { DashboardAccessDenied } from "@/components/auth/DashboardAccessDenied";
 
 export const dynamic = "force-dynamic";
@@ -40,10 +41,10 @@ export default async function PortalPage() {
 
   return (
     <Suspense fallback={<div className="min-h-screen bg-[#FCFAF7] flex items-center justify-center font-mono text-xs text-slate-500">Loading Central Gateway...</div>}>
-      <>
+      <ChatNotificationProvider userId={user.id}>
         <PortalClient initialUser={user} initialPermissions={resolvedPermissions} />
         <GlobalChatWidget user={user} />
-      </>
+      </ChatNotificationProvider>
     </Suspense>
   );
 }

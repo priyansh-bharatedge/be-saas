@@ -13,12 +13,15 @@ import {
   Bot,
   X,
   Trash2,
+  Bell,
+  BellOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageItem, ConversationSummary } from "@/lib/actions/chat";
 import { MessageItemBubble } from "./MessageItemBubble";
 import { MessageComposer, StagedAttachment } from "./MessageComposer";
 import { formatWhatsAppLastSeen } from "@/lib/chat/presence";
+import { useChatNotifications } from "./ChatNotificationProvider";
 
 interface ChatWindowProps {
   conversation: ConversationSummary | null;
@@ -75,6 +78,10 @@ export function ChatWindow({
   const scrollRef = useRef<HTMLDivElement>(null);
   const testMenuRef = useRef<HTMLDivElement>(null);
   const [isTestMenuOpen, setIsTestMenuOpen] = useState(false);
+  const { preferences, toggleMuteConversation } = useChatNotifications();
+  const isMuted = Boolean(
+    conversation && preferences.mutedConversationIds.includes(conversation.id)
+  );
   const prevScrollConvIdRef = useRef<string | null>(null);
   const prevLastMsgIdRef = useRef<string | null>(null);
 
@@ -410,6 +417,24 @@ export function ChatWindow({
           >
             <Info className="h-4 w-4" />
           </Button>
+
+          {/* Mute / Unmute Conversation */}
+          {!conversation.isAiAgent && !isOversightMode && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => toggleMuteConversation(conversation.id)}
+              className={`h-9 w-9 rounded-xl transition-colors ${
+                isMuted
+                  ? "text-amber-600 bg-amber-50 hover:bg-amber-100"
+                  : "text-slate-400 hover:text-slate-700 hover:bg-[#EBF3F6]/60"
+              }`}
+              title={isMuted ? "Unmute notifications for this chat" : "Mute notifications for this chat"}
+              aria-label={isMuted ? "Unmute chat" : "Mute chat"}
+            >
+              {isMuted ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
+            </Button>
+          )}
 
           {/* Delete Conversation (Super Admin Only) */}
           {canDeleteChat && !conversation.isAiAgent && onDeleteConversation && (

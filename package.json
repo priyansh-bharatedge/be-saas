@@ -16,6 +16,7 @@
     "@prisma/client": "^6.19.3",
     "@types/papaparse": "^5.5.2",
     "@types/three": "^0.187.0",
+    "@types/web-push": "^3.6.4",
     "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -35,6 +36,7 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.0",
     "three": "^0.187.0",
+    "web-push": "^4.0.0",
     "xlsx": "^0.18.5",
     "zod": "^4.6.7"
   },

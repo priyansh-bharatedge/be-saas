@@ -1,6 +1,7 @@
 import Sidebar from "@/components/layout/Sidebar";
 import Navbar from "@/components/layout/Navbar";
 import GlobalChatWidget from "@/components/chat/GlobalChatWidget";
+import { ChatNotificationProvider } from "@/components/chat/ChatNotificationProvider";
 import { PermissionsProvider } from "@/components/providers/PermissionsProvider";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getEffectivePermissions } from "@/lib/auth/permissions";
@@ -17,6 +18,7 @@ export default async function DashboardLayout({
 
   return (
     <PermissionsProvider initialPermissions={initialPermissions}>
+      <ChatNotificationProvider userId={user?.id}>
       <div className="min-h-screen w-full bg-[#DCE4EE] dark:bg-[#07090E] flex items-center justify-center p-2 sm:p-2.5 lg:p-3 overflow-hidden transition-colors">
         {/* 1. Global App Container: Soft cool-slate to warm-sand ambient gradient with dual radial glow orbs */}
         <div className="w-full h-[calc(100vh-1rem)] sm:h-[calc(100vh-1.25rem)] lg:h-[calc(100vh-1.5rem)] rounded-[24px] sm:rounded-[28px] lg:rounded-[32px] bg-gradient-to-br from-[#E2E8F0] via-[#EDF2F7] to-[#F3ECE7] dark:from-[#0E131F] dark:via-[#0B101B] dark:to-[#080B13] shadow-[0_20px_70px_rgba(15,23,42,0.08)] dark:shadow-[0_20px_70px_rgba(0,0,0,0.65)] border border-white/80 dark:border-slate-800/80 flex overflow-hidden relative transition-colors">
@@ -44,6 +46,7 @@ export default async function DashboardLayout({
         {/* Persistent LinkedIn-style Bottom-Right Global Messaging Dock (auto-hidden on /chat) */}
         <GlobalChatWidget user={user} />
       </div>
+      </ChatNotificationProvider>
     </PermissionsProvider>
   );
 }
