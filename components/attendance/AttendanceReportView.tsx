@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, useEffect, useCallback, useRef, useMemo } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useRouter } from "next/navigation";
 import {
   Calendar as CalendarIcon,
@@ -921,7 +922,7 @@ export default function AttendanceReportView({
         </div>
 
         {/* Data Table */}
-        <div className="w-full overflow-x-auto">
+        <StickyHorizontalTable>
           <table className="w-full min-w-[1100px] text-left border-collapse">
             {/* Table Header: shaded row matching reference aesthetic */}
             <thead>
@@ -1293,7 +1294,7 @@ export default function AttendanceReportView({
               )}
             </tbody>
           </table>
-        </div>
+        </StickyHorizontalTable>
 
         {/* Bottom Left Pagination matching Reference Aesthetic */}
         <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-[#EAEFF4]/70">

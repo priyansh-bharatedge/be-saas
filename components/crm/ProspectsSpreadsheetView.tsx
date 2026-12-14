@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useRouter } from "next/navigation";
 import {
   Table2,
@@ -1061,8 +1062,8 @@ export default function ProspectsSpreadsheetView({
             </div>
 
             {/* 4. GOOGLE SHEETS DYNAMIC INTERACTIVE GRID */}
-            <div className="rounded-2xl bg-white border border-slate-200/80 shadow-xs overflow-hidden select-none">
-              <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+            <div className="rounded-2xl bg-white border border-slate-200/80 shadow-xs overflow-x-clip select-none">
+              <StickyHorizontalTable scrollContainerClassName="max-h-[600px] overflow-y-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   {/* Sticky Table Header */}
                   <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-slate-700 font-bold text-[11px]">
@@ -1245,7 +1246,7 @@ export default function ProspectsSpreadsheetView({
                     )}
                   </tbody>
                 </table>
-              </div>
+              </StickyHorizontalTable>
             </div>
         </>
       )}

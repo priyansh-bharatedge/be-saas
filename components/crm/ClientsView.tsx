@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useRouter } from "next/navigation";
 import {
   Users,
@@ -303,8 +304,8 @@ export default function ClientsView({
       </div>
 
       {/* Clients Table */}
-      <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="w-full overflow-x-auto">
+      <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-slate-200/80 shadow-xs overflow-x-clip">
+        <StickyHorizontalTable>
           <table className="w-full min-w-[980px] text-left text-xs">
             <thead className="bg-slate-50/70 border-b border-slate-200/80 text-slate-500 font-semibold uppercase tracking-wider text-[10px]">
               <tr>
@@ -465,7 +466,7 @@ export default function ClientsView({
               )}
             </tbody>
           </table>
-        </div>
+        </StickyHorizontalTable>
       </div>
 
       {/* Detail Modal */}

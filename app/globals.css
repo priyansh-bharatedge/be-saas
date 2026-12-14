@@ -250,3 +250,60 @@
 .dark .be-hscroll-pill::-webkit-scrollbar-thumb:hover {
   background: #64748b;
 }
+
+/* Sticky Bottom Horizontal Scrollbar & Native Horizontal Scroller Suppression */
+.be-hide-native-hscroll {
+  scrollbar-width: none;
+}
+
+.be-hide-native-hscroll::-webkit-scrollbar:horizontal {
+  display: none;
+  height: 0;
+}
+
+.be-sticky-hscroll {
+  scrollbar-width: auto;
+  scrollbar-color: #88aebc #e2e8f0;
+}
+
+.be-sticky-hscroll::-webkit-scrollbar {
+  height: 13px;
+}
+
+.be-sticky-hscroll::-webkit-scrollbar-track {
+  background: rgba(226, 232, 240, 0.8);
+  border-radius: 9999px;
+}
+
+.be-sticky-hscroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, #88aebc, #d9823f);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.be-sticky-hscroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(90deg, #588594, #f0944d);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.dark .be-sticky-hscroll {
+  scrollbar-color: #accad5 #1e293b;
+}
+
+.dark .be-sticky-hscroll::-webkit-scrollbar-track {
+  background: rgba(30, 41, 59, 0.85);
+}
+
+.dark .be-sticky-hscroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(90deg, #588594, #f0944d);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+.dark .be-sticky-hscroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(90deg, #accad5, #f5a66a);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}

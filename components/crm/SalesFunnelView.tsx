@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo, useTransition, useEffect, useRef, useCallback } from "react";
+import { useState, useMemo, useTransition, useEffect, useRef } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as XLSX from "xlsx";
 import {
@@ -413,41 +414,6 @@ export default function SalesFunnelView({
     setDrafts({});
   }, [activeSheet?.id]);
 
-  // Synchronized Top & Bottom Horizontal Scrollbars
-  const topScrollRef = useRef<HTMLDivElement>(null);
-  const tableScrollRef = useRef<HTMLDivElement>(null);
-  const tableRef = useRef<HTMLTableElement>(null);
-  const isSyncingScrollRef = useRef<"top" | "table" | null>(null);
-  const [tableScrollWidth, setTableScrollWidth] = useState<number>(1400);
-
-  const handleTopScroll = useCallback(() => {
-    if (isSyncingScrollRef.current === "table") return;
-    const topEl = topScrollRef.current;
-    const tableWrap = tableScrollRef.current;
-    if (!topEl || !tableWrap) return;
-    isSyncingScrollRef.current = "top";
-    tableWrap.scrollLeft = topEl.scrollLeft;
-    requestAnimationFrame(() => {
-      if (isSyncingScrollRef.current === "top") {
-        isSyncingScrollRef.current = null;
-      }
-    });
-  }, []);
-
-  const handleTableScroll = useCallback(() => {
-    if (isSyncingScrollRef.current === "top") return;
-    const topEl = topScrollRef.current;
-    const tableWrap = tableScrollRef.current;
-    if (!topEl || !tableWrap) return;
-    isSyncingScrollRef.current = "table";
-    topEl.scrollLeft = tableWrap.scrollLeft;
-    requestAnimationFrame(() => {
-      if (isSyncingScrollRef.current === "table") {
-        isSyncingScrollRef.current = null;
-      }
-    });
-  }, []);
-
   const todayKey = useMemo(() => getTodayIstKey(), []);
   const visibleColumns = useMemo(
     () => columns.filter((col) => col.isVisible),
@@ -566,28 +532,6 @@ export default function SalesFunnelView({
     dateTo,
     todayKey,
   ]);
-
-  useEffect(() => {
-    const tableEl = tableRef.current;
-    const wrapEl = tableScrollRef.current;
-    if (!tableEl) return;
-
-    const updateWidth = () => {
-      const nextWidth = Math.max(tableEl.scrollWidth, wrapEl?.clientWidth || 0);
-      setTableScrollWidth(nextWidth);
-    };
-
-    updateWidth();
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(tableEl);
-    if (wrapEl) observer.observe(wrapEl);
-    window.addEventListener("resize", updateWidth);
-
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", updateWidth);
-    };
-  }, [visibleColumns.length, filteredEntries.length]);
 
   const bdmFilterOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -2102,23 +2046,9 @@ export default function SalesFunnelView({
             </div>
           </div>
 
-              {/* Synchronized Top Horizontal Scrollbar */}
-              <div
-                ref={topScrollRef}
-                onScroll={handleTopScroll}
-                className="w-full overflow-x-auto overflow-y-hidden be-hscroll-pill border-b border-slate-200/70 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-900/40"
-                aria-label="Top horizontal table scrollbar"
-              >
-                <div style={{ width: `${tableScrollWidth}px`, height: "1px" }} />
-              </div>
-
               {/* Dynamic Spreadsheet Table */}
-              <div
-                ref={tableScrollRef}
-                onScroll={handleTableScroll}
-                className="w-full overflow-x-auto overflow-y-auto max-h-[calc(100vh-310px)] pb-2 be-hscroll-pill"
-              >
-                <table ref={tableRef} className="min-w-[1400px] w-max text-left border-collapse text-xs">
+              <StickyHorizontalTable scrollContainerClassName="overflow-y-auto max-h-[calc(100vh-310px)]">
+                <table className="min-w-[1400px] w-max text-left border-collapse text-xs">
                   <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900">
                     <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       {canBulkDeleteFunnel && (
@@ -2306,7 +2236,7 @@ export default function SalesFunnelView({
                 )}
           </tbody>
         </table>
-      </div>
+      </StickyHorizontalTable>
     </div>
 
         {/* Manage Dynamic Columns Modal */ }

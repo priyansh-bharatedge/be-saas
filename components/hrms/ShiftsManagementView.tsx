@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useMemo, useState, useTransition } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -874,7 +875,7 @@ export default function ShiftsManagementView({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <StickyHorizontalTable>
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -950,7 +951,7 @@ export default function ShiftsManagementView({
                 ))}
               </tbody>
             </table>
-          </div>
+          </StickyHorizontalTable>
         )}
       </div>
 

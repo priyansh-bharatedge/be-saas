@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -580,8 +581,8 @@ export default function PaymentsView({
       </div>
 
       {/* 4. PAYMENTS DATA TABLE */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-hidden">
-        <div className="w-full overflow-x-auto">
+      <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-x-clip">
+        <StickyHorizontalTable>
           <table className="w-full min-w-[1200px] text-left text-xs text-slate-600">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
               <tr>
@@ -911,7 +912,7 @@ export default function PaymentsView({
               )}
             </tbody>
           </table>
-        </div>
+        </StickyHorizontalTable>
       </div>
 
       {/* 5. MODALS */}

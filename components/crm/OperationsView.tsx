@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -1426,8 +1427,8 @@ export default function OperationsView({
         </div>
 
         {/* 4. OPERATIONS DATA TABLE */}
-        <div className="bg-white/80 backdrop-blur-md border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
+        <div className="bg-white/80 backdrop-blur-md border border-slate-200/80 rounded-2xl shadow-xs overflow-x-clip">
+          <StickyHorizontalTable>
             <table className="w-full min-w-[1100px] text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50/70 text-slate-500 font-semibold uppercase tracking-wider text-[11px]">
@@ -1491,7 +1492,7 @@ export default function OperationsView({
                 )}
               </tbody>
             </table>
-          </div>
+          </StickyHorizontalTable>
         </div>
 
         {/* 5. MODALS */}

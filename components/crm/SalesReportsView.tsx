@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useRouter } from "next/navigation";
 import * as XLSX from "xlsx";
 import {
@@ -423,7 +424,7 @@ export default function SalesReportsView({
         </div>
 
         {/* Table */}
-        <div className="w-full overflow-x-auto">
+        <StickyHorizontalTable>
           <table className="w-full min-w-[1060px] text-left border-collapse text-xs">
             <thead>
               <tr className="bg-[#E7EAEF]/70 dark:bg-slate-800 text-slate-500 uppercase text-[11px] font-semibold">
@@ -507,7 +508,7 @@ export default function SalesReportsView({
               )}
             </tbody>
           </table>
-        </div>
+        </StickyHorizontalTable>
       </div>
 
       {/* Snapshot Importer Modal with Dry-Run Preview & Overwrite Rule */}

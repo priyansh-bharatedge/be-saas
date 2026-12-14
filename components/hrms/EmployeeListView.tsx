@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import Link from "next/link";
 import {
   Search,
@@ -558,7 +559,7 @@ export function EmployeeListView({
         )}
 
         {/* 2 & 3. Data Table with Shaded Header & Clean Rows (per Reference Image 1) */}
-        <div className="w-full overflow-x-auto">
+        <StickyHorizontalTable>
           <table className="w-full min-w-[1080px] text-left border-separate border-spacing-0 text-xs">
             {/* Table Header (thead): Shaded translucent gray row with sentence case typography */}
             <thead>
@@ -792,7 +793,7 @@ export function EmployeeListView({
             )}
             </tbody>
           </table>
-        </div>
+        </StickyHorizontalTable>
 
         {/* 4. Styled Pagination & Rows Per Page Component */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-6 pt-3 border-t border-slate-100/80">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, useEffect, useRef, useMemo } from "react";
+import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   Briefcase,
@@ -1266,8 +1267,8 @@ export default function DealsView({
           </div>
 
           {/* 4. DEALS DATA TABLE */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-hidden">
-            <div className="w-full overflow-x-auto">
+          <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-x-clip">
+            <StickyHorizontalTable>
               <table className="w-full min-w-[1160px] text-left text-xs text-slate-600">
                 <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] uppercase tracking-wider font-semibold text-slate-700">
                   <tr>
@@ -1724,7 +1725,7 @@ export default function DealsView({
                   )}
                 </tbody>
               </table>
-            </div>
+            </StickyHorizontalTable>
           </div>
 
           {/* 5. MODALS */}
