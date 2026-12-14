@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useTransition, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as XLSX from "xlsx";
@@ -413,6 +414,65 @@ export default function SalesFunnelView({
   useEffect(() => {
     setDrafts({});
   }, [activeSheet?.id]);
+
+  // Hover preview popover for REMARK column (Portal-rendered so never clipped)
+  const [focusedRemarkRowId, setFocusedRemarkRowId] = useState<string | null>(null);
+  const [remarkHover, setRemarkHover] = useState<{
+    entryId: string;
+    label: string;
+    text: string;
+    updatedAtText?: string;
+    rect: { top: number; bottom: number; left: number; right: number };
+  } | null>(null);
+  const remarkHoverOpenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remarkHoverCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearRemarkTimers = () => {
+    if (remarkHoverOpenTimerRef.current) {
+      clearTimeout(remarkHoverOpenTimerRef.current);
+      remarkHoverOpenTimerRef.current = null;
+    }
+    if (remarkHoverCloseTimerRef.current) {
+      clearTimeout(remarkHoverCloseTimerRef.current);
+      remarkHoverCloseTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearRemarkTimers(), []);
+
+  const scheduleOpenRemarkHover = (payload: {
+    entryId: string;
+    label: string;
+    text: string;
+    updatedAtText?: string;
+    rect: { top: number; bottom: number; left: number; right: number };
+  }) => {
+    clearRemarkTimers();
+    if (!payload.text.trim() || focusedRemarkRowId === payload.entryId) return;
+    remarkHoverOpenTimerRef.current = setTimeout(() => {
+      setRemarkHover(payload);
+    }, 150);
+  };
+
+  const scheduleCloseRemarkHover = () => {
+    if (remarkHoverOpenTimerRef.current) {
+      clearTimeout(remarkHoverOpenTimerRef.current);
+      remarkHoverOpenTimerRef.current = null;
+    }
+    if (remarkHoverCloseTimerRef.current) {
+      clearTimeout(remarkHoverCloseTimerRef.current);
+    }
+    remarkHoverCloseTimerRef.current = setTimeout(() => {
+      setRemarkHover(null);
+    }, 120);
+  };
+
+  const cancelCloseRemarkHover = () => {
+    if (remarkHoverCloseTimerRef.current) {
+      clearTimeout(remarkHoverCloseTimerRef.current);
+      remarkHoverCloseTimerRef.current = null;
+    }
+  };
 
   const todayKey = useMemo(() => getTodayIstKey(), []);
   const visibleColumns = useMemo(
@@ -1426,11 +1486,42 @@ export default function SalesFunnelView({
         }
 
         return (
-          <td key={col.id} className="py-2.5 px-3 min-w-[215px] space-y-1">
+          <td
+            key={col.id}
+            className="py-2.5 px-3 min-w-[215px] space-y-1"
+            onMouseEnter={(e) => {
+              const text = String(draft[primaryKey] ?? "").trim();
+              if (!text || focusedRemarkRowId === entry.id) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              scheduleOpenRemarkHover({
+                entryId: entry.id,
+                label: roleLabelMap[primaryKey],
+                text,
+                updatedAtText: entry.remarkUpdatedAt
+                  ? `Remark updated ${formatIstShortDate(entry.remarkUpdatedAt)}`
+                  : undefined,
+                rect: {
+                  top: rect.top,
+                  bottom: rect.bottom,
+                  left: rect.left,
+                  right: rect.right,
+                },
+              });
+            }}
+            onMouseLeave={scheduleCloseRemarkHover}
+          >
             <input
               type="text"
               disabled={!editableCell || savingRowId === entry.id}
               value={draft[primaryKey]}
+              onFocus={() => {
+                setFocusedRemarkRowId(entry.id);
+                clearRemarkTimers();
+                setRemarkHover(null);
+              }}
+              onBlur={() => {
+                setFocusedRemarkRowId((prev) => (prev === entry.id ? null : prev));
+              }}
               onChange={(e) =>
                 updateRowDraft(entry, { [primaryKey]: e.target.value })
               }
@@ -2980,6 +3071,50 @@ export default function SalesFunnelView({
           })
         }
       />
+      {typeof document !== "undefined" &&
+        remarkHover &&
+        createPortal(
+          (() => {
+            const popWidth = 320;
+            const margin = 12;
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const preferLeftAlign = remarkHover.rect.right > vw - 40
+              ? remarkHover.rect.right - popWidth
+              : remarkHover.rect.left;
+            const left = Math.max(margin, Math.min(preferLeftAlign, vw - popWidth - margin));
+            const openAbove = vh - remarkHover.rect.bottom < 170 && remarkHover.rect.top > 170;
+
+            return (
+              <div
+                onMouseEnter={cancelCloseRemarkHover}
+                onMouseLeave={scheduleCloseRemarkHover}
+                style={{
+                  left: `${left}px`,
+                  ...(openAbove
+                    ? { bottom: `${vh - remarkHover.rect.top + 6}px` }
+                    : { top: `${remarkHover.rect.bottom + 6}px` }),
+                }}
+                className="fixed z-50 bg-white border border-slate-200 shadow-lg rounded-xl p-3.5 max-w-sm w-80 animate-in fade-in duration-150"
+              >
+                <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-slate-100">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    {remarkHover.label}
+                  </span>
+                  {remarkHover.updatedAtText && (
+                    <span className="text-[10px] font-medium text-slate-400 shrink-0">
+                      {remarkHover.updatedAtText}
+                    </span>
+                  )}
+                </div>
+                <p className="whitespace-pre-wrap break-words text-sm text-slate-800 leading-relaxed select-text">
+                  {remarkHover.text}
+                </p>
+              </div>
+            );
+          })(),
+          document.body
+        )}
     </div>
   </PermissionGuard>
   );
