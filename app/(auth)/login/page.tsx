@@ -36,6 +36,19 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [inactiveNotice, setInactiveNotice] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("error") === "inactive") {
+        setInactiveNotice(true);
+        toast.error(
+          "Your account has been deactivated by HR. Please contact HR if you believe this is an error."
+        );
+      }
+    }
+  }, []);
 
   // React Hook Form
   const {
@@ -215,6 +228,11 @@ export default function LoginPage() {
 
         {/* 3. Form Inputs & Authentication Logic */}
         <div className="mt-5 w-full max-w-md px-2 flex flex-col items-center">
+          {inactiveNotice && (
+            <div className="w-full mb-3 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium text-left">
+              Your account has been deactivated by HR. Please contact HR if you believe this is an error.
+            </div>
+          )}
           {/* Email ID Input Field (functional, styled with Zod & React Hook Form) */}
           <div className="w-full">
             <div className="w-full flex items-center gap-2 px-3.5 py-2.5 bg-white/90 border border-slate-300 rounded-md shadow-xs backdrop-blur-xs text-xs text-slate-800 transition-all focus-within:border-[#F0944D] focus-within:ring-2 focus-within:ring-[#F0944D]/25">

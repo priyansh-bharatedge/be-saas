@@ -15,7 +15,7 @@ import {
   Smile,
   Trash2,
 } from "lucide-react";
-import { MessageItem, ChatAttachmentItem } from "@/lib/actions/chat";
+import { MessageItem, ChatAttachmentItem, ChatParticipantInfo } from "@/lib/actions/chat";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
 import { openDocumentPreview } from "@/components/modals/DocumentPreviewModal";
 import { AttendanceReportCard } from "./ai/AttendanceReportCard";
@@ -27,10 +27,53 @@ interface MessageItemBubbleProps {
   showDateSeparator?: boolean;
   dateLabel?: string;
   isGroup?: boolean;
+  participants?: ChatParticipantInfo[];
   onToggleReaction?: (messageId: string, emoji: string) => void;
   onDeleteMessage?: (messageId: string) => void;
   canDeleteMessage?: boolean;
   isOversightMode?: boolean;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderContentWithMentions(
+  content: string,
+  isSelf: boolean,
+  participants?: ChatParticipantInfo[]
+): React.ReactNode {
+  const names = (participants || [])
+    .map((p) => p.name?.trim())
+    .filter((n): n is string => Boolean(n))
+    .sort((a, b) => b.length - a.length);
+
+  const namePatterns = names.map((n) => `@${escapeRegExp(n)}`);
+  const patternParts = ["@Everyone", ...namePatterns];
+  // Fallback pattern for @First Last or @Name when participant list isn't loaded
+  if (namePatterns.length === 0) {
+    patternParts.push("@[A-Z][a-zA-Z]+(?:\\s+[A-Z][a-zA-Z]+)?");
+  }
+
+  const regex = new RegExp(`(${patternParts.join("|")})(?=\\s|$|[.,!?:;])`, "gi");
+  const parts = content.split(regex);
+  if (parts.length <= 1) return content;
+
+  const badgeClass = isSelf
+    ? "font-semibold text-[#1E4A5A] bg-white/75 px-1 py-0.5 rounded underline decoration-[#3D6472]/50"
+    : "font-semibold text-[#D97724] bg-orange-50 px-1 py-0.5 rounded";
+
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (part.startsWith("@") && idx % 2 === 1) {
+      return (
+        <span key={idx} className={badgeClass}>
+          {part}
+        </span>
+      );
+    }
+    return part;
+  });
 }
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
@@ -40,6 +83,7 @@ export function MessageItemBubble({
   showDateSeparator,
   dateLabel,
   isGroup,
+  participants,
   onToggleReaction,
   onDeleteMessage,
   canDeleteMessage = false,
@@ -118,6 +162,7 @@ export function MessageItemBubble({
     typeof message.content === "string" &&
     (message.content.includes("changed this group's settings") ||
       message.content.includes("left the group") ||
+      (message.content.includes("added ") && message.content.includes(" to the group")) ||
       message.content.includes("restricted ") ||
       message.content.includes("allowed ") ||
       message.content.includes("group's icon") ||
@@ -374,7 +419,7 @@ export function MessageItemBubble({
               ) : (
                 message.content && (
                   <p className="text-xs leading-relaxed whitespace-pre-wrap break-words">
-                    {message.content}
+                    {renderContentWithMentions(message.content, message.isSelf, participants)}
                   </p>
                 )
               )}

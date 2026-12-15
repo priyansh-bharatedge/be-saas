@@ -110,6 +110,7 @@ const ROLES = [
 const STATUSES = [
   { label: "All Status", value: "ALL" },
   { label: "Active", value: "ACTIVE" },
+  { label: "Inactive", value: "INACTIVE" },
   { label: "Onboarding", value: "ONBOARDING" },
   { label: "On Leave", value: "ON_LEAVE" },
   { label: "Terminated", value: "TERMINATED" },
@@ -183,6 +184,47 @@ export function EmployeeListView({
 
   // Mass / Bulk Delete state
   const [isBulkDeletePending, setIsBulkDeletePending] = useState(false);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+
+  const handleStatusChange = async (emp: EmployeeRecord, nextStatus: "ACTIVE" | "INACTIVE") => {
+    if (emp.status === nextStatus) return;
+    const fullName = `${emp.firstName} ${emp.lastName}`.trim();
+    if (nextStatus === "INACTIVE") {
+      const ok = window.confirm(
+        `Deactivate ${fullName}? They will immediately lose portal login and session access, while all historical CRM/HRMS records remain preserved.`
+      );
+      if (!ok) return;
+    }
+
+    setUpdatingStatusId(emp.id);
+    try {
+      const res = await fetch(`/api/hrms/employees/${emp.id}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.error(data.error || "Failed to update employee status.");
+        return;
+      }
+      setEmployees((prev) =>
+        prev.map((item) =>
+          item.id === emp.id ? { ...item, status: nextStatus as EmployeeStatus } : item
+        )
+      );
+      toast.success(
+        nextStatus === "INACTIVE"
+          ? `${fullName} has been deactivated and logged out.`
+          : `${fullName} is now Active and can log in.`
+      );
+      router.refresh();
+    } catch {
+      toast.error("Network error updating employee status.");
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
 
   const handleOpenEdit = (e: React.MouseEvent, emp: EmployeeRecord) => {
     e.stopPropagation();
@@ -337,6 +379,8 @@ export function EmployeeListView({
     switch (status) {
       case "ACTIVE":
         return "text-[#10B981]"; // Soft aesthetic emerald
+      case "INACTIVE":
+        return "text-rose-600 font-semibold";
       case "ONBOARDING":
         return "text-[#0EA5E9]"; // Soft aesthetic cyan/blue
       case "ON_LEAVE":
@@ -352,6 +396,8 @@ export function EmployeeListView({
     switch (status) {
       case "ACTIVE":
         return "Active";
+      case "INACTIVE":
+        return "Inactive";
       case "ONBOARDING":
         return "Onboarding";
       case "ON_LEAVE":
@@ -734,11 +780,57 @@ export function EmployeeListView({
                       </td>
                     )}
 
-                    {/* Status (Soft aesthetic colored typography, no harsh dots) */}
-                    <td className="py-3.5 px-4 border-b border-slate-200/50 whitespace-nowrap">
-                      <span className={`text-xs ${getStatusTextColor(emp.status)}`}>
-                        {formatStatusText(emp.status)}
-                      </span>
+                    {/* Interactive Active / Inactive Status Control */}
+                    <td
+                      className="py-3.5 px-4 border-b border-slate-200/50 whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {(canEditEmp || isSuperAdmin) &&
+                      emp.id !== currentUserId &&
+                      emp.systemRole !== "SUPER_ADMIN" ? (
+                        <select
+                          aria-label={`Change status for ${emp.firstName} ${emp.lastName}`}
+                          disabled={updatingStatusId === emp.id}
+                          value={emp.status === "INACTIVE" ? "INACTIVE" : emp.status === "ACTIVE" ? "ACTIVE" : emp.status}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === "ACTIVE" || val === "INACTIVE") {
+                              handleStatusChange(emp, val);
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#F0944D]/35 transition-colors disabled:opacity-50 ${
+                            emp.status === "INACTIVE"
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : emp.status === "ACTIVE"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-slate-50 text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {emp.status !== "ACTIVE" && emp.status !== "INACTIVE" && (
+                            <option value={emp.status} className="bg-white text-slate-700">
+                              {formatStatusText(emp.status)}
+                            </option>
+                          )}
+                          <option value="ACTIVE" className="bg-white text-emerald-700">
+                            Active
+                          </option>
+                          <option value="INACTIVE" className="bg-white text-rose-700">
+                            Inactive
+                          </option>
+                        </select>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            emp.status === "INACTIVE"
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : emp.status === "ACTIVE"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-slate-50 text-slate-600 border-slate-200"
+                          }`}
+                        >
+                          {formatStatusText(emp.status)}
+                        </span>
+                      )}
                     </td>
 
                     {/* System Role */}

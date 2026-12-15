@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Sidebar from "@/components/layout/Sidebar";
 import Navbar from "@/components/layout/Navbar";
 import GlobalChatWidget from "@/components/chat/GlobalChatWidget";
@@ -14,7 +15,10 @@ export default async function DashboardLayout({
   children: React.ReactNode;
 }) {
   const user = await getCurrentUser();
-  const initialPermissions = user?.id ? await getEffectivePermissions(user.id) : null;
+  if (!user) {
+    redirect("/login?error=inactive");
+  }
+  const initialPermissions = await getEffectivePermissions(user.id);
 
   return (
     <PermissionsProvider initialPermissions={initialPermissions}>

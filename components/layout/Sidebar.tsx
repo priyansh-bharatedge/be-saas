@@ -33,6 +33,8 @@ import {
   Filter,
   Activity,
   Workflow,
+  ClipboardCheck,
+  ListTodo,
   Inbox,
   Receipt,
   Award,
@@ -225,6 +227,8 @@ export function Sidebar({ user }: SidebarProps) {
       if (canSeeDashboard("accounts_payments") || canViewModule("CRM", "payment_records")) adminCrmItems.push({ title: "Payment Records", href: "/crm/payments", icon: IndianRupee });
       if (canViewModule("CRM", "deals")) adminCrmItems.push({ title: "Deals", href: "/crm/deals", icon: Briefcase });
       if (canSeeDashboard("operations_handover")) adminCrmItems.push({ title: "Internal Operations", href: "/crm/operations", icon: GitBranch });
+      if (canViewModule("CRM", "tasks")) adminCrmItems.push({ title: "Tasks", href: "/crm/tasks", icon: ClipboardCheck });
+      if (canViewModule("CRM", "todo")) adminCrmItems.push({ title: "To-Do", href: "/crm/todo", icon: ListTodo });
       if (canSeeDashboard("crm_sales_reports")) adminCrmItems.push({ title: "Sales Reports", href: "/crm/sales-reports", icon: Activity });
       if (canViewModule("CRM", "clients")) adminCrmItems.push({ title: "Clients", href: "/crm/clients", icon: Users });
       if (canViewModule("CRM", "companies")) adminCrmItems.push({ title: "Companies", href: "/crm/companies", icon: Building2 });
@@ -268,6 +272,8 @@ export function Sidebar({ user }: SidebarProps) {
           icon: GitBranch,
         });
       }
+      if (canViewModule("CRM", "tasks")) crmItems.push({ title: "Tasks", href: "/crm/tasks", icon: ClipboardCheck });
+      if (canViewModule("CRM", "todo")) crmItems.push({ title: "To-Do", href: "/crm/todo", icon: ListTodo });
 
       if (canSeeDashboard("crm_sales_reports")) crmItems.push({ title: "Sales Reports", href: "/crm/sales-reports", icon: Activity });
       if (canViewModule("CRM", "clients")) crmItems.push({ title: "Clients", href: "/crm/clients", icon: Users });

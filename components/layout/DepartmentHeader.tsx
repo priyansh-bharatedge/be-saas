@@ -3,7 +3,7 @@ import { ReactNode } from "react";
 interface DepartmentHeaderProps {
   title: string;
   description: string;
-  departmentBadge: string;
+  departmentBadge?: string;
   actions?: ReactNode;
 }
 
@@ -20,9 +20,11 @@ export function DepartmentHeader({
           <h1 className="text-2xl font-bold tracking-tight text-slate-950">
             {title}
           </h1>
-          <span className="font-mono text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EBF3F6] text-[#588594] border border-[#ACCAD5]/60">
-            {departmentBadge}
-          </span>
+          {departmentBadge && (
+            <span className="font-mono text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EBF3F6] text-[#588594] border border-[#ACCAD5]/60">
+              {departmentBadge}
+            </span>
+          )}
         </div>
         <p className="text-xs text-slate-500">
           {description}

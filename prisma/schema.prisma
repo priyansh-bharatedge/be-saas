@@ -252,6 +252,7 @@ enum SalaryEntity {
 
 enum EmployeeStatus {
   ACTIVE
+  INACTIVE
   ONBOARDING
   ON_LEAVE
   TERMINATED
@@ -1159,6 +1160,11 @@ model Employee {
   socialReactions       SocialReaction[]
   socialComments        SocialComment[]
 
+  // CRM Tasks & Personal To-Do Relations
+  assignedCrmTasks     CrmTask[]      @relation("CrmTaskAssignedTo")
+  delegatedCrmTasks    CrmTask[]      @relation("CrmTaskAssignedBy")
+  personalTodos        PersonalTodo[] @relation("EmployeePersonalTodos")
+
   // CRM Sales Funnel Relations
   createdSalesReportColumns SalesReportColumn[] @relation("CreatedSalesReportColumns")
   ownedFunnelSheet          SalesFunnelSheet?        @relation("OwnedFunnelSheet")
@@ -1757,6 +1763,54 @@ model SalesReportColumn {
 
   @@index([sortOrder])
   @@map("sales_report_columns")
+}
+
+model CrmTask {
+  id                 String    @id @default(uuid())
+  title              String
+  description        String?   @db.Text
+  priority           String    @default("MEDIUM") // "LOW" | "MEDIUM" | "HIGH" | "URGENT"
+  status             String    @default("PENDING") // "PENDING" | "IN_PROGRESS" | "COMPLETED" | "OVERDUE" | "REOPENED"
+  assignedById       String
+  assignedBy         Employee  @relation("CrmTaskAssignedBy", fields: [assignedById], references: [id], onDelete: Cascade)
+  assignedToId       String
+  assignedTo         Employee  @relation("CrmTaskAssignedTo", fields: [assignedToId], references: [id], onDelete: Cascade)
+  dueAt              DateTime?
+  startedAt          DateTime?
+  endedAt            DateTime?
+  durationMinutes    Int?
+  completionRemark   String?   @db.Text
+  relatedEntityType  String?
+  relatedEntityId    String?
+  relatedEntityLabel String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([assignedById])
+  @@index([assignedToId])
+  @@index([status])
+  @@index([dueAt])
+  @@map("crm_tasks")
+}
+
+model PersonalTodo {
+  id           String    @id @default(uuid())
+  userId       String
+  user         Employee  @relation("EmployeePersonalTodos", fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  notes        String?   @db.Text
+  priority     String    @default("MEDIUM") // "LOW" | "MEDIUM" | "HIGH" | "URGENT"
+  scheduledFor DateTime?
+  isCompleted  Boolean   @default(false)
+  completedAt  DateTime?
+  sortOrder    Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([userId, isCompleted])
+  @@index([scheduledFor])
+  @@map("personal_todos")
 }
 
 model PayrollConfig {

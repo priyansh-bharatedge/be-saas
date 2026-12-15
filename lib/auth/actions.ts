@@ -40,6 +40,13 @@ export async function requestOtpAction(emailInput: string): Promise<ServerAction
       };
     }
 
+    if (employee.status !== "ACTIVE") {
+      return {
+        success: false,
+        error: "Your account has been deactivated by HR. Please contact HR if you believe this is an error.",
+      };
+    }
+
     // Rate Limiting: 60-second cooldown between OTP requests
     if (employee.otpExpiry) {
       const remainingMs = employee.otpExpiry.getTime() - Date.now();
@@ -133,7 +140,10 @@ export async function loginWithPasswordAction(
     }
 
     if (employee.status !== "ACTIVE") {
-      return { success: false, error: "Account is inactive or suspended. Please contact HR." };
+      return {
+        success: false,
+        error: "Your account has been deactivated by HR. Please contact HR if you believe this is an error.",
+      };
     }
 
     // Prompt user to log in via Email OTP to set their password on first login
@@ -214,7 +224,10 @@ export async function loginWithOtpAction(
     }
 
     if (employee.status !== "ACTIVE") {
-      return { success: false, error: "Account is inactive or suspended. Please contact HR." };
+      return {
+        success: false,
+        error: "Your account has been deactivated by HR. Please contact HR if you believe this is an error.",
+      };
     }
 
     await signIn("credentials", {

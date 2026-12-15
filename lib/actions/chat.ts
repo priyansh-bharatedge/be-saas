@@ -637,6 +637,7 @@ export async function sendMessageAction(data: {
   attachmentSize?: number;
   attachmentMimeType?: string;
   attachments?: ChatAttachmentItem[];
+  mentions?: { mentionAll?: boolean; userIds?: string[] };
 }): Promise<ActionResult<MessageItem>> {
   try {
     const user = await getCurrentUser();
@@ -814,15 +815,26 @@ export async function sendMessageAction(data: {
           conversation: {
             select: { isGroup: true, name: true },
           },
+          employee: {
+            select: { firstName: true, lastName: true },
+          },
         },
       });
 
       if (otherParticipants.length > 0) {
         const isGroupConv = otherParticipants[0].conversation.isGroup;
         const groupTitle = otherParticipants[0].conversation.name || "Group";
-        const notifTitle = isGroupConv
-          ? `${senderFullName} (${groupTitle})`
-          : `New message from ${senderFullName}`;
+        const lowerText = (textContent || "").toLowerCase();
+        const mentionAll =
+          Boolean(data.mentions?.mentionAll) || /@everyone\b/i.test(textContent || "");
+        const explicitMentionIds = new Set(data.mentions?.userIds || []);
+
+        const isRecipientMentioned = (p: (typeof otherParticipants)[number]) => {
+          if (!isGroupConv) return false;
+          if (mentionAll || explicitMentionIds.has(p.employeeId)) return true;
+          const fullName = `${p.employee?.firstName || ""} ${p.employee?.lastName || ""}`.trim();
+          return fullName ? lowerText.includes(`@${fullName.toLowerCase()}`) : false;
+        };
 
         const notifSnippet = textContent
           ? textContent.length > 90
@@ -835,30 +847,63 @@ export async function sendMessageAction(data: {
           : "📎 File attachment";
 
         await db.notification.createMany({
-          data: otherParticipants.map((p) => ({
-            recipientId: p.employeeId,
-            title: notifTitle,
-            message: notifSnippet,
-            type: "INFO",
-            actionUrl: `/chat?c=${conversationId}`,
-          })),
+          data: otherParticipants.map((p) => {
+            const mentioned = isRecipientMentioned(p);
+            const title = isGroupConv
+              ? mentioned
+                ? `${senderFullName} mentioned you in ${groupTitle}`
+                : `${senderFullName} (${groupTitle})`
+              : `New message from ${senderFullName}`;
+            return {
+              recipientId: p.employeeId,
+              title,
+              message: notifSnippet,
+              type: "INFO",
+              actionUrl: `/chat?c=${conversationId}`,
+            };
+          }),
         });
 
-        // Fire-and-forget Web Push dispatch (non-blocking)
-        void sendChatPushNotifications({
-          recipientIds: otherParticipants.map((p) => p.employeeId),
-          senderId: user.id,
-          payload: {
-            messageId: message.id,
-            conversationId,
-            title: isGroupConv ? `${groupTitle} · ${senderFullName}` : senderFullName,
-            body: notifSnippet,
-            senderName: senderFullName,
-            senderAvatar: message.sender?.avatarUrl || null,
-            url: `/chat?c=${conversationId}`,
-            timestamp: message.createdAt.toISOString(),
-          },
-        }).catch(() => {});
+        const mentionedIds = otherParticipants
+          .filter((p) => isRecipientMentioned(p))
+          .map((p) => p.employeeId);
+        const regularIds = otherParticipants
+          .filter((p) => !isRecipientMentioned(p))
+          .map((p) => p.employeeId);
+
+        if (mentionedIds.length > 0) {
+          void sendChatPushNotifications({
+            recipientIds: mentionedIds,
+            senderId: user.id,
+            payload: {
+              messageId: message.id,
+              conversationId,
+              title: `${senderFullName} mentioned you in ${groupTitle}`,
+              body: notifSnippet,
+              senderName: senderFullName,
+              senderAvatar: message.sender?.avatarUrl || null,
+              url: `/chat?c=${conversationId}`,
+              timestamp: message.createdAt.toISOString(),
+            },
+          }).catch(() => {});
+        }
+
+        if (regularIds.length > 0) {
+          void sendChatPushNotifications({
+            recipientIds: regularIds,
+            senderId: user.id,
+            payload: {
+              messageId: message.id,
+              conversationId,
+              title: isGroupConv ? `${groupTitle} · ${senderFullName}` : senderFullName,
+              body: notifSnippet,
+              senderName: senderFullName,
+              senderAvatar: message.sender?.avatarUrl || null,
+              url: `/chat?c=${conversationId}`,
+              timestamp: message.createdAt.toISOString(),
+            },
+          }).catch(() => {});
+        }
       }
     } catch (notifErr) {
       console.error("Failed to generate chat notifications:", notifErr);

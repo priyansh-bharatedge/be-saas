@@ -46,6 +46,8 @@ export const PERMISSION_CATALOG: PermissionCatalogModule[] = [
   { product: "CRM", moduleKey: "companies", label: "Companies", description: "Corporate entities, GSTIN profiles, and company groups.", href: "/crm/companies" },
   { product: "CRM", moduleKey: "services", label: "Services Catalog", description: "Service offerings, SAC codes, and pricing catalog.", href: "/crm/services" },
   { product: "CRM", moduleKey: "operations", label: "Internal Operations", description: "Post-sale execution, Legal handover, and Quality audit workflow.", href: "/crm/operations" },
+  { product: "CRM", moduleKey: "tasks", label: "Tasks", description: "Team task delegation, start/end execution tracking, and duration analytics.", href: "/crm/tasks" },
+  { product: "CRM", moduleKey: "todo", label: "To-Do", description: "Private personal daily planner and to-do list.", href: "/crm/todo" },
 
   // HRMS Modules
   { product: "HRMS", moduleKey: "dashboard", label: "HRMS Overview", description: "Workforce summary or personal employee hub.", href: "/hrms" },
@@ -318,16 +320,16 @@ export function getDefaultModulePermission(
     if (product === "CRM") {
       const canManageSalesModules =
         isSalesDept &&
-        ["dashboard", "leads", "prospects", "sales_funnel", "sales_reports", "quotations", "deals", "clients", "companies", "services"].includes(moduleKey);
+        ["dashboard", "leads", "prospects", "sales_funnel", "sales_reports", "quotations", "deals", "clients", "companies", "services", "tasks", "todo"].includes(moduleKey);
       const canManageAccountModules =
         isAccountDept &&
-        ["dashboard", "payment_records", "deals", "clients", "companies", "quotations", "operations"].includes(moduleKey);
+        ["dashboard", "payment_records", "deals", "clients", "companies", "quotations", "operations", "tasks", "todo"].includes(moduleKey);
       const canManageOpsModules =
         isOpsOrLegalDept &&
-        ["dashboard", "operations", "deals", "clients", "companies", "services"].includes(moduleKey);
+        ["dashboard", "operations", "deals", "clients", "companies", "services", "tasks", "todo"].includes(moduleKey);
       const canManageQaModules =
         isQualityOrItDept &&
-        ["dashboard", "operations", "clients", "companies"].includes(moduleKey);
+        ["dashboard", "operations", "clients", "companies", "tasks", "todo"].includes(moduleKey);
 
       if (canManageSalesModules || canManageAccountModules || canManageOpsModules || canManageQaModules) {
         return {
@@ -480,7 +482,7 @@ export function getDefaultModulePermission(
 
     if (product === "CRM") {
       const canManageSales =
-        ["leads", "prospects", "sales_funnel", "sales_reports", "quotations", "deals", "clients", "companies", "operations", "payment_records"].includes(moduleKey);
+        ["leads", "prospects", "sales_funnel", "sales_reports", "quotations", "deals", "clients", "companies", "operations", "payment_records", "tasks", "todo"].includes(moduleKey);
       return {
         canView: true,
         canCreate: canManageSales,
@@ -615,7 +617,7 @@ export function getDefaultModulePermission(
 
     if (product === "CRM") {
       const canLeadWork =
-        ["leads", "prospects", "sales_funnel", "sales_reports", "quotations", "deals", "clients", "companies", "operations", "payment_records"].includes(moduleKey);
+        ["leads", "prospects", "sales_funnel", "sales_reports", "quotations", "deals", "clients", "companies", "operations", "payment_records", "tasks", "todo"].includes(moduleKey);
       return {
         canView: true,
         canCreate: canLeadWork,
@@ -749,13 +751,13 @@ export function getDefaultModulePermission(
 
   if (product === "CRM") {
     const canWriteCrm =
-      ["leads", "prospects", "sales_funnel", "quotations", "payment_records", "deals", "clients", "companies"].includes(moduleKey);
+      ["leads", "prospects", "sales_funnel", "quotations", "payment_records", "deals", "clients", "companies", "todo"].includes(moduleKey);
     const canViewCrm =
-      canWriteCrm || ["dashboard", "sales_reports", "services", "operations"].includes(moduleKey);
+      canWriteCrm || ["dashboard", "sales_reports", "services", "operations", "tasks"].includes(moduleKey);
     return {
       canView: canViewCrm,
       canCreate: canWriteCrm,
-      canEdit: canWriteCrm || (moduleKey === "operations" && isOpsOrLegalDept),
+      canEdit: canWriteCrm || moduleKey === "tasks" || (moduleKey === "operations" && isOpsOrLegalDept),
       canDelete: false,
       canApprove: false,
       canImport: false,

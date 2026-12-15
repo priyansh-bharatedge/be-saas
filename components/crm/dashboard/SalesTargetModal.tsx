@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { X, Target, DollarSign, Calendar, FileText, CheckCircle2, Loader2 } from "lucide-react";
+import { X, Target, CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,8 +18,15 @@ interface SalesTargetModalProps {
   bdmsList: Array<{ id: string; name: string; department: string }>;
   defaultMonth: number;
   defaultYear: number;
+  defaultBdmId?: string;
   onSubmit: (data: SalesTargetFormData) => Promise<void>;
   isSubmitting?: boolean;
+}
+
+interface ExistingTargetRow {
+  bdmId: string;
+  targetAmount: number | string | null;
+  remarks?: string | null;
 }
 
 export default function SalesTargetModal({
@@ -28,36 +35,106 @@ export default function SalesTargetModal({
   bdmsList,
   defaultMonth,
   defaultYear,
+  defaultBdmId,
   onSubmit,
   isSubmitting = false,
 }: SalesTargetModalProps) {
+  const [isEditingExisting, setIsEditingExisting] = useState(false);
+  const [loadingTarget, setLoadingTarget] = useState(false);
+  const targetsCacheRef = useRef<Map<string, ExistingTargetRow[]>>(new Map());
+
   const {
     register,
     handleSubmit,
     reset,
+    watch,
+    setValue,
     formState: { errors },
   } = useForm<SalesTargetFormData>({
     resolver: zodResolver(salesTargetSchema) as any,
     defaultValues: {
-      bdmId: bdmsList[0]?.id || "",
+      bdmId: defaultBdmId || bdmsList[0]?.id || "",
       month: defaultMonth,
       year: defaultYear,
-      targetAmount: 500000,
+      targetAmount: "" as unknown as number,
       remarks: "",
     },
   });
 
+  const watchedBdmId = watch("bdmId");
+  const watchedMonth = watch("month");
+  const watchedYear = watch("year");
+
   useEffect(() => {
     if (open) {
+      targetsCacheRef.current.clear();
+      setIsEditingExisting(false);
       reset({
-        bdmId: bdmsList[0]?.id || "",
+        bdmId: defaultBdmId || bdmsList[0]?.id || "",
         month: defaultMonth,
         year: defaultYear,
-        targetAmount: 500000,
+        targetAmount: "" as unknown as number,
         remarks: "",
       });
     }
-  }, [open, defaultMonth, defaultYear, bdmsList, reset]);
+  }, [open, defaultMonth, defaultYear, defaultBdmId, bdmsList, reset]);
+
+  useEffect(() => {
+    if (!open) return;
+    const monthNum = Number(watchedMonth);
+    const yearNum = Number(watchedYear);
+    if (!watchedBdmId || !monthNum || monthNum < 1 || monthNum > 12 || !yearNum || yearNum < 2020) {
+      setIsEditingExisting(false);
+      setValue("targetAmount", "" as unknown as number);
+      setValue("remarks", "");
+      return;
+    }
+
+    let cancelled = false;
+    const cacheKey = `${monthNum}-${yearNum}`;
+
+    const applyTargets = (rows: ExistingTargetRow[]) => {
+      if (cancelled) return;
+      const match = rows.find((r) => r.bdmId === watchedBdmId);
+      if (match && match.targetAmount !== null && match.targetAmount !== undefined) {
+        setIsEditingExisting(true);
+        setValue("targetAmount", Number(match.targetAmount));
+        setValue("remarks", match.remarks || "");
+      } else {
+        setIsEditingExisting(false);
+        setValue("targetAmount", "" as unknown as number);
+        setValue("remarks", "");
+      }
+    };
+
+    const cached = targetsCacheRef.current.get(cacheKey);
+    if (cached) {
+      applyTargets(cached);
+      return;
+    }
+
+    setLoadingTarget(true);
+    fetch(`/api/crm/targets?month=${monthNum}&year=${yearNum}`, { cache: "no-store" })
+      .then((res) => res.json())
+      .then((json) => {
+        if (cancelled) return;
+        const rows: ExistingTargetRow[] = Array.isArray(json?.data) ? json.data : [];
+        targetsCacheRef.current.set(cacheKey, rows);
+        applyTargets(rows);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsEditingExisting(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTarget(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, watchedBdmId, watchedMonth, watchedYear, setValue]);
 
   if (!open) return null;
 
@@ -77,6 +154,7 @@ export default function SalesTargetModal({
   ];
 
   const handleFormSubmit = async (data: SalesTargetFormData) => {
+    targetsCacheRef.current.delete(`${data.month}-${data.year}`);
     await onSubmit(data);
   };
 
@@ -166,9 +244,21 @@ export default function SalesTargetModal({
 
           {/* 3. Monthly Revenue Target (₹) Only */}
           <div>
-            <label className="text-xs font-semibold text-slate-700 mb-1 block">
-              Monthly Revenue Target (₹) *
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="text-xs font-semibold text-slate-700 block">
+                Monthly Revenue Target (₹) *
+              </label>
+              {loadingTarget ? (
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Checking saved target...
+                </span>
+              ) : isEditingExisting ? (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                  Existing Target Loaded • Editing
+                </span>
+              ) : null}
+            </div>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">
                 ₹
@@ -177,7 +267,7 @@ export default function SalesTargetModal({
                 type="number"
                 step="1000"
                 {...register("targetAmount", { valueAsNumber: true })}
-                placeholder="500000"
+                placeholder="Enter monthly target (e.g., 200000)"
                 className="pl-7 h-9 text-xs font-bold text-slate-900"
               />
             </div>
@@ -213,15 +303,15 @@ export default function SalesTargetModal({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting}
-              className="h-9 text-xs font-semibold bg-[#F0944D] hover:bg-[#d87c35] text-white shadow-xs gap-1.5"
+              disabled={isSubmitting || loadingTarget}
+              className="h-9 text-xs font-semibold uppercase tracking-wide bg-[#F0944D] hover:bg-[#d87c35] text-white shadow-xs gap-1.5"
             >
               {isSubmitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <CheckCircle2 className="h-3.5 w-3.5" />
               )}
-              Set Monthly Target
+              {isEditingExisting ? "Update Monthly Target" : "Set Monthly Target"}
             </Button>
           </div>
         </form>

@@ -66,6 +66,7 @@ export async function POST(req: NextRequest) {
       attachmentSize,
       attachmentMimeType,
       attachments,
+      mentions,
     } = body;
 
     if (!conversationId) {
@@ -91,6 +92,7 @@ export async function POST(req: NextRequest) {
       attachmentSize,
       attachmentMimeType,
       attachments,
+      mentions,
     });
 
     if (!res.success) {

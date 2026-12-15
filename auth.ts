@@ -61,7 +61,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
         // Active status check
         if (employee.status !== "ACTIVE") {
-          throw new Error("Account is inactive or suspended. Please contact HR.");
+          throw new Error("Your account has been deactivated by HR. Please contact HR if you believe this is an error.");
         }
 
         if (flowType === "otp") {

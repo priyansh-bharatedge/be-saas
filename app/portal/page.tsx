@@ -22,7 +22,7 @@ export default async function PortalPage() {
   const user = await getCurrentUser();
 
   if (!user) {
-    redirect("/login");
+    redirect("/login?error=inactive");
   }
 
   const resolvedPermissions =

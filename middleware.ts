@@ -113,7 +113,15 @@ export async function middleware(request: NextRequest) {
   }
 
   // If already logged in and visiting login pages, redirect to central dashboard hub
+  // (Unless redirected here due to account deactivation — clear stale session cookies instead)
   if (isAuthPage && isAuthenticated) {
+    if (pathname === "/login" && request.nextUrl.searchParams.get("error") === "inactive") {
+      const res = NextResponse.next();
+      for (const name of cookieNames) {
+        res.cookies.delete(name);
+      }
+      return res;
+    }
     return NextResponse.redirect(new URL("/portal", request.url));
   }
 

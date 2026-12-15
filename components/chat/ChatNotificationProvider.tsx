@@ -328,8 +328,19 @@ export function ChatNotificationProvider({
         }
 
         const preview = formatMessagePreview(conv, prefs.showMessagePreview);
+        const meParticipant = conv.participants?.find((p) => p.employeeId === userId);
+        const rawText = (last.content || "").toLowerCase();
+        const isMentioned =
+          conv.isGroup &&
+          Boolean(last.content) &&
+          (/@everyone\b/i.test(last.content || "") ||
+            (meParticipant?.name
+              ? rawText.includes(`@${meParticipant.name.toLowerCase()}`)
+              : false));
         const title = conv.isGroup
-          ? `${conv.name} · ${last.senderName}`
+          ? isMentioned
+            ? `${last.senderName} mentioned you in ${conv.name}`
+            : `${conv.name} · ${last.senderName}`
           : last.senderName || conv.name;
 
         if (isTabFocused && prefs.inAppPopupEnabled) {

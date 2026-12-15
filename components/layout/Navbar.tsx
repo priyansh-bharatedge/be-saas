@@ -161,6 +161,12 @@ export function Navbar({ user }: NavbarProps) {
     if (pathname.startsWith("/crm/sales-reports")) {
       return { parent: "CRM", title: "Sales Call & TT Reports", icon: Activity };
     }
+    if (pathname.startsWith("/crm/tasks")) {
+      return { parent: "CRM", title: "Tasks", icon: Activity };
+    }
+    if (pathname.startsWith("/crm/todo")) {
+      return { parent: "CRM", title: "To-Do", icon: Activity };
+    }
     if (pathname.startsWith("/crm/workflows")) {
       return { parent: "CRM", title: "Sales Workflows", icon: Briefcase };
     }

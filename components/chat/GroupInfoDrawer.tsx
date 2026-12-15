@@ -17,6 +17,7 @@ import {
   Camera,
   Trash2,
   Upload,
+  UserPlus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChatParticipantInfo } from "@/lib/actions/chat";
@@ -37,6 +38,8 @@ interface GroupInfoDrawerProps {
   onUpdateMemberPermission?: (employeeId: string, canSendMessages: boolean) => Promise<void>;
   onUpdateGroupAvatar?: (newAvatarUrl: string | null) => void;
   onSelectMember?: (participant: ChatParticipantInfo) => void;
+  canAddMembers?: boolean;
+  onOpenAddMembers?: () => void;
   onOpenLightbox?: (
     photoUrl: string,
     title: string,
@@ -62,6 +65,8 @@ export function GroupInfoDrawer({
   onUpdateMemberPermission,
   onUpdateGroupAvatar,
   onSelectMember,
+  canAddMembers = false,
+  onOpenAddMembers,
   onOpenLightbox,
 }: GroupInfoDrawerProps) {
   const [isLeaving, setIsLeaving] = useState(false);
@@ -407,6 +412,18 @@ export function GroupInfoDrawer({
                 </span>
               )}
             </div>
+
+            {isGroup && canAddMembers && onOpenAddMembers && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onOpenAddMembers}
+                className="w-full h-9 rounded-xl bg-orange-50/70 hover:bg-orange-100/80 text-[#C66318] border-orange-200/80 text-xs font-semibold gap-1.5 justify-center"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Add Members
+              </Button>
+            )}
 
             <div className="space-y-2">
               {participants.map((p) => {

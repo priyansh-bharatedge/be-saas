@@ -26,6 +26,14 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
@@ -173,6 +181,46 @@ export default function OperationsView({
 
   // Quick Action Pending
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
+  const canReturnToLegal = isOperationHod || isSuperAdmin;
+  const [backToLegalTarget, setBackToLegalTarget] = useState<SerializedOperation | null>(null);
+  const [backToLegalReason, setBackToLegalReason] = useState("");
+  const [isReturningToLegal, setIsReturningToLegal] = useState(false);
+
+  const handleConfirmBackToLegal = async () => {
+    if (!backToLegalTarget) return;
+    const trimmedReason = backToLegalReason.trim();
+    if (trimmedReason.length < 3) {
+      toast.error("Please enter a short reason / note for Legal.");
+      return;
+    }
+
+    setIsReturningToLegal(true);
+    try {
+      const res = await fetch(`/api/crm/operations/${backToLegalTarget.id}/back-to-legal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: trimmedReason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to return deal to Legal.");
+        return;
+      }
+      setOperations((prev) =>
+        prev.filter((item) => item.dealId !== backToLegalTarget.dealId)
+      );
+      toast.success(
+        `Returned ${backToLegalTarget.dealNumber || backToLegalTarget.companyName} to Legal queue.`
+      );
+      setBackToLegalTarget(null);
+      setBackToLegalReason("");
+      router.refresh();
+    } catch {
+      toast.error("Network error returning deal to Legal.");
+    } finally {
+      setIsReturningToLegal(false);
+    }
+  };
 
   // Hydrate user-scoped localStorage cache only when DB still has defaults
   useEffect(() => {
@@ -975,6 +1023,24 @@ export default function OperationsView({
                 </Button>
               )}
 
+              {/* Operations HOD / Super Admin Only: Back to Legal */}
+              {canReturnToLegal && op.stage === OperationStage.OPERATION && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isPendingAction}
+                  onClick={() => {
+                    setBackToLegalTarget(op);
+                    setBackToLegalReason("");
+                  }}
+                  className="h-7 text-[11px] font-semibold text-rose-700 border-rose-300 hover:bg-rose-50 gap-1 shadow-2xs shrink-0"
+                  title="Return Parent Deal Back to Legal (Operations HOD / Super Admin)"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Back to Legal
+                </Button>
+              )}
+
               {/* View Operation Details */}
               <Button
                 variant="ghost"
@@ -1507,7 +1573,96 @@ export default function OperationsView({
             }
           }}
           canEdit={canEditOperation}
+          canReturnToLegal={canReturnToLegal}
+          onBackToLegal={() => {
+            if (viewOperation) {
+              setBackToLegalTarget(viewOperation);
+              setBackToLegalReason("");
+              setViewOperation(null);
+            }
+          }}
         />
+
+        {/* Operations HOD / Super Admin: Back to Legal Confirmation Modal */}
+        <Dialog
+          open={Boolean(backToLegalTarget)}
+          onOpenChange={(open) => {
+            if (!open && !isReturningToLegal) {
+              setBackToLegalTarget(null);
+            }
+          }}
+        >
+          <DialogContent className="max-w-md bg-white rounded-2xl">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <RotateCcw className="h-4 w-4 text-rose-600" />
+                Return Deal Back to Legal
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                This will move the parent deal back to the Legal queue (<code className="font-mono">SENT_TO_LEGAL</code>) and clear its pending operations from Internal Operations.
+              </DialogDescription>
+            </DialogHeader>
+
+            {backToLegalTarget && (
+              <div className="space-y-3 py-1">
+                <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200/80 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 font-medium">Parent Deal #</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {backToLegalTarget.dealNumber || "—"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 font-medium">Company Name</span>
+                    <span className="font-semibold text-slate-900 truncate max-w-[230px]">
+                      {backToLegalTarget.companyName}
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">
+                    Reason / Note for Legal <span className="text-rose-500">*</span>
+                  </Label>
+                  <textarea
+                    rows={3}
+                    value={backToLegalReason}
+                    onChange={(e) => setBackToLegalReason(e.target.value)}
+                    placeholder="e.g., Agreement signature missing / KYC discrepancy — please verify and re-forward"
+                    className="w-full mt-1.5 p-2.5 rounded-xl border border-slate-200 bg-[#FCFAF7] text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-300"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isReturningToLegal}
+                onClick={() => setBackToLegalTarget(null)}
+                className="text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={isReturningToLegal || backToLegalReason.trim().length < 3}
+                onClick={handleConfirmBackToLegal}
+                className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold gap-1.5"
+              >
+                {isReturningToLegal ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5" />
+                )}
+                Return Deal to Legal
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <OperationFormModal
           open={isFormOpen}

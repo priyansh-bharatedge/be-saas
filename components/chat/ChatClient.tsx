@@ -7,6 +7,7 @@ import { AuditConversationSummary } from "@/lib/actions/chat-audit";
 import { ConversationList } from "./ConversationList";
 import { ChatWindow } from "./ChatWindow";
 import { NewGroupModal } from "./NewGroupModal";
+import { AddGroupMembersModal } from "./AddGroupMembersModal";
 import { GroupInfoDrawer } from "./GroupInfoDrawer";
 import { ContactInfoDrawer, ContactInfoProfile } from "./ContactInfoDrawer";
 import { PhotoLightboxModal } from "./PhotoLightboxModal";
@@ -68,6 +69,7 @@ export function ChatClient({
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [showMobileChat, setShowMobileChat] = useState(!!urlConvId);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [addMembersModalOpen, setAddMembersModalOpen] = useState(false);
   const [infoDrawerOpen, setInfoDrawerOpen] = useState(false);
 
   // WhatsApp-Style Contact Info Drawer state
@@ -663,6 +665,7 @@ export function ChatClient({
     attachmentMimeType?: string;
     messageType?: "TEXT" | "IMAGE" | "DOCUMENT" | "FILE";
     attachments?: StagedAttachment[];
+    mentions?: { mentionAll?: boolean; userIds?: string[] };
   }) => {
     // In Oversight Mode, message sending is blocked
     if (!activeId || chatMode === "ALL_ORG_CHATS") return;
@@ -803,6 +806,7 @@ export function ChatClient({
           attachmentMimeType: payload.attachmentMimeType,
           messageType: payload.messageType,
           attachments: payload.attachments,
+          mentions: payload.mentions,
         }),
       });
 
@@ -1185,6 +1189,18 @@ export function ChatClient({
           messages={messages}
           currentUserId={currentUserId}
           onSendMessage={handleSendMessage}
+          onOpenAddMembers={() => setAddMembersModalOpen(true)}
+          canAddMembers={Boolean(
+            activeConversation?.isGroup &&
+              (isSuperAdmin ||
+                activeConversation.participants.some(
+                  (p) =>
+                    p.employeeId === currentUserId &&
+                    (p.role === "ADMIN" ||
+                      (activeConversation.sendMessagePermission === "ALL_MEMBERS" &&
+                        p.canSendMessages !== false))
+                ))
+          )}
           onOpenInfo={() => {
             if (activeConversation?.isGroup) {
               setInfoDrawerOpen(true);
@@ -1214,6 +1230,25 @@ export function ChatClient({
         onGroupCreated={handleGroupCreated}
       />
 
+      {/* Add Group Members Modal */}
+      {activeConversation && activeConversation.isGroup && (
+        <AddGroupMembersModal
+          isOpen={addMembersModalOpen}
+          onClose={() => setAddMembersModalOpen(false)}
+          conversationId={activeConversation.id}
+          conversationName={activeConversation.name}
+          existingParticipantIds={activeConversation.participants.map(
+            (p) => p.employeeId
+          )}
+          onMembersAdded={async () => {
+            await Promise.all([
+              fetchConversations(),
+              fetchMessages(activeConversation.id, true),
+            ]);
+          }}
+        />
+      )}
+
       {/* Group Info Drawer */}
       {activeConversation && activeConversation.isGroup && (
         <GroupInfoDrawer
@@ -1231,6 +1266,20 @@ export function ChatClient({
           onUpdateMemberPermission={handleUpdateMemberPermission}
           onUpdateGroupAvatar={handleUpdateGroupAvatar}
           onSelectMember={(p) => handleOpenContactInfo(p)}
+          canAddMembers={Boolean(
+            isSuperAdmin ||
+              activeConversation.participants.some(
+                (p) =>
+                  p.employeeId === currentUserId &&
+                  (p.role === "ADMIN" ||
+                    (activeConversation.sendMessagePermission === "ALL_MEMBERS" &&
+                      p.canSendMessages !== false))
+              )
+          )}
+          onOpenAddMembers={() => {
+            setInfoDrawerOpen(false);
+            setAddMembersModalOpen(true);
+          }}
           onOpenLightbox={handleOpenLightbox}
         />
       )}

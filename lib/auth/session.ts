@@ -29,6 +29,10 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
         where: { workEmail: session.user.email },
       });
 
+      if (!employee || employee.status !== "ACTIVE") {
+        return null;
+      }
+
       const fullName = employee
         ? `${employee.firstName} ${employee.lastName}`.trim()
         : session.user.name || session.user.email.split("@")[0];

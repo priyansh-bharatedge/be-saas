@@ -15,6 +15,7 @@ import {
   Trash2,
   Bell,
   BellOff,
+  UserPlus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MessageItem, ConversationSummary } from "@/lib/actions/chat";
@@ -35,8 +36,11 @@ interface ChatWindowProps {
     attachmentMimeType?: string;
     messageType?: "TEXT" | "IMAGE" | "DOCUMENT" | "FILE";
     attachments?: StagedAttachment[];
+    mentions?: { mentionAll?: boolean; userIds?: string[] };
   }) => Promise<void>;
   onOpenInfo: () => void;
+  onOpenAddMembers?: () => void;
+  canAddMembers?: boolean;
   onOpenContactInfo?: () => void;
   onOpenLightbox?: (
     photoUrl: string,
@@ -62,6 +66,8 @@ export function ChatWindow({
   currentUserId,
   onSendMessage,
   onOpenInfo,
+  onOpenAddMembers,
+  canAddMembers = false,
   onOpenContactInfo,
   onOpenLightbox,
   onBackMobile,
@@ -401,6 +407,24 @@ export function ChatWindow({
             </div>
           )}
 
+          {/* + Add Member Button (Group Header) */}
+          {conversation.isGroup &&
+            !isOversightMode &&
+            canAddMembers &&
+            onOpenAddMembers && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onOpenAddMembers}
+                className="h-8 px-2.5 rounded-xl bg-[#EBF3F6]/80 hover:bg-[#CBDDE4]/70 text-[#3D6472] text-xs font-semibold gap-1.5 transition-colors cursor-pointer"
+                title="Add members to this group"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Add Member</span>
+              </Button>
+            )}
+
           {/* Info / Drawer Button */}
           <Button
             variant="ghost"
@@ -515,6 +539,7 @@ export function ChatWindow({
                 showDateSeparator={isFirstOfDay}
                 dateLabel={isFirstOfDay ? getDateLabel(msg.createdAt) : undefined}
                 isGroup={conversation.isGroup || isOversightMode}
+                participants={conversation.participants}
                 onToggleReaction={isOversightMode ? undefined : onToggleReaction}
                 onDeleteMessage={canDeleteChat && !isOversightMode ? onDeleteMessage : undefined}
                 canDeleteMessage={canDeleteChat && !isOversightMode}
@@ -573,6 +598,10 @@ export function ChatWindow({
       ) : (
         <MessageComposer
           conversationId={conversation.id}
+          participants={conversation.participants}
+          isGroup={conversation.isGroup}
+          currentUserId={currentUserId}
+          canMentionEveryone={isCurrentUserAdmin || canAddMembers}
           onSendMessage={onSendMessage}
         />
       )}
