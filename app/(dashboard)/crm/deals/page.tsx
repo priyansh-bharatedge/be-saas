@@ -1,6 +1,8 @@
 import DepartmentHeader from "@/components/layout/DepartmentHeader";
 import PageTransition from "@/components/animations/PageTransition";
 import DealsView from "@/components/crm/DealsView";
+import { getCurrentUser } from "@/lib/auth/session";
+import { getOperationRbacFlags } from "@/lib/crm/operations-helpers";
 import {
   getDealsAction,
   getDealMasterDataAction,
@@ -20,10 +22,12 @@ export default async function CRMDealsPage({ searchParams }: PageProps) {
   const resolvedParams = await searchParams;
   const focusDealId = resolvedParams.dealId || resolvedParams.openDealId || null;
 
-  const [dealsRes, masterDataRes] = await Promise.all([
+  const [user, dealsRes, masterDataRes] = await Promise.all([
+    getCurrentUser(),
     getDealsAction(),
     getDealMasterDataAction(),
   ]);
+  const { isOperationHod } = user ? getOperationRbacFlags(user) : { isOperationHod: false };
 
   const deals = dealsRes.data?.deals || [];
   let focusedDeal = focusDealId
@@ -68,6 +72,7 @@ export default async function CRMDealsPage({ searchParams }: PageProps) {
         isAccountsUser={isAccountsUser}
         isLegalUser={isLegalUser}
         isSalesUser={isSalesUser}
+        isOperationHod={isOperationHod}
         canManageAll={canManageAll}
         currentUserId={currentUserId}
         initialViewConfig={initialViewConfig}

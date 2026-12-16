@@ -41,10 +41,10 @@ const DEAL_DETAIL_INCLUDE = {
   client: true,
   company: true,
   assignedEmployee: {
-    select: { firstName: true, lastName: true },
+    select: { firstName: true, lastName: true, branch: true },
   },
   partnerBdm: {
-    select: { firstName: true, lastName: true },
+    select: { firstName: true, lastName: true, branch: true },
   },
   services: {
     include: {
@@ -148,6 +148,15 @@ function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
     partnerBdmName: d.partnerBdm
       ? `${d.partnerBdm.firstName} ${d.partnerBdm.lastName}`.trim()
       : null,
+    branch: d.assignedEmployee?.branch || d.partnerBdm?.branch || null,
+    expectedCloseDate: d.expectedCloseDate
+      ? d.expectedCloseDate.toISOString().split("T")[0]
+      : null,
+    source: d.importRefCode
+      ? "Excel Import"
+      : d.externalRefId
+      ? "Zoho Sync"
+      : "Manual",
 
     paymentScreenshotUrl: proofUrls[0] || null,
     paymentScreenshotKey: proofUrls[0] ? d.paymentScreenshotKey : null,

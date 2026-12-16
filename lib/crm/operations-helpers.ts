@@ -13,17 +13,66 @@ export const OPERATION_FULL_INCLUDE = {
       contactPhone: true,
       contactEmail: true,
       companyName: true,
+      panNumber: true,
+      gstNumber: true,
+      state: true,
+      notes: true,
+      legalRemarks: true,
+      qualityRemarks: true,
       bookingDate: true,
       totalValue: true,
       value: true,
       paymentScreenshotUrl: true,
       paymentScreenshotUrls: true,
       createdAt: true,
+      client: {
+        select: {
+          email: true,
+          phone: true,
+          alternatePhone: true,
+          panNumber: true,
+          gstNumber: true,
+          city: true,
+          state: true,
+          company: {
+            select: {
+              companyType: true,
+              panNumber: true,
+              gstNumber: true,
+              city: true,
+              state: true,
+            },
+          },
+        },
+      },
+      company: {
+        select: {
+          companyType: true,
+          panNumber: true,
+          gstNumber: true,
+          city: true,
+          state: true,
+        },
+      },
+      assignedEmployee: {
+        select: { firstName: true, lastName: true, branch: true },
+      },
+      partnerBdm: {
+        select: { firstName: true, lastName: true, branch: true },
+      },
     },
   },
-  assignedTl: { select: { id: true, firstName: true, lastName: true } },
+  dealService: {
+    select: {
+      totalPrice: true,
+      withoutGstAmount: true,
+      gstAmount: true,
+      remarks: true,
+    },
+  },
+  assignedTl: { select: { id: true, firstName: true, lastName: true, branch: true } },
   assignedTm: {
-    select: { id: true, firstName: true, lastName: true, reportingManagerId: true },
+    select: { id: true, firstName: true, lastName: true, reportingManagerId: true, branch: true },
   },
   caCs1: { select: { id: true, firstName: true, lastName: true } },
   caCs2: { select: { id: true, firstName: true, lastName: true } },
@@ -171,6 +220,30 @@ export function serializeOperationRecord(r: OperationWithRelations): SerializedO
   const dealVal = r.deal.totalValue
     ? Number(r.deal.totalValue)
     : Number(r.deal.value || 0);
+  const wf = (r.workflowData as Record<string, any>) || {};
+  const companyRel = r.deal.company || r.deal.client?.company || null;
+  const primaryBdmName = r.deal.assignedEmployee
+    ? `${r.deal.assignedEmployee.firstName} ${r.deal.assignedEmployee.lastName}`.trim()
+    : null;
+  const partnerBdmName = r.deal.partnerBdm
+    ? `${r.deal.partnerBdm.firstName} ${r.deal.partnerBdm.lastName}`.trim()
+    : null;
+  const branch =
+    r.assignedTm?.branch ||
+    r.assignedTl?.branch ||
+    r.deal.assignedEmployee?.branch ||
+    r.deal.partnerBdm?.branch ||
+    null;
+  const remarksCombined = [
+    r.qualityFeedback,
+    r.dealService?.remarks,
+    r.deal.legalRemarks,
+    r.deal.notes,
+    wf.remarks,
+    wf.notes,
+  ]
+    .filter(Boolean)
+    .join(" | ") || null;
 
   return {
     id: r.id,
@@ -179,14 +252,24 @@ export function serializeOperationRecord(r: OperationWithRelations): SerializedO
     dealNumber: r.deal.dealNumber || "DL-0000",
     dealTitle: r.deal.title,
     clientName: r.deal.contactName || "Client",
-    clientPhone: r.deal.contactPhone || "",
-    clientEmail: r.deal.contactEmail || null,
+    clientPhone: r.deal.contactPhone || r.deal.client?.phone || "",
+    clientEmail: r.deal.contactEmail || r.deal.client?.email || null,
+    alternatePhone: r.deal.client?.alternatePhone || null,
     companyName: r.deal.companyName,
-    companyType: (r.workflowData as any)?.companyType || null,
+    companyType: wf.companyType || companyRel?.companyType || null,
+    panNumber: r.deal.panNumber || r.deal.client?.panNumber || companyRel?.panNumber || null,
+    gstNumber: r.deal.gstNumber || r.deal.client?.gstNumber || companyRel?.gstNumber || null,
+    city: r.deal.client?.city || companyRel?.city || null,
+    state: r.deal.state || r.deal.client?.state || companyRel?.state || null,
     bookingDate: r.deal.bookingDate
       ? r.deal.bookingDate.toISOString().split("T")[0]
       : r.deal.createdAt.toISOString().split("T")[0],
     dealValue: dealVal,
+    serviceAmount: r.dealService?.totalPrice !== undefined ? Number(r.dealService.totalPrice) : null,
+    primaryBdmName,
+    partnerBdmName,
+    branch,
+    remarks: remarksCombined,
     dealPaymentScreenshotUrls: normalizePaymentScreenshots(
       r.deal.paymentScreenshotUrls,
       r.deal.paymentScreenshotUrl

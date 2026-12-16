@@ -118,10 +118,15 @@ export interface SerializedPaymentRecord {
   clientName: string;
   clientPhone: string;
   clientEmail: string | null;
+  companyName?: string | null;
+  panNumber?: string | null;
+  gstNumber?: string | null;
   dealId: string | null;
   dealNumber?: string | null;
   dealTitle?: string | null;
   amount: number;
+  baseAmount?: number;
+  gstAmount?: number;
   bankType: SalaryEntity;
   paymentType: PaymentType;
   status: PaymentVerificationStatus;
@@ -142,6 +147,8 @@ export interface SerializedPaymentRecord {
   verifiedAt: string | null;
   recordedById: string | null;
   recordedByName?: string | null;
+  partnerBdmName?: string | null;
+  branch?: string | null;
   createdAt: string;
   updatedAt: string;
 }

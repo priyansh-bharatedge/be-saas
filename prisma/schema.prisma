@@ -2252,5 +2252,21 @@ model PermissionAuditLog {
   @@map("permission_audit_logs")
 }
 
+model SavedModuleFilter {
+  id         String   @id @default(uuid())
+  userId     String
+  module     String   // "PAYMENTS" | "DEALS" | "OPERATIONS"
+  name       String
+  logic      String   @default("AND") // "AND" | "OR"
+  conditions Json
+  isPinned   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId, module])
+  @@map("saved_module_filters")
+}
+
+
 
 

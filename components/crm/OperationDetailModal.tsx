@@ -40,7 +40,6 @@ import {
   Copy,
   Check,
   KeyRound,
-  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import PaymentProofGallery from "@/components/crm/PaymentProofGallery";
@@ -57,8 +56,6 @@ interface OperationDetailModalProps {
   onOpenChange: (open: boolean) => void;
   onEdit?: () => void;
   canEdit?: boolean;
-  canReturnToLegal?: boolean;
-  onBackToLegal?: () => void;
 }
 
 export default function OperationDetailModal({
@@ -67,8 +64,6 @@ export default function OperationDetailModal({
   onOpenChange,
   onEdit,
   canEdit = true,
-  canReturnToLegal = false,
-  onBackToLegal,
 }: OperationDetailModalProps) {
   const [showPortalPassword, setShowPortalPassword] = useState(false);
   const [showAppPassword, setShowAppPassword] = useState(false);
@@ -930,20 +925,7 @@ export default function OperationDetailModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-4 border-t border-slate-100 mt-4">
-          <div>
-            {canReturnToLegal && operation.stage === "OPERATION" && onBackToLegal && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onBackToLegal}
-                className="text-xs font-semibold text-rose-700 border-rose-300 hover:bg-rose-50 gap-1.5"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Back to Legal
-              </Button>
-            )}
-          </div>
+        <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100 mt-4">
           <Button
             type="button"
             variant="outline"

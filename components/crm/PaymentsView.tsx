@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
+import { DynamicFilterBuilder } from "@/components/crm/DynamicFilterBuilder";
+import {
+  FilterCondition,
+  FilterFieldDef,
+  FilterLogic,
+  evaluateDynamicFilters,
+} from "@/lib/crm/dynamic-filter";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -92,6 +99,9 @@ export default function PaymentsView({
   }, [masterData]);
   const [search, setSearch] = useState("");
   const [bankFilter, setBankFilter] = useState<string>("ALL");
+  const [dynLogic, setDynLogic] = useState<FilterLogic>("AND");
+  const [dynConditions, setDynConditions] = useState<FilterCondition[]>([]);
+  const [activeSavedFilterId, setActiveSavedFilterId] = useState<string | null>(null);
 
   // Modal States
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -153,8 +163,121 @@ export default function PaymentsView({
     .filter((p) => p.bankType === SalaryEntity.BSAPL && p.status === PaymentVerificationStatus.VERIFIED)
     .reduce((acc, p) => acc + p.amount, 0);
 
-  // Filtered List based on Tab, Bank Type, and Search
-  const filteredPayments = payments.filter((p) => {
+  const paymentFilterFields = useMemo<FilterFieldDef<SerializedPaymentRecord>[]>(
+    () => [
+      // Core & Verification
+      { key: "receiptNumber", label: "Receipt #", type: "text", group: "Core & Verification", accessor: (p) => p.receiptNumber },
+      { key: "dealNumber", label: "Deal #", type: "text", group: "Core & Verification", accessor: (p) => p.dealNumber || "" },
+      {
+        key: "paymentType",
+        label: "Payment Type",
+        type: "select",
+        group: "Core & Verification",
+        options: [
+          { label: "First Payment", value: PaymentType.FIRST_PAYMENT },
+          { label: "Remaining Payment", value: PaymentType.REMAINING_PAYMENT },
+        ],
+        accessor: (p) => p.paymentType,
+      },
+      { key: "paymentMode", label: "Payment Mode", type: "select", group: "Core & Verification", accessor: (p) => p.paymentMode },
+      {
+        key: "bankType",
+        label: "Bank Entity",
+        type: "select",
+        group: "Core & Verification",
+        options: [
+          { label: "BSPL", value: SalaryEntity.BSPL },
+          { label: "BSAPL", value: SalaryEntity.BSAPL },
+        ],
+        accessor: (p) => p.bankType,
+      },
+      {
+        key: "transactionRef",
+        label: "UTR / Transaction Reference #",
+        type: "text",
+        group: "Core & Verification",
+        accessor: (p) => p.transactionRef || "",
+      },
+      {
+        key: "status",
+        label: "Verification Status",
+        type: "select",
+        group: "Core & Verification",
+        options: [
+          { label: "Pending Accounts", value: PaymentVerificationStatus.UNVERIFIED },
+          { label: "Verified", value: PaymentVerificationStatus.VERIFIED },
+          { label: "Rejected", value: PaymentVerificationStatus.REJECTED },
+        ],
+        accessor: (p) => p.status,
+      },
+      {
+        key: "hasProof",
+        label: "Has Payment Proof",
+        type: "select",
+        group: "Core & Verification",
+        options: [
+          { label: "Yes", value: "Yes" },
+          { label: "No", value: "No" },
+        ],
+        accessor: (p) =>
+          normalizePaymentScreenshots(p.screenshotUrls, p.screenshotUrl).length > 0
+            ? "Yes"
+            : "No",
+      },
+      { key: "remarks", label: "Remarks / Notes", type: "text", group: "Core & Verification", accessor: (p) => p.remarks || "" },
+
+      // Client & Company Details
+      { key: "clientName", label: "Client Name", type: "text", group: "Client & Company Details", accessor: (p) => p.clientName },
+      { key: "companyName", label: "Company Name", type: "text", group: "Client & Company Details", accessor: (p) => p.companyName || "" },
+      { key: "clientEmail", label: "Email", type: "text", group: "Client & Company Details", accessor: (p) => p.clientEmail || "" },
+      {
+        key: "clientPhone",
+        label: "Phone / Mobile Number",
+        type: "text",
+        group: "Client & Company Details",
+        normalizePhone: true,
+        accessor: (p) => p.clientPhone,
+      },
+      { key: "panNumber", label: "PAN Number", type: "text", group: "Client & Company Details", accessor: (p) => p.panNumber || "" },
+      { key: "gstNumber", label: "GST Number", type: "text", group: "Client & Company Details", accessor: (p) => p.gstNumber || "" },
+
+      // Staff & Dates
+      {
+        key: "recordedByName",
+        label: "Staff / Primary BDM",
+        type: "select",
+        group: "Staff & Dates",
+        accessor: (p) => p.recordedByName || "",
+      },
+      {
+        key: "partnerBdmName",
+        label: "Partner BDM",
+        type: "select",
+        group: "Staff & Dates",
+        accessor: (p) => p.partnerBdmName || "",
+      },
+      { key: "branch", label: "Branch", type: "select", group: "Staff & Dates", accessor: (p) => p.branch || "" },
+      {
+        key: "verifiedByName",
+        label: "Verified By",
+        type: "select",
+        group: "Staff & Dates",
+        accessor: (p) => p.verifiedByName || "",
+      },
+      { key: "paymentDate", label: "Payment Date", type: "date", group: "Staff & Dates", accessor: (p) => p.paymentDate },
+      { key: "verifiedAt", label: "Verified Date", type: "date", group: "Staff & Dates", accessor: (p) => p.verifiedAt },
+      { key: "createdAt", label: "Created Date", type: "date", group: "Staff & Dates", accessor: (p) => p.createdAt },
+
+      // Financials
+      { key: "amount", label: "Amount (₹)", type: "number", group: "Financials", accessor: (p) => p.amount },
+      { key: "gstAmount", label: "GST Portion (₹)", type: "number", group: "Financials", accessor: (p) => p.gstAmount ?? 0 },
+      { key: "baseAmount", label: "Base Amount (Excl. GST)", type: "number", group: "Financials", accessor: (p) => p.baseAmount ?? p.amount },
+    ],
+    []
+  );
+
+  // Filtered List based on Tab, Bank Type, Search, and Dynamic Filter Builder
+  const baseFilteredPayments = payments.filter((p) => {
     // Tab filter
     if (activeTab === "VERIFIED" && p.status !== PaymentVerificationStatus.VERIFIED) return false;
     if (activeTab === "PENDING" && p.status !== PaymentVerificationStatus.UNVERIFIED) return false;
@@ -176,6 +299,17 @@ export default function PaymentsView({
 
     return true;
   });
+
+  const filteredPayments = useMemo(
+    () =>
+      evaluateDynamicFilters(
+        baseFilteredPayments,
+        paymentFilterFields,
+        dynLogic,
+        dynConditions
+      ),
+    [baseFilteredPayments, paymentFilterFields, dynLogic, dynConditions]
+  );
 
   // Handle Form Submit via /api/crm/payments (POST)
   const handleCreatePayment = async (data: PaymentRecordFormData) => {
@@ -579,6 +713,21 @@ export default function PaymentsView({
           )}
         </div>
       </div>
+
+      {/* Zoho-Style Dynamic Filter Builder & Private Saved Filters */}
+      <DynamicFilterBuilder
+        module="PAYMENTS"
+        fields={paymentFilterFields}
+        rows={payments}
+        logic={dynLogic}
+        conditions={dynConditions}
+        activeSavedFilterId={activeSavedFilterId}
+        onApply={(nextLogic, nextConds, nextSavedId) => {
+          setDynLogic(nextLogic);
+          setDynConditions(nextConds);
+          setActiveSavedFilterId(nextSavedId ?? null);
+        }}
+      />
 
       {/* 4. PAYMENTS DATA TABLE */}
       <div className="rounded-2xl border border-slate-200/80 bg-white/70 backdrop-blur-md shadow-xs overflow-x-clip">

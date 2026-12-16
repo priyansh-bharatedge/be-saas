@@ -32,6 +32,7 @@ import {
   Users,
   X,
   Loader2,
+  RotateCcw,
 } from "lucide-react";
 import { SerializedDeal } from "@/lib/validations/deal";
 import { normalizePaymentScreenshots } from "@/lib/validations/payment";
@@ -50,6 +51,8 @@ interface DealDetailModalProps {
   canVerifyAndSendToLegal?: boolean;
   isVerifyAndSendPending?: boolean;
   onVerifyAndSendToLegal?: (dealId: string) => void;
+  canReturnToLegal?: boolean;
+  onBackToLegal?: () => void;
 }
 
 export default function DealDetailModal({
@@ -63,6 +66,8 @@ export default function DealDetailModal({
   canVerifyAndSendToLegal = false,
   isVerifyAndSendPending = false,
   onVerifyAndSendToLegal,
+  canReturnToLegal = false,
+  onBackToLegal,
 }: DealDetailModalProps) {
   if (!deal) return null;
 
@@ -379,9 +384,19 @@ export default function DealDetailModal({
                     </div>
                   )}
                   {deal.legalRemarks && (
-                    <div>
-                      <span className="text-slate-400 text-[11px]">Legal Remarks:</span>
-                      <p className="text-slate-700 bg-white/60 rounded-md p-2 mt-0.5 border border-indigo-100/60">
+                    <div className={deal.legalRemarks.includes("[Returned to Legal") ? "md:col-span-2" : ""}>
+                      <span className="text-slate-400 text-[11px]">
+                        {deal.legalRemarks.includes("[Returned to Legal")
+                          ? "Legal & Operations Return Remarks:"
+                          : "Legal Remarks:"}
+                      </span>
+                      <p
+                        className={`rounded-md p-2.5 mt-0.5 border whitespace-pre-wrap ${
+                          deal.legalRemarks.includes("[Returned to Legal")
+                            ? "bg-rose-50/70 text-rose-900 border-rose-200 font-medium"
+                            : "bg-white/60 text-slate-700 border-indigo-100/60"
+                        }`}
+                      >
                         {deal.legalRemarks}
                       </p>
                     </div>
@@ -593,6 +608,17 @@ export default function DealDetailModal({
               <CheckCircle2 className="h-3.5 w-3.5 text-sky-600" />
               Verified & Sent to Legal
             </Badge>
+          )}
+          {canReturnToLegal && deal.accountsStatus === "SENT_TO_OPERATION" && onBackToLegal && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onBackToLegal}
+              className="h-8 px-3 text-xs font-semibold text-rose-700 border-rose-300 hover:bg-rose-50 gap-1.5"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Back to Legal
+            </Button>
           )}
           <Button
             type="button"

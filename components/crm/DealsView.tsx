@@ -2,6 +2,13 @@
 
 import { useState, useTransition, useEffect, useRef, useMemo } from "react";
 import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
+import { DynamicFilterBuilder } from "@/components/crm/DynamicFilterBuilder";
+import {
+  FilterCondition,
+  FilterFieldDef,
+  FilterLogic,
+  evaluateDynamicFilters,
+} from "@/lib/crm/dynamic-filter";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   Briefcase,
@@ -39,6 +46,14 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
@@ -91,6 +106,7 @@ interface DealsViewProps {
   isAccountsUser: boolean;
   isLegalUser: boolean;
   isSalesUser?: boolean;
+  isOperationHod?: boolean;
   canManageAll: boolean;
   currentUserId?: string;
   initialViewConfig?: DealsViewConfig | null;
@@ -104,6 +120,7 @@ export default function DealsView({
   isAccountsUser,
   isLegalUser,
   isSalesUser = false,
+  isOperationHod = false,
   canManageAll,
   currentUserId = "default",
   initialViewConfig = null,
@@ -123,11 +140,67 @@ export default function DealsView({
   const [dateFrom, setDateFrom] = useState<string>("");
   const [dateTo, setDateTo] = useState<string>("");
   const [bookingSortOrder, setBookingSortOrder] = useState<"desc" | "asc" | null>(null);
+  const [dynLogic, setDynLogic] = useState<FilterLogic>("AND");
+  const [dynConditions, setDynConditions] = useState<FilterCondition[]>([]);
+  const [activeSavedFilterId, setActiveSavedFilterId] = useState<string | null>(null);
 
   // Modal states
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [selectedDeal, setSelectedDeal] = useState<SerializedDeal | null>(null);
   const isSuperAdmin = useIsSuperAdmin();
+  const canReturnDealToLegal = isOperationHod || isSuperAdmin;
+  const [backToLegalTarget, setBackToLegalTarget] = useState<SerializedDeal | null>(null);
+  const [backToLegalReason, setBackToLegalReason] = useState("");
+  const [isReturningToLegal, setIsReturningToLegal] = useState(false);
+
+  const handleConfirmBackToLegal = async () => {
+    if (!backToLegalTarget) return;
+    const trimmedReason = backToLegalReason.trim();
+    if (trimmedReason.length < 3) {
+      toast.error("Please enter a return reason for Legal.");
+      return;
+    }
+
+    setIsReturningToLegal(true);
+    try {
+      const res = await fetch(`/api/crm/deals/${backToLegalTarget.id}/back-to-legal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: trimmedReason }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to return deal to Legal.");
+        return;
+      }
+
+      setDeals((prev) =>
+        prev.map((item) =>
+          item.id === backToLegalTarget.id
+            ? {
+                ...item,
+                accountsStatus: "SENT_TO_LEGAL",
+                internalLegalStatus: LegalStatus.PENDING,
+                isQualityPassed: false,
+                legalRemarks: json.deal?.legalRemarks ?? item.legalRemarks,
+                internalOperations: [],
+                operationsCount: 0,
+              }
+            : item
+        )
+      );
+      toast.success(
+        `Returned ${backToLegalTarget.dealNumber || backToLegalTarget.companyName} to Legal queue.`
+      );
+      setBackToLegalTarget(null);
+      setBackToLegalReason("");
+      router.refresh();
+    } catch {
+      toast.error("Network error returning deal to Legal.");
+    } finally {
+      setIsReturningToLegal(false);
+    }
+  };
   const { can } = usePermissions();
   const canCreateDeal = can("CRM", "deals", "canCreate");
   const canEditDeal = can("CRM", "deals", "canEdit");
@@ -383,8 +456,132 @@ export default function DealsView({
     setDateTo("");
   };
 
+  const dealFilterFields = useMemo<FilterFieldDef<SerializedDeal>[]>(
+    () => [
+      // Core & Pipeline
+      { key: "dealNumber", label: "Deal Number", type: "text", group: "Core & Pipeline", accessor: (d) => d.dealNumber || "" },
+      { key: "title", label: "Deal Title", type: "text", group: "Core & Pipeline", accessor: (d) => d.title },
+      { key: "stage", label: "Stage", type: "select", group: "Core & Pipeline", accessor: (d) => d.stage },
+      {
+        key: "accountsStatus",
+        label: "Accounts Status",
+        type: "select",
+        group: "Core & Pipeline",
+        options: [
+          { label: "Draft", value: "DRAFT" },
+          { label: "Pending Accounts", value: "PENDING_ACCOUNTS" },
+          { label: "Handed to Legal", value: "SENT_TO_LEGAL" },
+          { label: "In Operations", value: "SENT_TO_OPERATION" },
+          { label: "Quality Audit", value: "QUALITY" },
+        ],
+        accessor: (d) => d.accountsStatus || "",
+      },
+      {
+        key: "internalLegalStatus",
+        label: "Legal Status",
+        type: "select",
+        group: "Core & Pipeline",
+        accessor: (d) => d.internalLegalStatus || "",
+      },
+      { key: "source", label: "Source / Lead Source", type: "select", group: "Core & Pipeline", accessor: (d) => d.source || "" },
+      { key: "quotationNumber", label: "Quotation #", type: "text", group: "Core & Pipeline", accessor: (d) => d.quotationNumber || "" },
+      {
+        key: "notes",
+        label: "Remarks / Notes",
+        type: "text",
+        group: "Core & Pipeline",
+        accessor: (d) => [d.notes, d.legalRemarks, d.qualityRemarks].filter(Boolean).join(" | "),
+      },
+
+      // Client & Company Details
+      { key: "clientName", label: "Client Name", type: "text", group: "Client & Company Details", accessor: (d) => d.clientName },
+      { key: "companyName", label: "Company Name", type: "text", group: "Client & Company Details", accessor: (d) => d.companyName },
+      { key: "clientEmail", label: "Email", type: "text", group: "Client & Company Details", accessor: (d) => d.clientEmail || "" },
+      {
+        key: "clientPhone",
+        label: "Phone / Mobile Number",
+        type: "text",
+        group: "Client & Company Details",
+        normalizePhone: true,
+        accessor: (d) => d.clientPhone || "",
+      },
+      {
+        key: "clientAlternatePhone",
+        label: "Alternate Phone",
+        type: "text",
+        group: "Client & Company Details",
+        normalizePhone: true,
+        accessor: (d) => d.clientAlternatePhone || "",
+      },
+      { key: "companyType", label: "Company Type", type: "select", group: "Client & Company Details", accessor: (d) => d.companyType || "" },
+      { key: "panNumber", label: "PAN Number", type: "text", group: "Client & Company Details", accessor: (d) => d.panNumber || "" },
+      { key: "gstNumber", label: "GST Number", type: "text", group: "Client & Company Details", accessor: (d) => d.gstNumber || "" },
+      {
+        key: "cinLlpin",
+        label: "CIN / LLPIN",
+        type: "text",
+        group: "Client & Company Details",
+        accessor: (d) => (d as any).cinNumber || (d as any).llpin || "",
+      },
+      {
+        key: "addressCityState",
+        label: "Address / City / State",
+        type: "text",
+        group: "Client & Company Details",
+        accessor: (d) =>
+          [d.clientAddress, d.companyAddress, d.clientCity, d.clientState, d.state]
+            .filter(Boolean)
+            .join(", "),
+      },
+
+      // Team & Services
+      { key: "assignedEmployeeName", label: "Primary BDM", type: "select", group: "Team & Services", accessor: (d) => d.assignedEmployeeName || "" },
+      { key: "partnerBdmName", label: "Partner BDM", type: "select", group: "Team & Services", accessor: (d) => d.partnerBdmName || "" },
+      { key: "branch", label: "Branch", type: "select", group: "Team & Services", accessor: (d) => d.branch || "" },
+      { key: "teamType", label: "Team Type", type: "select", group: "Team & Services", accessor: (d) => d.teamType || "" },
+      {
+        key: "services",
+        label: "Services",
+        type: "select",
+        group: "Team & Services",
+        accessor: (d) => d.services?.map((s) => s.serviceName) || [],
+      },
+      {
+        key: "opFilesCount",
+        label: "Op Files Count",
+        type: "number",
+        group: "Team & Services",
+        accessor: (d) => d.internalOperations?.length ?? 0,
+      },
+
+      // Financials & Dates
+      { key: "totalValue", label: "Total Deal Value (₹)", type: "number", group: "Financials & Dates", accessor: (d) => d.totalValue },
+      { key: "subTotal", label: "Subtotal (Excl. GST)", type: "number", group: "Financials & Dates", accessor: (d) => d.subTotal },
+      { key: "gstAmount", label: "GST Amount (₹)", type: "number", group: "Financials & Dates", accessor: (d) => d.gstAmount },
+      { key: "amountReceived", label: "Amount Received (₹)", type: "number", group: "Financials & Dates", accessor: (d) => d.amountReceived },
+      { key: "amountPending", label: "Pending Receivable (₹)", type: "number", group: "Financials & Dates", accessor: (d) => d.amountPending },
+      {
+        key: "bookingDate",
+        label: "Booking Date",
+        type: "date",
+        group: "Financials & Dates",
+        accessor: (d) => d.bookingDate || d.createdAt,
+      },
+      {
+        key: "expectedCloseDate",
+        label: "Expected Close Date",
+        type: "date",
+        group: "Financials & Dates",
+        accessor: (d) => d.expectedCloseDate,
+      },
+      { key: "createdAt", label: "Created Date", type: "date", group: "Financials & Dates", accessor: (d) => d.createdAt },
+      { key: "updatedAt", label: "Last Updated Date", type: "date", group: "Financials & Dates", accessor: (d) => d.updatedAt },
+    ],
+    []
+  );
+
   // Filtered List
-  const filteredDeals = deals.filter((d) => {
+  const baseFilteredDeals = deals.filter((d) => {
     // 1. Legal 3-Tab Filtering Mode
     if (activeTab === "LEGAL_ALL") {
       const isLegal =
@@ -463,6 +660,17 @@ export default function DealsView({
 
     return true;
   });
+
+  const filteredDeals = useMemo(
+    () =>
+      evaluateDynamicFilters(
+        baseFilteredDeals,
+        dealFilterFields,
+        dynLogic,
+        dynConditions
+      ),
+    [baseFilteredDeals, dealFilterFields, dynLogic, dynConditions]
+  );
 
   const sortedDeals = bookingSortOrder
     ? [...filteredDeals].sort((a, b) => {
@@ -1264,6 +1472,22 @@ export default function DealsView({
                 )}
               </div>
             </div>
+
+            <div className="pt-2 border-t border-slate-100">
+              <DynamicFilterBuilder
+                module="DEALS"
+                fields={dealFilterFields}
+                rows={deals}
+                logic={dynLogic}
+                conditions={dynConditions}
+                activeSavedFilterId={activeSavedFilterId}
+                onApply={(nextLogic, nextConds, nextSavedId) => {
+                  setDynLogic(nextLogic);
+                  setDynConditions(nextConds);
+                  setActiveSavedFilterId(nextSavedId ?? null);
+                }}
+              />
+            </div>
           </div>
 
           {/* 4. DEALS DATA TABLE */}
@@ -1480,6 +1704,18 @@ export default function DealsView({
                                     </Badge>
                                   </div>
                                 )}
+                                {d.accountsStatus === "SENT_TO_LEGAL" &&
+                                  d.legalRemarks?.includes("[Returned to Legal") && (
+                                    <div className="mt-1">
+                                      <Badge
+                                        variant="outline"
+                                        title={d.legalRemarks}
+                                        className="text-[10px] bg-rose-50 text-rose-700 border-rose-200 font-semibold"
+                                      >
+                                        Returned from Ops
+                                      </Badge>
+                                    </div>
+                                  )}
                               </td>
                             );
                           case "exclGstAmount":
@@ -1654,6 +1890,24 @@ export default function DealsView({
                                     </Button>
                                   )}
 
+                                  {/* Operations HOD / Super Admin: Back to Legal Button */}
+                                  {canReturnDealToLegal && d.accountsStatus === "SENT_TO_OPERATION" && (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={actionPendingId === d.id}
+                                      onClick={() => {
+                                        setBackToLegalTarget(d);
+                                        setBackToLegalReason("");
+                                      }}
+                                      className="h-7 text-[11px] font-semibold text-rose-700 border-rose-300 hover:bg-rose-50 gap-1 shadow-2xs whitespace-nowrap"
+                                      title="Return Deal from Operations back to Handed to Legal"
+                                    >
+                                      <RotateCcw className="h-3 w-3" />
+                                      Back to Legal
+                                    </Button>
+                                  )}
+
                                   {/* View Deal Details */}
                                   <Button
                                     variant="ghost"
@@ -1754,7 +2008,105 @@ export default function DealsView({
           }
           isVerifyAndSendPending={Boolean(viewDeal && actionPendingId === viewDeal.id)}
           onVerifyAndSendToLegal={handleVerifyAndSendToLegal}
+          canReturnToLegal={canReturnDealToLegal}
+          onBackToLegal={() => {
+            if (viewDeal) {
+              setBackToLegalTarget(viewDeal);
+              setBackToLegalReason("");
+              setViewDeal(null);
+            }
+          }}
         />
+
+        {/* Operations HOD / Super Admin: Back to Legal Confirmation Modal */}
+        <Dialog
+          open={Boolean(backToLegalTarget)}
+          onOpenChange={(open) => {
+            if (!open && !isReturningToLegal) {
+              setBackToLegalTarget(null);
+            }
+          }}
+        >
+          <DialogContent className="max-w-md bg-white rounded-2xl">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <RotateCcw className="h-4 w-4 text-rose-600" />
+                Return Deal Back to Legal
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Return this commercial deal from In Operations back to the Handed to Legal queue.
+              </DialogDescription>
+            </DialogHeader>
+
+            {backToLegalTarget && (
+              <div className="space-y-3 py-1">
+                <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200/80 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 font-medium">Deal Number</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {backToLegalTarget.dealNumber || "—"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500 font-medium">Client / Company</span>
+                    <span className="font-semibold text-slate-900 truncate max-w-[230px]">
+                      {backToLegalTarget.companyName || backToLegalTarget.clientName}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 text-[11px] text-amber-900 font-medium">
+                  This will remove its{" "}
+                  <span className="font-bold">
+                    {backToLegalTarget.internalOperations?.length ?? 0}
+                  </span>{" "}
+                  active operation file(s) from Internal Operations and move the deal back to{" "}
+                  <span className="font-semibold">Handed to Legal</span>.
+                </div>
+
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">
+                    Return Reason / Remark for Legal <span className="text-rose-500">*</span>
+                  </Label>
+                  <textarea
+                    rows={3}
+                    value={backToLegalReason}
+                    onChange={(e) => setBackToLegalReason(e.target.value)}
+                    placeholder="e.g., Agreement signature missing / KYC discrepancy — please verify and re-forward"
+                    className="w-full mt-1.5 p-2.5 rounded-xl border border-slate-200 bg-[#FCFAF7] text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-300"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isReturningToLegal}
+                onClick={() => setBackToLegalTarget(null)}
+                className="text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={isReturningToLegal || backToLegalReason.trim().length < 3}
+                onClick={handleConfirmBackToLegal}
+                className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold gap-1.5"
+              >
+                {isReturningToLegal ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5" />
+                )}
+                Return Deal to Legal
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
           <OperationDetailModal
             open={Boolean(inspectOperation)}

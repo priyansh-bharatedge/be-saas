@@ -343,6 +343,9 @@ export interface SerializedDeal {
   assignedEmployeeName?: string | null;
   partnerBdmId: string | null;
   partnerBdmName?: string | null;
+  branch?: string | null;
+  expectedCloseDate?: string | null;
+  source?: string | null;
 
   paymentScreenshotUrl: string | null;
   paymentScreenshotKey: string | null;

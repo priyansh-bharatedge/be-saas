@@ -85,9 +85,27 @@ function serializePaymentRecord(r: {
   id: string;
   receiptNumber: string;
   clientId: string;
-  client: { name: string; phone: string; email: string | null };
+  client: {
+    name: string;
+    phone: string;
+    email: string | null;
+    companyName?: string | null;
+    panNumber?: string | null;
+    gstNumber?: string | null;
+    company?: { name?: string | null; panNumber?: string | null; gstNumber?: string | null } | null;
+    assignedEmployee?: { branch?: string | null } | null;
+  };
   dealId: string | null;
-  deal?: { dealNumber: string | null; title: string } | null;
+  deal?: {
+    dealNumber: string | null;
+    title: string;
+    companyName?: string | null;
+    panNumber?: string | null;
+    gstNumber?: string | null;
+    gstRate?: number | null;
+    assignedEmployee?: { branch?: string | null } | null;
+    partnerBdm?: { firstName: string; lastName: string; branch?: string | null } | null;
+  } | null;
   amount: Prisma.Decimal | number;
   bankType: SalaryEntity;
   paymentType: PaymentType;
@@ -108,11 +126,15 @@ function serializePaymentRecord(r: {
   verifiedBy?: { firstName: string; lastName: string } | null;
   verifiedAt: Date | null;
   recordedById: string | null;
-  recordedBy?: { firstName: string; lastName: string } | null;
+  recordedBy?: { firstName: string; lastName: string; branch?: string | null } | null;
   createdAt: Date;
   updatedAt: Date;
 }): SerializedPaymentRecord {
   const screenshots = normalizePaymentScreenshots(r.screenshotUrls, r.screenshotUrl);
+  const amt = Number(r.amount);
+  const gstRate = r.deal?.gstRate ?? 18;
+  const baseAmount = Number((amt / (1 + gstRate / 100)).toFixed(2));
+  const gstAmount = Number((amt - baseAmount).toFixed(2));
   return {
     id: r.id,
     receiptNumber: r.receiptNumber,
@@ -120,10 +142,15 @@ function serializePaymentRecord(r: {
     clientName: r.client.name,
     clientPhone: r.client.phone,
     clientEmail: r.client.email,
+    companyName: r.deal?.companyName || r.client.companyName || r.client.company?.name || null,
+    panNumber: r.deal?.panNumber || r.client.panNumber || r.client.company?.panNumber || null,
+    gstNumber: r.deal?.gstNumber || r.client.gstNumber || r.client.company?.gstNumber || null,
     dealId: r.dealId,
     dealNumber: r.deal?.dealNumber || null,
     dealTitle: r.deal?.title || null,
-    amount: Number(r.amount),
+    amount: amt,
+    baseAmount,
+    gstAmount,
     bankType: r.bankType,
     paymentType: r.paymentType,
     status: r.status,
@@ -148,6 +175,14 @@ function serializePaymentRecord(r: {
     recordedByName: r.recordedBy
       ? `${r.recordedBy.firstName} ${r.recordedBy.lastName}`.trim()
       : null,
+    partnerBdmName: r.deal?.partnerBdm
+      ? `${r.deal.partnerBdm.firstName} ${r.deal.partnerBdm.lastName}`.trim()
+      : null,
+    branch:
+      r.recordedBy?.branch ||
+      r.deal?.assignedEmployee?.branch ||
+      r.client.assignedEmployee?.branch ||
+      null,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
@@ -234,6 +269,19 @@ export async function getPaymentRecordsAction(params: {
             name: true,
             phone: true,
             email: true,
+            companyName: true,
+            panNumber: true,
+            gstNumber: true,
+            company: {
+              select: {
+                name: true,
+                panNumber: true,
+                gstNumber: true,
+              },
+            },
+            assignedEmployee: {
+              select: { branch: true },
+            },
           },
         },
         deal: {
@@ -241,12 +289,23 @@ export async function getPaymentRecordsAction(params: {
             id: true,
             dealNumber: true,
             title: true,
+            companyName: true,
+            panNumber: true,
+            gstNumber: true,
+            gstRate: true,
+            assignedEmployee: {
+              select: { branch: true },
+            },
+            partnerBdm: {
+              select: { firstName: true, lastName: true, branch: true },
+            },
           },
         },
         recordedBy: {
           select: {
             firstName: true,
             lastName: true,
+            branch: true,
           },
         },
         verifiedBy: {

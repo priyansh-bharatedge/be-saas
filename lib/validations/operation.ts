@@ -233,10 +233,20 @@ export interface SerializedOperation {
   clientName: string;
   clientPhone: string;
   clientEmail?: string | null;
+  alternatePhone?: string | null;
   companyName: string;
   companyType?: string | null;
+  panNumber?: string | null;
+  gstNumber?: string | null;
+  city?: string | null;
+  state?: string | null;
   bookingDate: string;
   dealValue?: number;
+  serviceAmount?: number | null;
+  primaryBdmName?: string | null;
+  partnerBdmName?: string | null;
+  branch?: string | null;
+  remarks?: string | null;
   dealPaymentScreenshotUrls?: string[];
 
   dealServiceId: string | null;
