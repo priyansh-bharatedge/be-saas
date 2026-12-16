@@ -43,7 +43,7 @@ import { cn } from "@/lib/utils";
 import { AuthUser } from "@/lib/auth/session";
 import { logoutAction } from "@/lib/auth/actions";
 import { unsubscribeDesktopPush } from "@/lib/chat/notification-client";
-import { UserProfilePhotoModal } from "@/components/profile/UserProfilePhotoModal";
+import MyProfileModal from "@/components/hrms/MyProfileModal";
 import { usePermissions } from "@/hooks/usePermissions";
 import type { PermissionProduct } from "@/lib/auth/permission-defaults";
 import { SYSTEM_DASHBOARDS, type DashboardKey } from "@/lib/auth/dashboard-registry";
@@ -72,6 +72,7 @@ export function Sidebar({ user }: SidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null | undefined>(user?.avatarUrl);
+  const [profileName, setProfileName] = useState<string | undefined>(user?.name);
 
   useEffect(() => {
     if (user?.avatarUrl !== undefined) {
@@ -79,7 +80,13 @@ export function Sidebar({ user }: SidebarProps) {
     }
   }, [user?.avatarUrl]);
 
-  // Sync avatar dynamically when updated anywhere across the app
+  useEffect(() => {
+    if (user?.name !== undefined) {
+      setProfileName(user.name);
+    }
+  }, [user?.name]);
+
+  // Sync avatar & name dynamically when updated anywhere across the app
   useEffect(() => {
     const handleAvatarUpdate = (e: Event) => {
       const customEvt = e as CustomEvent<{ employeeId: string; avatarUrl: string | null }>;
@@ -87,8 +94,23 @@ export function Sidebar({ user }: SidebarProps) {
         setAvatarUrl(customEvt.detail.avatarUrl);
       }
     };
+    const handleProfileUpdate = (e: Event) => {
+      const customEvt = e as CustomEvent<{
+        employeeId: string;
+        name?: string;
+        avatarUrl?: string | null;
+      }>;
+      if (customEvt.detail?.employeeId === user?.id) {
+        if (customEvt.detail.name) setProfileName(customEvt.detail.name);
+        if (customEvt.detail.avatarUrl !== undefined) setAvatarUrl(customEvt.detail.avatarUrl);
+      }
+    };
     window.addEventListener("be_avatar_updated", handleAvatarUpdate);
-    return () => window.removeEventListener("be_avatar_updated", handleAvatarUpdate);
+    window.addEventListener("be_profile_updated", handleProfileUpdate);
+    return () => {
+      window.removeEventListener("be_avatar_updated", handleAvatarUpdate);
+      window.removeEventListener("be_profile_updated", handleProfileUpdate);
+    };
   }, [user?.id]);
 
   // Restore collapsed state preference from localStorage on mount
@@ -446,7 +468,7 @@ export function Sidebar({ user }: SidebarProps) {
   };
 
   const productInfo = getProductInfo();
-  const displayName = user?.name || "Vimlendu Mishra";
+  const displayName = profileName || user?.name || "Vimlendu Mishra";
   const displayRole = user?.jobTitle || (user?.role ? `${user.role} Admin` : "Enterprise Admin");
   const initial = displayName.charAt(0).toUpperCase();
 
@@ -655,7 +677,7 @@ export function Sidebar({ user }: SidebarProps) {
               <div
                 onClick={() => setIsProfileModalOpen(true)}
                 className="flex items-center gap-2.5 min-w-0 cursor-pointer hover:opacity-90 group/user flex-1"
-                title="Click to update profile photo"
+                title="Click to view & edit your profile"
               >
                 <div className="h-8 w-8 rounded-full bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs overflow-hidden border border-white">
                   {avatarUrl ? (
@@ -692,7 +714,7 @@ export function Sidebar({ user }: SidebarProps) {
           <>
             <div
               onClick={() => setIsProfileModalOpen(true)}
-              title={`${displayName} (${displayRole}) - Click to update photo`}
+              title={`${displayName} (${displayRole}) - Click to edit your profile`}
               className="h-9 w-9 rounded-full bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white flex items-center justify-center font-bold text-xs shadow-2xs cursor-pointer overflow-hidden border border-white hover:scale-105 transition-transform"
             >
               {avatarUrl ? (
@@ -717,12 +739,14 @@ export function Sidebar({ user }: SidebarProps) {
         )}
       </div>
 
-      {/* User Profile Photo Upload Modal */}
-      <UserProfilePhotoModal
-        isOpen={isProfileModalOpen}
-        onClose={() => setIsProfileModalOpen(false)}
-        user={user ? { ...user, avatarUrl: avatarUrl || undefined } : null}
-        onAvatarUpdated={(url) => setAvatarUrl(url)}
+      {/* My Profile Self-Edit Modal */}
+      <MyProfileModal
+        open={isProfileModalOpen}
+        onOpenChange={setIsProfileModalOpen}
+        onSaved={({ name, avatarUrl: nextAvatar }) => {
+          setProfileName(name);
+          setAvatarUrl(nextAvatar);
+        }}
       />
     </aside>
   );

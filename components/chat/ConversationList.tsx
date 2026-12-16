@@ -128,7 +128,7 @@ export function ConversationList({
 
           {chatMode === "MY_CHATS" && (
             <div className="flex items-center gap-1.5">
-              <ChatNotificationSettings />
+              <ChatNotificationSettings align="left" />
               {/* New Group Button */}
               <Button
                 size="sm"

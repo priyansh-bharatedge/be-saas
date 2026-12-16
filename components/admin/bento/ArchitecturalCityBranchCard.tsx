@@ -166,32 +166,6 @@ export function ArchitecturalCityBranchCard({
           <h3 className="text-sm font-bold text-slate-900 tracking-tight">
             {branch.name}
           </h3>
-          <span className="text-[10px] font-bold text-slate-700 bg-white/95 border border-slate-200/80 px-1.5 py-0.5 rounded-md uppercase tracking-wider backdrop-blur-sm shadow-xs">
-            {cityMeta.code}
-          </span>
-          {isSelected && (
-            <span className="text-[9px] font-black uppercase text-[#E86C2C] bg-[#E86C2C]/10 border border-[#E86C2C]/20 px-1.5 py-0.5 rounded-md flex items-center gap-1 backdrop-blur-sm shadow-xs">
-              <Check className="w-2.5 h-2.5" />
-              <span>Active</span>
-            </span>
-          )}
-        </div>
-
-        {/* Live Online & In Meeting Badges */}
-        <div
-          className="flex flex-wrap items-center justify-end gap-1.5"
-          title={`Active: ${branch.onlineActiveCount ?? branch.activeStaffCount} • In Meeting: ${branch.inMeetingCount ?? 0} • Break: ${branch.onBreakCount ?? 0} • Idle: ${branch.idleCount ?? 0}`}
-        >
-          {(branch.inMeetingCount ?? 0) > 0 && (
-            <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50/95 backdrop-blur-md border border-emerald-300/90 text-[10px] font-bold text-emerald-800 shadow-xs">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-              <span>{branch.inMeetingCount} In Meeting</span>
-            </div>
-          )}
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/90 backdrop-blur-md border border-emerald-200/80 text-[10px] font-bold text-emerald-700 shadow-xs">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span>{branch.activeStaffCount} online</span>
-          </div>
         </div>
       </div>
 

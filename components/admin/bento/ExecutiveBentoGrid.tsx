@@ -740,15 +740,17 @@ export function ExecutiveBentoGrid({
                 />
               </div>
 
-              <span className="text-[10px] font-extrabold uppercase px-3 py-1 rounded-full bg-white/90 backdrop-blur-md border border-slate-200 text-slate-700 shadow-xs flex items-center gap-1.5">
-                <span
-                  className={cn(
-                    "w-1.5 h-1.5 rounded-full",
-                    isBranch ? "bg-[#E86C2C]" : isHOD ? "bg-purple-500" : isTL ? "bg-amber-500" : "bg-blue-500"
-                  )}
-                />
-                <span>{isBranch ? "Branch Hub" : isHOD ? "HOD" : isTL ? "Team Lead" : "Member"}</span>
-              </span>
+              {!isBranch && (
+                <span className="text-[10px] font-extrabold uppercase px-3 py-1 rounded-full bg-white/90 backdrop-blur-md border border-slate-200 text-slate-700 shadow-xs flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "w-1.5 h-1.5 rounded-full",
+                      isHOD ? "bg-purple-500" : isTL ? "bg-amber-500" : "bg-blue-500"
+                    )}
+                  />
+                  <span>{isHOD ? "HOD" : isTL ? "Team Lead" : "Member"}</span>
+                </span>
+              )}
             </div>
 
             <div className="mt-5">

@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { EmployeeDetailDrawer } from "./EmployeeDetailDrawer";
 import EditEmployeeModal from "./EditEmployeeModal";
+import MyProfileModal from "./MyProfileModal";
 import AdjustLeaveBalanceModal from "./AdjustLeaveBalanceModal";
 import ConfirmationModal from "@/components/ui/confirmation-modal";
 import BulkImportWizard from "@/components/shared/BulkImportWizard";
@@ -185,6 +186,7 @@ export function EmployeeListView({
   // Mass / Bulk Delete state
   const [isBulkDeletePending, setIsBulkDeletePending] = useState(false);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+  const [isMyProfileOpen, setIsMyProfileOpen] = useState(false);
 
   const handleStatusChange = async (emp: EmployeeRecord, nextStatus: "ACTIVE" | "INACTIVE") => {
     if (emp.status === nextStatus) return;
@@ -857,16 +859,29 @@ export function EmployeeListView({
                             <Sliders className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {(canEditEmp || (emp.id === currentUserId && can("HRMS", "employees", "canEdit"))) && (
+                        {canEditEmp ? (
                           <button
                             type="button"
                             onClick={(e) => handleOpenEdit(e, emp)}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-[#588594] hover:bg-[#EBF3F6] transition-colors cursor-pointer"
-                            title={canEditEmp ? "Edit Staff Record" : "Edit My Personal Contact Info"}
+                            title="Edit Staff Record"
                           >
                             <Edit className="h-3.5 w-3.5" />
                           </button>
-                        )}
+                        ) : emp.id === currentUserId ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setIsMyProfileOpen(true);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EBF3F6] hover:bg-[#DCE9EE] text-[#3D6472] border border-[#ACCAD5]/60 text-[11px] font-semibold transition-colors cursor-pointer"
+                            title="Edit My Profile"
+                          >
+                            <Edit className="h-3 w-3" />
+                            <span>Edit My Profile</span>
+                          </button>
+                        ) : null}
                         {isSuperAdmin && emp.id !== currentUserId && (
                           <button
                             type="button"
@@ -982,6 +997,29 @@ export function EmployeeListView({
         onClose={() => setIsDrawerOpen(false)}
         isSuperAdmin={isSuperAdmin}
         canEditHrFields={canEditHrFields}
+      />
+
+      {/* Self-Profile Modal */}
+      <MyProfileModal
+        open={isMyProfileOpen}
+        onOpenChange={setIsMyProfileOpen}
+        onSaved={({ name }) => {
+          const parts = name.trim().split(/\s+/);
+          const nextFirst = parts[0] || "";
+          const nextLast = parts.slice(1).join(" ") || "";
+          setEmployees((prev) =>
+            prev.map((item) =>
+              item.id === currentUserId
+                ? {
+                    ...item,
+                    firstName: nextFirst || item.firstName,
+                    lastName: nextLast || item.lastName,
+                  }
+                : item
+            )
+          );
+          router.refresh();
+        }}
       />
 
       {/* Edit Employee Modal */}

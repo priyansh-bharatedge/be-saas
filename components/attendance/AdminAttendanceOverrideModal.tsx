@@ -377,10 +377,20 @@ export default function AdminAttendanceOverrideModal({
                 onChange={(e) => {
                   const next = e.target.value as StatusOption;
                   setStatusOption(next);
-                  if (next === "SHORT_LEAVE") {
+                  if (next === "PRESENT") {
+                    setIsShortLeave(false);
+                    setIsLateComing(false);
+                  } else if (next === "SHORT_LEAVE") {
                     setIsShortLeave(true);
                     setIsLateComing(true);
-                  } else if (next === "ABSENT" || next === "ON_LEAVE" || next === "WEEK_OFF" || next === "HOLIDAY") {
+                  } else if (next === "HALF_DAY") {
+                    setIsShortLeave(false);
+                  } else if (
+                    next === "ABSENT" ||
+                    next === "ON_LEAVE" ||
+                    next === "WEEK_OFF" ||
+                    next === "HOLIDAY"
+                  ) {
                     setIsShiftOngoing(false);
                     setIsLateComing(false);
                     setIsShortLeave(false);
@@ -413,9 +423,12 @@ export default function AdminAttendanceOverrideModal({
                 type="checkbox"
                 checked={isShortLeave || statusOption === "SHORT_LEAVE"}
                 onChange={(e) => {
-                  setIsShortLeave(e.target.checked);
-                  if (e.target.checked && statusOption === "PRESENT") {
+                  const checked = e.target.checked;
+                  setIsShortLeave(checked);
+                  if (checked && statusOption === "PRESENT") {
                     setStatusOption("SHORT_LEAVE");
+                  } else if (!checked && statusOption === "SHORT_LEAVE") {
+                    setStatusOption("PRESENT");
                   }
                 }}
                 className="rounded border-slate-300 text-[#F0944D] focus:ring-[#F0944D]"

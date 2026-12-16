@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo, KeyboardEvent } from "react";
-import { Send, Paperclip, X, Loader2, File, Image as ImageIcon, FileText, Smile, Users } from "lucide-react";
+import { SendHorizonal, Paperclip, X, Loader2, File, Image as ImageIcon, FileText, Smile, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmojiPickerPopover } from "./EmojiPickerPopover";
 import type { ChatParticipantInfo } from "@/lib/actions/chat";
@@ -101,11 +101,14 @@ export function MessageComposer({
     setHighlightedMentionIdx(0);
   }, [mentionQuery, mentionCandidates.length]);
 
-  // Reset mention state when switching conversations
+  // Reset mention state and auto-focus composer when switching conversations
   useEffect(() => {
     setMentionQuery(null);
     setMentionStartIndex(-1);
     mentionedMapRef.current.clear();
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
   }, [conversationId]);
 
   // WhatsApp-style: Clear staged attachments preview on cancel event
@@ -269,21 +272,36 @@ export function MessageComposer({
     if (!trimmed && stagedAttachments.length === 0) return;
     if (isSending || isUploading) return;
 
+    const attachmentsToSend = [...stagedAttachments];
+    const firstAtt = attachmentsToSend[0];
+    const lowerTrimmed = trimmed.toLowerCase();
+    const mentionAll = /@everyone\b/i.test(trimmed);
+    const mentionedIds: string[] = [];
+    mentionedMapRef.current.forEach((name, empId) => {
+      if (lowerTrimmed.includes(`@${name.toLowerCase()}`)) {
+        mentionedIds.push(empId);
+      }
+    });
+
+    // Clear composer immediately so user can keep typing without losing focus
+    setText("");
+    setStagedAttachments([]);
+    setIsEmojiPickerOpen(false);
+    setMentionQuery(null);
+    setMentionStartIndex(-1);
+    mentionedMapRef.current.clear();
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+
     setIsSending(true);
     try {
-      const firstAtt = stagedAttachments[0];
-      const lowerTrimmed = trimmed.toLowerCase();
-      const mentionAll = /@everyone\b/i.test(trimmed);
-      const mentionedIds: string[] = [];
-      mentionedMapRef.current.forEach((name, empId) => {
-        if (lowerTrimmed.includes(`@${name.toLowerCase()}`)) {
-          mentionedIds.push(empId);
-        }
-      });
-
       await onSendMessage({
         content: trimmed || undefined,
-        attachments: stagedAttachments.length > 0 ? stagedAttachments : undefined,
+        attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
         attachmentUrl: firstAtt?.url,
         attachmentName: firstAtt?.name,
         attachmentSize: firstAtt?.size,
@@ -301,20 +319,13 @@ export function MessageComposer({
             ? "FILE"
             : "TEXT",
       });
-
-      setText("");
-      setStagedAttachments([]);
-      setIsEmojiPickerOpen(false);
-      setMentionQuery(null);
-      setMentionStartIndex(-1);
-      mentionedMapRef.current.clear();
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
-      }
     } catch (err) {
       console.error(err);
     } finally {
       setIsSending(false);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
     }
   };
 
@@ -332,8 +343,13 @@ export function MessageComposer({
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
+  const canSend =
+    !disabled &&
+    !isUploading &&
+    (Boolean(text.trim()) || stagedAttachments.length > 0);
+
   return (
-    <div className="relative p-3 sm:p-4 bg-white/85 backdrop-blur-md border-t border-slate-200/70 shrink-0">
+    <div className="relative px-4 py-3 bg-white border-t border-slate-200/80 shrink-0">
       {/* WhatsApp-Style @ Mention Autocomplete Popover */}
       {mentionQuery !== null && mentionCandidates.length > 0 && (
         <div className="absolute bottom-full left-3 right-3 sm:left-4 sm:right-auto sm:w-80 mb-2 z-50 bg-white border border-slate-200 rounded-xl shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100">
@@ -437,7 +453,7 @@ export function MessageComposer({
       )}
 
       {/* Input Row */}
-      <div className="flex items-end gap-2">
+      <div className="flex items-center gap-2.5">
         {/* Hidden File Input with 'multiple' enabled */}
         <input
           ref={fileInputRef}
@@ -471,8 +487,9 @@ export function MessageComposer({
             type="button"
             variant="ghost"
             size="icon"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setIsEmojiPickerOpen((prev) => !prev)}
-            disabled={disabled || isSending}
+            disabled={disabled}
             className={`h-10 w-10 rounded-2xl shrink-0 transition-colors ${
               isEmojiPickerOpen
                 ? "text-[#588594] bg-[#EBF3F6]"
@@ -493,38 +510,39 @@ export function MessageComposer({
         </div>
 
         {/* Textarea */}
-        <div className="flex-1 rounded-2xl bg-slate-50 border border-slate-200/80 focus-within:border-[#588594] focus-within:ring-1 focus-within:ring-[#588594] focus-within:bg-white transition-all overflow-hidden p-1.5 flex items-end">
+        <div className="flex-1 rounded-2xl bg-slate-50/90 border border-slate-200/90 focus-within:border-[#F0944D] focus-within:ring-2 focus-within:ring-[#F0944D]/20 focus-within:bg-white transition-all overflow-hidden px-3 py-1.5 flex items-center">
           <textarea
             ref={textareaRef}
             rows={1}
             value={text}
             onChange={handleInput}
             onKeyDown={handleKeyDown}
-            disabled={disabled || isSending}
+            disabled={disabled}
             placeholder="Type a message... (Shift+Enter for new line)"
-            className="w-full bg-transparent px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 resize-none focus:outline-none max-h-28 overflow-y-auto"
+            className="w-full bg-transparent px-1 py-1 text-xs text-slate-900 placeholder:text-slate-400 resize-none focus:outline-none max-h-28 overflow-y-auto"
           />
         </div>
 
-        {/* Send Button */}
-        <Button
+        {/* Send Button (Icon-Only Circle) */}
+        <button
           type="button"
+          aria-label="Send message"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={handleSubmit}
-          disabled={
-            disabled ||
-            isSending ||
-            isUploading ||
-            (!text.trim() && stagedAttachments.length === 0)
-          }
-          className="h-10 w-10 rounded-2xl bg-[#588594] hover:bg-[#466C78] text-white shadow-sm flex items-center justify-center shrink-0 transition-all active:scale-95 disabled:opacity-50"
+          disabled={!canSend || isSending}
+          className={`w-10 h-10 shrink-0 rounded-full flex items-center justify-center p-0 transition-all duration-150 ${
+            canSend || isSending
+              ? "bg-gradient-to-r from-[#F0944D] to-[#E57F35] hover:from-[#E57F35] hover:to-[#D96E24] text-white shadow-sm shadow-orange-500/25 hover:shadow-md hover:shadow-orange-500/30 active:scale-95 cursor-pointer"
+              : "bg-slate-100 text-slate-400 border border-slate-200/80 cursor-default"
+          }`}
           title="Send message (Enter)"
         >
           {isSending ? (
-            <Loader2 className="h-4 w-4 animate-spin text-white" />
+            <Loader2 className="w-[18px] h-[18px] animate-spin" />
           ) : (
-            <Send className="h-4 w-4 fill-white text-white ml-0.5" />
+            <SendHorizonal className="w-[18px] h-[18px] stroke-[2.2]" />
           )}
-        </Button>
+        </button>
       </div>
     </div>
   );
