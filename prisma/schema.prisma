@@ -1183,6 +1183,8 @@ model Employee {
   updatedUserPermissions    UserPermissionOverride[] @relation("UserPermissionUpdatedBy")
   permissionAuditTargets    PermissionAuditLog[]     @relation("PermissionAuditTarget")
   permissionAuditChanges    PermissionAuditLog[]     @relation("PermissionAuditActor")
+  exportTemplates           ExportTemplate[]         @relation("CreatedExportTemplates")
+  exportAuditLogs           ExportAuditLog[]         @relation("EmployeeExportAuditLogs")
 
   // Compensation & Birthday Automation
   fixedSalary          Float @default(0)
@@ -2284,6 +2286,44 @@ model UserActivityLog {
   @@index([userId, suite, module, createdAt])
   @@index([employeeId, createdAt])
   @@map("user_activity_logs")
+}
+
+model ExportTemplate {
+  id               String   @id @default(uuid())
+  name             String
+  moduleKey        String
+  scopeMode        String   @default("ALL") // "ALL" | "CONDITIONAL"
+  conditionLogic   String   @default("AND") // "AND" | "OR"
+  conditions       Json     @default("[]")
+  selectedFields   Json     @default("[]")
+  rowExpansionMode String   @default("SUMMARY") // "SUMMARY" | "EXPAND_CHILDREN"
+  fileFormat       String   @default("xlsx")
+  createdById      String
+  createdBy        Employee @relation("CreatedExportTemplates", fields: [createdById], references: [id], onDelete: Cascade)
+  isShared         Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([createdById, moduleKey])
+  @@map("export_templates")
+}
+
+model ExportAuditLog {
+  id             String   @id @default(uuid())
+  employeeId     String
+  employee       Employee @relation("EmployeeExportAuditLogs", fields: [employeeId], references: [id], onDelete: Cascade)
+  moduleKey      String
+  fileFormat     String
+  rowCount       Int      @default(0)
+  scopeApplied   String   @default("OWN") // "OWN" | "TEAM" | "DEPARTMENT" | "ALL"
+  conditions     Json?
+  selectedFields Json     @default("[]")
+  fileName       String
+  createdAt      DateTime @default(now())
+
+  @@index([employeeId, createdAt])
+  @@index([moduleKey, createdAt])
+  @@map("export_audit_logs")
 }
 
 

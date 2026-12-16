@@ -25,6 +25,7 @@ import {
   UserPlus,
   Table2,
   FileText,
+  FileSpreadsheet,
   IndianRupee,
   Building2,
   Layers,
@@ -176,6 +177,17 @@ export function Sidebar({ user }: SidebarProps) {
 
   const getSettingsItems = (): NavItem[] => {
     const items: NavItem[] = [];
+    if (
+      isSuperAdmin ||
+      can("CRM", "data_export", "canView") ||
+      can("CRM", "data_export", "canExport")
+    ) {
+      items.push({
+        title: "Export Center",
+        href: "/export",
+        icon: FileSpreadsheet,
+      });
+    }
     if (canSeeDashboard("central_hub")) {
       items.push({ title: "Central Hub", href: "/portal", icon: LayoutGrid });
     }

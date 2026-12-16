@@ -48,6 +48,7 @@ export const PERMISSION_CATALOG: PermissionCatalogModule[] = [
   { product: "CRM", moduleKey: "operations", label: "Internal Operations", description: "Post-sale execution, Legal handover, and Quality audit workflow.", href: "/crm/operations" },
   { product: "CRM", moduleKey: "tasks", label: "Tasks", description: "Team task delegation, start/end execution tracking, and duration analytics.", href: "/crm/tasks" },
   { product: "CRM", moduleKey: "todo", label: "To-Do", description: "Private personal daily planner and to-do list.", href: "/crm/todo" },
+  { product: "CRM", moduleKey: "data_export", label: "Data Export Center", description: "Dynamic multi-module custom export builder, saved templates, and export audit logs.", href: "/export" },
 
   // HRMS Modules
   { product: "HRMS", moduleKey: "dashboard", label: "HRMS Overview", description: "Workforce summary or personal employee hub.", href: "/hrms" },
@@ -201,7 +202,28 @@ export function getDefaultModulePermission(
     return { ...FULL_ALL };
   }
 
-  // Geo-Location Clock-In / Clock-Out Bypass defaults to strictly OFF (false) for all standard roles
+  // Data Export Center defaults to OFF for standard roles; enabled for ADMIN/HOD/HR_ADMIN unless overridden
+  if (moduleKey === "data_export") {
+    const allowedByDefault =
+      systemRole === SystemRole.ADMIN ||
+      systemRole === SystemRole.HOD ||
+      systemRole === SystemRole.HR_ADMIN;
+    return {
+      canView: allowedByDefault,
+      canCreate: allowedByDefault,
+      canEdit: allowedByDefault,
+      canDelete: false,
+      canApprove: false,
+      canImport: false,
+      canExport: allowedByDefault,
+      dataScope:
+        systemRole === SystemRole.ADMIN
+          ? PermissionDataScope.ALL
+          : systemRole === SystemRole.HOD || systemRole === SystemRole.HR_ADMIN
+          ? PermissionDataScope.DEPARTMENT
+          : PermissionDataScope.OWN,
+    };
+  }
   if (product === "HRMS" && moduleKey === "geo_location_exempt") {
     return {
       canView: false,

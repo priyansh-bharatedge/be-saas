@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import Link from "next/link";
+import { usePermissions } from "@/hooks/usePermissions";
 import { Button } from "@/components/ui/button";
 import {
   Download,
@@ -39,6 +41,11 @@ export default function BulkExportMenu({
   const [isExporting, setIsExporting] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const { isSuperAdmin, can } = usePermissions();
+  const canOpenCustomExport =
+    isSuperAdmin ||
+    can("CRM", "data_export", "canView") ||
+    can("CRM", "data_export", "canExport");
 
   const config = MODULE_REGISTRY[moduleKey];
   const selectedCount = selectedIds.length;
@@ -227,6 +234,23 @@ export default function BulkExportMenu({
               <span className="text-[10px] text-slate-400">All</span>
             </button>
           </div>
+
+          {canOpenCustomExport && (
+            <>
+              <div className="border-t border-slate-100 my-1" />
+              <Link
+                href={`/export?module=${encodeURIComponent(moduleKey)}`}
+                onClick={() => setIsOpen(false)}
+                className="w-full text-left px-2.5 py-2 rounded-xl text-[#C66318] bg-orange-50/60 hover:bg-orange-50 flex items-center justify-between font-semibold transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Layers className="h-3.5 w-3.5 text-[#F0944D]" />
+                  Custom Export Builder...
+                </span>
+                <span className="text-[10px] text-[#C66318]/80">4-Step</span>
+              </Link>
+            </>
+          )}
         </div>
       )}
     </div>
