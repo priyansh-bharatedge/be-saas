@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { clockOutAction } from "@/lib/actions/attendance";
+import { logUserActivity } from "@/lib/activityLogger";
 import { extractClientIpFromHeaders } from "@/lib/hrms/office-network";
 
 export const dynamic = "force-dynamic";
@@ -53,6 +54,18 @@ export async function POST(req: NextRequest) {
         { status: result.statusCode || 400 }
       );
     }
+
+    await logUserActivity({
+      userId: user.id,
+      employeeId: targetEmployeeId,
+      actorName: user.name,
+      suite: "HRMS",
+      module: "ATTENDANCE",
+      action: "CLOCKED_OUT",
+      entityRef: punchMethod || "WEB",
+      summary: `Clocked Out (${punchMethod || "WEB"})`,
+      metadata: { href: "/hrms/attendance" },
+    });
 
     return NextResponse.json({ success: true, data: result.data });
   } catch (error) {

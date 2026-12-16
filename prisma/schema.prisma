@@ -2267,6 +2267,25 @@ model SavedModuleFilter {
   @@map("saved_module_filters")
 }
 
+model UserActivityLog {
+  id         String   @id @default(uuid())
+  userId     String
+  employeeId String?
+  actorName  String
+  suite      String   // "CRM" | "HRMS" | "CHAT" | "AUTH"
+  module     String   // "DEALS", "LEADS", "PROSPECTS", "SALES_FUNNEL", "QUOTATIONS", "PAYMENTS", "OPERATIONS", "TASKS", "CLIENTS", "COMPANIES", "ATTENDANCE", "LEAVE", "DIRECTORY", "REIMBURSEMENTS", "HELPDESK", "RESIGNATIONS", "CHAT", "LOGIN"
+  action     String   // "CREATED", "UPDATED", "STATUS_CHANGED", "SENT_TO_ACCOUNTS", "VERIFIED", "SENT_TO_QUALITY", "BACK_TO_LEGAL", "STARTED", "COMPLETED", "CLOCKED_IN", "CLOCKED_OUT", "DELETED"
+  entityId   String?
+  entityRef  String?
+  summary    String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([userId, suite, module, createdAt])
+  @@index([employeeId, createdAt])
+  @@map("user_activity_logs")
+}
+
 
 
 

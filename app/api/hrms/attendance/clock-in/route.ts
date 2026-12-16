@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { clockInAction } from "@/lib/actions/attendance";
+import { logUserActivity } from "@/lib/activityLogger";
 import { isMobileRequestHeaders } from "@/lib/hrms/attendance-rules";
 import { extractClientIpFromHeaders } from "@/lib/hrms/office-network";
 
@@ -67,6 +68,18 @@ export async function POST(req: NextRequest) {
         { status: result.statusCode || 400 }
       );
     }
+
+    await logUserActivity({
+      userId: user.id,
+      employeeId: targetEmployeeId,
+      actorName: user.name,
+      suite: "HRMS",
+      module: "ATTENDANCE",
+      action: "CLOCKED_IN",
+      entityRef: punchMethod || "WEB",
+      summary: `Clocked In (${punchMethod || "WEB"})`,
+      metadata: { href: "/hrms/attendance" },
+    });
 
     return NextResponse.json({ success: true, data: result.data });
   } catch (error) {

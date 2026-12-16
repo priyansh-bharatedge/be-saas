@@ -29,6 +29,7 @@ import {
   withUniqueCodeRetry,
 } from "@/lib/crm/deal-number";
 import { parseIstBusinessDate, toIstDateInputValue } from "@/lib/crm/date-utils";
+import { logUserActivity } from "@/lib/activityLogger";
 
 export interface ActionResult<T = unknown> {
   success: boolean;
@@ -691,6 +692,22 @@ export async function createDealAction(
     revalidatePath("/crm/clients");
     revalidatePath("/crm/companies");
 
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "DEALS",
+      action: "CREATED",
+      entityId: deal.id,
+      entityRef: `${deal.dealNumber || "Deal"} • ${deal.companyName}`,
+      summary: `Created Deal ${deal.dealNumber || ""} (₹${Number(deal.totalValue || deal.value || 0).toLocaleString("en-IN")}) for ${deal.companyName}`.trim(),
+      metadata: {
+        amount: Number(deal.totalValue || deal.value || 0),
+        clientName: deal.contactName || deal.companyName,
+        href: `/crm/deals?dealId=${deal.id}`,
+      },
+    });
+
     return {
       success: true,
       data: {
@@ -1077,6 +1094,22 @@ export async function updateDealAction(
     revalidatePath("/crm/clients");
     revalidatePath("/crm/companies");
 
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "DEALS",
+      action: "UPDATED",
+      entityId: updated.id,
+      entityRef: `${updated.dealNumber || "Deal"} • ${updated.companyName}`,
+      summary: `Updated Deal ${updated.dealNumber || ""} (₹${Number(updated.totalValue || updated.value || 0).toLocaleString("en-IN")}) for ${updated.companyName}`.trim(),
+      metadata: {
+        amount: Number(updated.totalValue || updated.value || 0),
+        clientName: updated.contactName || updated.companyName,
+        href: `/crm/deals?dealId=${updated.id}`,
+      },
+    });
+
     return {
       success: true,
       data: {
@@ -1253,6 +1286,23 @@ export async function sendDealToAccountsAction(dealId: string): Promise<ActionRe
       console.warn("[Deal Accounts Notification Error]:", notifErr);
     }
 
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "DEALS",
+      action: "SENT_TO_ACCOUNTS",
+      entityId: dealId,
+      entityRef: `${deal.dealNumber || "Deal"} • ${deal.companyName}`,
+      summary: `Sent Deal ${deal.dealNumber || ""} (${deal.companyName}) to Accounts for verification`,
+      metadata: {
+        changes: [
+          { field: "Accounts Status", from: deal.accountsStatus || "DRAFT", to: "PENDING_ACCOUNTS" },
+        ],
+        href: `/crm/deals?dealId=${dealId}`,
+      },
+    });
+
     revalidatePath("/crm/deals");
     return { success: true };
   } catch (error: any) {
@@ -1303,6 +1353,23 @@ export async function verifyDealByAccountsAction(dealId: string): Promise<Action
         console.warn("[Deal Verified Notification Error]:", err);
       }
     }
+
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "DEALS",
+      action: "VERIFIED",
+      entityId: dealId,
+      entityRef: `${deal.dealNumber || "Deal"} • ${deal.companyName}`,
+      summary: `Accounts verified Deal ${deal.dealNumber || ""} (${deal.companyName})`,
+      metadata: {
+        changes: [
+          { field: "Accounts Status", from: deal.accountsStatus || "PENDING_ACCOUNTS", to: "ACCOUNTS_VERIFIED" },
+        ],
+        href: `/crm/deals?dealId=${dealId}`,
+      },
+    });
 
     revalidatePath("/crm/deals");
     return { success: true };
@@ -1476,6 +1543,23 @@ export async function sendDealToOperationAction(dealId: string): Promise<ActionR
       console.warn("[SendToOperation Notification Error]:", notifyErr);
     }
 
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "DEALS",
+      action: "STATUS_CHANGED",
+      entityId: dealId,
+      entityRef: `${txRes.deal.dealNumber || "Deal"} • ${txRes.deal.companyName}`,
+      summary: `Dispatched Deal ${txRes.deal.dealNumber || ""} (${txRes.deal.companyName}) to Operations (${txRes.spawnedCount} file${txRes.spawnedCount === 1 ? "" : "s"})`,
+      metadata: {
+        changes: [
+          { field: "Accounts Status", from: "SENT_TO_LEGAL", to: "SENT_TO_OPERATION" },
+        ],
+        href: `/crm/deals?dealId=${dealId}`,
+      },
+    });
+
     revalidatePath("/crm/deals");
     revalidatePath("/crm/operations");
     revalidatePath("/admin");
@@ -1498,7 +1582,10 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult> {
       return { success: false, error: "Forbidden: Only Super Admin can delete deals." };
     }
 
-    const deal = await db.deal.findUnique({ where: { id: dealId }, select: { id: true } });
+    const deal = await db.deal.findUnique({
+      where: { id: dealId },
+      select: { id: true, dealNumber: true, companyName: true },
+    });
     if (!deal) return { success: false, error: "Deal not found." };
 
     await db.$transaction(async (tx) => {
@@ -1513,6 +1600,17 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult> {
         where: { dealId },
       });
       await tx.deal.delete({ where: { id: dealId } });
+    });
+
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "DEALS",
+      action: "DELETED",
+      entityId: dealId,
+      entityRef: `${deal.dealNumber || "Deal"} • ${deal.companyName}`,
+      summary: `Deleted Deal ${deal.dealNumber || ""} (${deal.companyName})`,
     });
 
     revalidatePath("/crm/deals");

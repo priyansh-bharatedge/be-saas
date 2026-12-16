@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
+import { logUserActivity } from "@/lib/activityLogger";
 import { z } from "zod";
 import { LegalStatus, OperationStage } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -175,6 +176,23 @@ export async function POST(
     } catch (notifyErr) {
       console.warn("[DealBackToLegal Notification Error]:", notifyErr);
     }
+
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "DEALS",
+      action: "BACK_TO_LEGAL",
+      entityId: txResult.deal.id,
+      entityRef: `${txResult.deal.dealNumber || "Deal"} • ${txResult.deal.companyName}`,
+      summary: `Returned Deal ${txResult.deal.dealNumber || ""} (${txResult.deal.companyName}) from Operations to Legal: ${reason}`,
+      metadata: {
+        changes: [
+          { field: "Accounts Status", from: "SENT_TO_OPERATION", to: "SENT_TO_LEGAL" },
+        ],
+        href: `/crm/deals?dealId=${txResult.deal.id}`,
+      },
+    });
 
     revalidatePath("/crm/deals");
     revalidatePath("/crm/operations");

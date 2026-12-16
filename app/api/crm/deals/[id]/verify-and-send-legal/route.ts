@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
+import { logUserActivity } from "@/lib/activityLogger";
 import {
   DealStage,
   LegalStatus,
@@ -228,6 +229,23 @@ export async function POST(
     } catch (notifErr) {
       console.warn("[Verify & Send Legal Notification Error]:", notifErr);
     }
+
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "DEALS",
+      action: "VERIFIED",
+      entityId: result.id,
+      entityRef: `${deal.dealNumber || "Deal"} • ${deal.companyName}`,
+      summary: `Verified & sent Deal ${deal.dealNumber || ""} (${deal.companyName}) to Legal`,
+      metadata: {
+        changes: [
+          { field: "Accounts Status", from: deal.accountsStatus, to: "SENT_TO_LEGAL" },
+        ],
+        href: `/crm/deals?dealId=${result.id}`,
+      },
+    });
 
     revalidatePath("/crm/deals");
     revalidatePath("/crm/operations");

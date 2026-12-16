@@ -18,7 +18,9 @@ import {
   ChevronDown,
   X,
   UserCheck,
+  Activity,
 } from "lucide-react";
+import { UserActivityTimeline } from "@/components/admin/UserActivityTimeline";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -103,7 +105,7 @@ const ACTION_COLUMNS: Array<{ key: keyof Omit<ModulePermissionState, "dataScope"
 ];
 
 export function PermissionsManagerClient() {
-  const [activeTab, setActiveTab] = useState<"roles" | "users" | "audit">("roles");
+  const [activeTab, setActiveTab] = useState<"roles" | "users" | "audit" | "activity">("roles");
   const [productFilter, setProductFilter] = useState<"ALL" | PermissionProduct>("ALL");
 
   // Role tab state
@@ -715,6 +717,18 @@ export function PermissionsManagerClient() {
               <History className="h-3.5 w-3.5" />
               Audit Log
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("activity")}
+              className={`px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                activeTab === "activity"
+                  ? "bg-slate-900 text-white shadow-sm"
+                  : "bg-white/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-white"
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              User Activity
+            </button>
           </div>
         </div>
 
@@ -729,7 +743,7 @@ export function PermissionsManagerClient() {
       </div>
 
       {/* Product Filter Pills (Shared for Roles & Users Tabs) */}
-      {activeTab !== "audit" && (
+      {(activeTab === "roles" || activeTab === "users") && (
         <div className="flex flex-wrap items-center gap-2">
           {(["ALL", "CRM", "HRMS", "SUPPORT", "CHAT", "DASHBOARDS"] as const).map((prod) => (
             <button
@@ -1325,6 +1339,11 @@ export function PermissionsManagerClient() {
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 4: USER ACTIVITY TIMELINE */}
+      {activeTab === "activity" && (
+        <UserActivityTimeline employees={allEmployeesDirectory} />
       )}
     </div>
   );

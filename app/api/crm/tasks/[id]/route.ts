@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { getScopeFilter } from "@/lib/auth/rbac";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
+import { logUserActivity } from "@/lib/activityLogger";
 
 export const dynamic = "force-dynamic";
 
@@ -185,6 +186,40 @@ export async function PATCH(
       },
     });
 
+    const activityAction =
+      action === "START"
+        ? "STARTED"
+        : action === "COMPLETE"
+        ? "COMPLETED"
+        : nextStatus !== existing.status
+        ? "STATUS_CHANGED"
+        : "UPDATED";
+    const activitySummary =
+      action === "START"
+        ? `Started CRM Task "${updated.title}"`
+        : action === "COMPLETE"
+        ? `Completed CRM Task "${updated.title}"`
+        : nextStatus !== existing.status
+        ? `Updated CRM Task "${updated.title}" status (${existing.status} → ${nextStatus})`
+        : `Updated CRM Task "${updated.title}"`;
+
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "TASKS",
+      action: activityAction,
+      entityId: updated.id,
+      entityRef: updated.title,
+      summary: activitySummary,
+      metadata: {
+        ...(nextStatus !== existing.status
+          ? { changes: [{ field: "Status", from: existing.status, to: nextStatus }] }
+          : {}),
+        href: "/crm/tasks",
+      },
+    });
+
     return NextResponse.json({ success: true, task: updated });
   } catch (err: unknown) {
     return NextResponse.json(
@@ -222,6 +257,18 @@ export async function DELETE(
     }
 
     await db.crmTask.delete({ where: { id } });
+
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "TASKS",
+      action: "DELETED",
+      entityId: id,
+      entityRef: existing.title,
+      summary: `Deleted CRM Task "${existing.title}"`,
+    });
+
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
     return NextResponse.json(

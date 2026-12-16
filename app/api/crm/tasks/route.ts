@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { getScopeFilter } from "@/lib/auth/rbac";
 import { isSuperAdminUser } from "@/lib/auth/role-utils";
 import { AI_AGENT_EMAIL } from "@/lib/ai/agent";
+import { logUserActivity } from "@/lib/activityLogger";
 
 export const dynamic = "force-dynamic";
 
@@ -388,6 +389,18 @@ export async function POST(req: NextRequest) {
         }
       }
       return created;
+    });
+
+    await logUserActivity({
+      userId: user.id,
+      actorName: user.name,
+      suite: "CRM",
+      module: "TASKS",
+      action: "CREATED",
+      entityId: createdTasks[0]?.id ?? null,
+      entityRef: finalTitle,
+      summary: `Assigned CRM Task "${finalTitle}" (${d.priority}) to ${createdTasks.length} member${createdTasks.length === 1 ? "" : "s"}`,
+      metadata: { href: "/crm/tasks" },
     });
 
     return NextResponse.json(
