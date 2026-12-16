@@ -3,6 +3,8 @@ import PageTransition from "@/components/animations/PageTransition";
 import DealsView from "@/components/crm/DealsView";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getOperationRbacFlags } from "@/lib/crm/operations-helpers";
+import { resolveAuthorizedViewAsUser } from "@/lib/auth/view-as";
+import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
 import {
   getDealsAction,
   getDealMasterDataAction,
@@ -15,6 +17,10 @@ interface PageProps {
   searchParams: Promise<{
     dealId?: string;
     openDealId?: string;
+    viewAsUserId?: string;
+    stage?: string;
+    from?: string;
+    to?: string;
   }>;
 }
 
@@ -29,7 +35,26 @@ export default async function CRMDealsPage({ searchParams }: PageProps) {
   ]);
   const { isOperationHod } = user ? getOperationRbacFlags(user) : { isOperationHod: false };
 
-  const deals = dealsRes.data?.deals || [];
+  let viewAsContext = null;
+  if (user && resolvedParams.viewAsUserId) {
+    try {
+      viewAsContext = await resolveAuthorizedViewAsUser(user, resolvedParams.viewAsUserId);
+    } catch {
+      viewAsContext = null;
+    }
+  }
+  const isInspecting = Boolean(viewAsContext?.isInspecting && viewAsContext?.inspectedEmployee);
+  const inspectedEmployee = viewAsContext?.inspectedEmployee || null;
+
+  const rawDeals = dealsRes.data?.deals || [];
+  const deals =
+    isInspecting && inspectedEmployee
+      ? rawDeals.filter(
+          (d) =>
+            d.assignedEmployeeId === inspectedEmployee.id ||
+            d.partnerBdmId === inspectedEmployee.id
+        )
+      : rawDeals;
   let focusedDeal = focusDealId
     ? deals.find((d) => d.id === focusDealId || d.dealNumber === focusDealId) || null
     : null;
@@ -63,6 +88,15 @@ export default async function CRMDealsPage({ searchParams }: PageProps) {
         description="Comprehensive deal lifecycle, 50-50 partner BDM revenue splits, master client/company record synchronization, and Accounts-to-Legal verification gates."
         departmentBadge="CRM COMMERCIAL"
       />
+
+      {isInspecting && inspectedEmployee && (
+        <div className="mb-4">
+          <ViewAsOversightBanner
+            inspectedEmployee={inspectedEmployee}
+            currentSurface="CRM"
+          />
+        </div>
+      )}
 
       <DealsView
         initialDeals={deals}

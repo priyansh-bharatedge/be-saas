@@ -2,6 +2,8 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getSalesFunnelWorkspaceAction } from "@/lib/actions/sales-funnel";
+import { resolveAuthorizedViewAsUser } from "@/lib/auth/view-as";
+import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
 import DepartmentHeader from "@/components/layout/DepartmentHeader";
 import PageTransition from "@/components/animations/PageTransition";
 import SalesFunnelView from "@/components/crm/SalesFunnelView";
@@ -9,7 +11,7 @@ import SalesFunnelView from "@/components/crm/SalesFunnelView";
 export const dynamic = "force-dynamic";
 
 interface SalesFunnelPageProps {
-  searchParams: Promise<{ sheetId?: string }>;
+  searchParams: Promise<{ sheetId?: string; viewAsUserId?: string; followUp?: string }>;
 }
 
 export default async function SalesFunnelPage({
@@ -21,9 +23,44 @@ export default async function SalesFunnelPage({
   }
 
   const resolvedParams = await searchParams;
-  const res = await getSalesFunnelWorkspaceAction({
+  let viewAsContext = null;
+  if (resolvedParams?.viewAsUserId) {
+    try {
+      viewAsContext = await resolveAuthorizedViewAsUser(user, resolvedParams.viewAsUserId);
+    } catch {
+      viewAsContext = null;
+    }
+  }
+  const isInspecting = Boolean(viewAsContext?.isInspecting && viewAsContext?.inspectedEmployee);
+  const inspectedEmployee = viewAsContext?.inspectedEmployee || null;
+
+  let res = await getSalesFunnelWorkspaceAction({
     sheetId: resolvedParams?.sheetId,
   });
+
+  if (
+    res.success &&
+    res.data &&
+    isInspecting &&
+    inspectedEmployee &&
+    !resolvedParams?.sheetId &&
+    res.data.activeSheet?.ownerBdmId !== inspectedEmployee.id
+  ) {
+    const targetSheet = res.data.sheets.find(
+      (s) => s.ownerBdmId === inspectedEmployee.id && s.sheetType === "BDM_SHEET"
+    ) || res.data.sheets.find((s) => s.ownerBdmId === inspectedEmployee.id);
+    if (targetSheet) {
+      res = await getSalesFunnelWorkspaceAction({ sheetId: targetSheet.id });
+    }
+  }
+
+  const followUpParam = (resolvedParams?.followUp || "").toLowerCase();
+  const initialFollowUpFilter =
+    followUpParam === "due_today"
+      ? "DUE_TODAY"
+      : followUpParam === "missed"
+      ? "MISSED"
+      : "ALL";
 
   if (!res.success || !res.data) {
     return (
@@ -52,6 +89,15 @@ export default async function SalesFunnelPage({
         departmentBadge="CRM FUNNEL"
       />
 
+      {isInspecting && inspectedEmployee && (
+        <div className="mb-4">
+          <ViewAsOversightBanner
+            inspectedEmployee={inspectedEmployee}
+            currentSurface="CRM"
+          />
+        </div>
+      )}
+
       <Suspense
         fallback={
           <div className="p-10 text-center text-xs text-slate-400">
@@ -67,7 +113,7 @@ export default async function SalesFunnelPage({
           canManageWorkspace={d.canManageWorkspace}
           canMassDeleteFunnel={d.canMassDeleteFunnel}
           canRunEscalations={d.canRunEscalations}
-          canEditActiveSheet={d.canEditActiveSheet}
+          canEditActiveSheet={isInspecting ? false : d.canEditActiveSheet}
           canApproveExtendedFollowUp={d.canApproveExtendedFollowUp}
           initialPendingHodApprovals={d.pendingHodApprovals}
           userFunnelRole={d.userFunnelRole}
@@ -77,6 +123,7 @@ export default async function SalesFunnelPage({
           initialMissedCount={d.missedFollowUpCount}
           initialDueTodayCount={d.dueTodayCount}
           employees={d.employees}
+          initialFollowUpFilter={initialFollowUpFilter}
         />
       </Suspense>
     </PageTransition>

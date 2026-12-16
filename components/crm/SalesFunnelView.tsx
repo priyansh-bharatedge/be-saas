@@ -100,6 +100,7 @@ interface SalesFunnelViewProps {
   initialMissedCount: number;
   initialDueTodayCount: number;
   employees: FunnelEmployeeOption[];
+  initialFollowUpFilter?: "ALL" | "DUE_TODAY" | "MISSED" | "UPCOMING";
 }
 
 const STANDARD_FUNNEL_KEYS = new Set([
@@ -200,6 +201,7 @@ export default function SalesFunnelView({
   initialMissedCount,
   initialDueTodayCount,
   employees,
+  initialFollowUpFilter = "ALL",
 }: SalesFunnelViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -251,7 +253,7 @@ export default function SalesFunnelView({
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [tierFilter, setTierFilter] = useState<string>("ALL");
-  const [followUpFilter, setFollowUpFilter] = useState<string>("ALL");
+  const [followUpFilter, setFollowUpFilter] = useState<string>(initialFollowUpFilter || "ALL");
   const [bdmFilter, setBdmFilter] = useState<string>("ALL");
   const [dateFrom, setDateFrom] = useState<string>("");
   const [dateTo, setDateTo] = useState<string>("");

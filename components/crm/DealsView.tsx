@@ -129,16 +129,19 @@ export default function DealsView({
   const searchParams = useSearchParams();
   const openDealId = searchParams.get("openDealId");
   const focusDealId = searchParams.get("dealId");
+  const urlStage = searchParams.get("stage") || "ALL";
+  const urlFrom = searchParams.get("from") || "";
+  const urlTo = searchParams.get("to") || "";
 
   const [deals, setDeals] = useState<SerializedDeal[]>(initialDeals);
   const [activeTab, setActiveTab] = useState<string>(isLegalUser && !canManageAll ? "LEGAL_ALL" : "ALL");
   const [legalSubTab, setLegalSubTab] = useState<"ALL" | "IN_PROGRESS" | "COMPLETED">("ALL");
   const [search, setSearch] = useState("");
-  const [stageFilter, setStageFilter] = useState<string>("ALL");
+  const [stageFilter, setStageFilter] = useState<string>(urlStage);
   const [teamTypeFilter, setTeamTypeFilter] = useState<string>("ALL");
   const [serviceFilter, setServiceFilter] = useState<string>("ALL");
-  const [dateFrom, setDateFrom] = useState<string>("");
-  const [dateTo, setDateTo] = useState<string>("");
+  const [dateFrom, setDateFrom] = useState<string>(urlFrom);
+  const [dateTo, setDateTo] = useState<string>(urlTo);
   const [bookingSortOrder, setBookingSortOrder] = useState<"desc" | "asc" | null>(null);
   const [dynLogic, setDynLogic] = useState<FilterLogic>("AND");
   const [dynConditions, setDynConditions] = useState<FilterCondition[]>([]);

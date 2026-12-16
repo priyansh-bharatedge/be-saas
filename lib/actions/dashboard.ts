@@ -29,6 +29,7 @@ import {
   Role,
 } from "@prisma/client";
 import { getAggregatedSalesCallStats } from "@/lib/hrms/sales-reports";
+import { isClosedFunnelStatus } from "@/lib/hrms/sales-funnel";
 import {
   computeEmployeePeriodTarget,
   ExecutiveDateRange,
@@ -317,12 +318,15 @@ export async function getDashboardDataAction(params?: {
       }),
       db.salesFunnelEntry.findMany({
         where: {
-          ...(allowedEmployeeIds ? { bdmId: { in: allowedEmployeeIds } } : {}),
-          OR: [
-            { importedAt: { gte: bounds.startDate, lte: bounds.endDate } },
-            { followUpDate: { gte: bounds.startDate, lte: bounds.endDate } },
-            { isMissedFollowUp: true },
-          ],
+          isOpenPool: false,
+          ...(allowedEmployeeIds
+            ? {
+                OR: [
+                  { bdmId: { in: allowedEmployeeIds } },
+                  { sheet: { ownerBdmId: { in: allowedEmployeeIds } } },
+                ],
+              }
+            : {}),
         },
         select: {
           id: true,
@@ -610,9 +614,11 @@ export async function getDashboardDataAction(params?: {
         (fuStr && fuStr >= bounds.startDateStr && fuStr <= bounds.endDateStr);
       if (inRange) funnelEntriesCount += 1;
 
-      const isClosed = fe.status === "Converted" || fe.status === "Not Interested";
+      const isClosed = isClosedFunnelStatus(fe.status);
       if (!isClosed && fuStr === todayIstStr) funnelDueTodayCount += 1;
-      if (!isClosed && fe.isMissedFollowUp) funnelMissedCount += 1;
+      if (!isClosed && (fe.isMissedFollowUp || (fuStr !== null && fuStr < todayIstStr))) {
+        funnelMissedCount += 1;
+      }
       if (fe.status === "Converted" && inRange) funnelConvertedCount += 1;
     }
 

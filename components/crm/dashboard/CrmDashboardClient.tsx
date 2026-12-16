@@ -409,6 +409,9 @@ export default function CrmDashboardClient({
             selectedMonth={data.selectedMonth}
             selectedYear={data.selectedYear}
             dateRangeLabel={data.dateRange.label}
+            viewAsUserId={viewAsUserId}
+            dateFrom={data.dateRange.startDate}
+            dateTo={data.dateRange.endDate}
             scopeMode={scopeInfo.mode}
             scopedSummary={data.salesData.scopedSummary}
             topServices={data.salesData.topServices}

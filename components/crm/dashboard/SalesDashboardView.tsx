@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   Target,
   TrendingUp,
@@ -44,6 +45,9 @@ interface SalesDashboardViewProps {
   selectedMonth: number;
   selectedYear: number;
   dateRangeLabel?: string;
+  viewAsUserId?: string;
+  dateFrom?: string;
+  dateTo?: string;
   scopeMode?: "OWN" | "TEAM" | "DEPARTMENT" | "ORG";
   scopedSummary?: SalesKpiMetrics;
   topServices?: SalesTopServiceItem[];
@@ -65,6 +69,9 @@ export default function SalesDashboardView({
   selectedMonth,
   selectedYear,
   dateRangeLabel,
+  viewAsUserId,
+  dateFrom,
+  dateTo,
   scopeMode,
   scopedSummary,
   topServices = [],
@@ -461,50 +468,107 @@ export default function SalesDashboardView({
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/60">
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                      Leads Captured
-                    </span>
+                  <Link
+                    href={(() => {
+                      const p = new URLSearchParams();
+                      if (viewAsUserId) p.set("viewAsUserId", viewAsUserId);
+                      if (dateFrom) p.set("from", dateFrom);
+                      if (dateTo) p.set("to", dateTo);
+                      const qs = p.toString();
+                      return `/crm/leads${qs ? `?${qs}` : ""}`;
+                    })()}
+                    className="p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/60 cursor-pointer hover:shadow-sm hover:-translate-y-0.5 transition-all group block"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                        Leads Captured
+                      </span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    </div>
                     <span className="text-lg font-extrabold text-slate-900">
                       {pipeline.leadsCount}
                     </span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/60">
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">
-                      Prospect Rows
-                    </span>
+                  </Link>
+                  <Link
+                    href={(() => {
+                      const p = new URLSearchParams();
+                      if (viewAsUserId) p.set("viewAsUserId", viewAsUserId);
+                      if (dateFrom) p.set("from", dateFrom);
+                      if (dateTo) p.set("to", dateTo);
+                      const qs = p.toString();
+                      return `/crm/prospects${qs ? `?${qs}` : ""}`;
+                    })()}
+                    className="p-2.5 rounded-xl bg-slate-50/90 border border-slate-200/60 cursor-pointer hover:shadow-sm hover:-translate-y-0.5 transition-all group block"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                        Prospect Rows
+                      </span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    </div>
                     <span className="text-lg font-extrabold text-slate-900">
                       {pipeline.prospectRowsCount}
                     </span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200/70">
-                    <span className="text-[10px] text-amber-700 uppercase font-bold block">
-                      Funnel Due Today
-                    </span>
+                  </Link>
+                  <Link
+                    href={(() => {
+                      const p = new URLSearchParams();
+                      p.set("followUp", "due_today");
+                      if (viewAsUserId) p.set("viewAsUserId", viewAsUserId);
+                      return `/crm/sales-funnel?${p.toString()}`;
+                    })()}
+                    className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200/70 cursor-pointer hover:shadow-sm hover:-translate-y-0.5 transition-all group block"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-amber-700 uppercase font-bold block">
+                        Funnel Due Today
+                      </span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-amber-700 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    </div>
                     <span className="text-lg font-extrabold text-amber-800">
                       {pipeline.funnelDueTodayCount}
                     </span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-rose-50/80 border border-rose-200/70">
-                    <span className="text-[10px] text-rose-700 uppercase font-bold block">
-                      Missed Follow-Ups
-                    </span>
+                  </Link>
+                  <Link
+                    href={(() => {
+                      const p = new URLSearchParams();
+                      p.set("followUp", "missed");
+                      if (viewAsUserId) p.set("viewAsUserId", viewAsUserId);
+                      return `/crm/sales-funnel?${p.toString()}`;
+                    })()}
+                    className="p-2.5 rounded-xl bg-rose-50/80 border border-rose-200/70 cursor-pointer hover:shadow-sm hover:-translate-y-0.5 transition-all group block"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-rose-700 uppercase font-bold block">
+                        Missed Follow-Ups
+                      </span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-rose-700 opacity-0 group-hover:opacity-100 transition-opacity" />
+                    </div>
                     <span className="text-lg font-extrabold text-rose-700">
                       {pipeline.funnelMissedCount}
                     </span>
-                  </div>
+                  </Link>
                 </div>
 
                 <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
-                  {Object.entries(pipeline.dealsByStage).map(([stage, count]) => (
-                    <Badge
-                      key={stage}
-                      variant="outline"
-                      className="text-[10px] font-semibold bg-white text-slate-700"
-                    >
-                      {stage.replace(/_/g, " ")}: {count}
-                    </Badge>
-                  ))}
+                  {Object.entries(pipeline.dealsByStage).map(([stage, count]) => {
+                    const p = new URLSearchParams();
+                    p.set("stage", stage);
+                    if (viewAsUserId) p.set("viewAsUserId", viewAsUserId);
+                    if (dateFrom) p.set("from", dateFrom);
+                    if (dateTo) p.set("to", dateTo);
+                    return (
+                      <Link key={stage} href={`/crm/deals?${p.toString()}`}>
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-semibold bg-white text-slate-700 hover:border-[#F0944D] hover:text-[#C66318] cursor-pointer transition-colors inline-flex items-center gap-1 group"
+                        >
+                          <span>{stage.replace(/_/g, " ")}: {count}</span>
+                          <ArrowUpRight className="w-2.5 h-2.5 opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </Badge>
+                      </Link>
+                    );
+                  })}
                   {Object.keys(pipeline.dealsByStage).length === 0 && (
                     <span className="text-[11px] text-slate-400">
                       No booked deals in selected period.
