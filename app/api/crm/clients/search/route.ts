@@ -24,7 +24,9 @@ export async function GET(req: NextRequest) {
     const phone = searchParams.get("phone")?.trim() || "";
     const email = searchParams.get("email")?.trim() || "";
     const checkDuplicate = searchParams.get("checkDuplicate") === "true";
-    const limit = Math.min(parseInt(searchParams.get("limit") || "15", 10), 50);
+    const fetchAll = searchParams.get("all") === "true";
+    const requestedLimit = parseInt(searchParams.get("limit") || (fetchAll ? "2000" : "15"), 10);
+    const limit = Math.min(Number.isFinite(requestedLimit) ? requestedLimit : 15, fetchAll ? 5000 : 500);
 
     // Duplicate check mode for Client Form real-time validation
     if (checkDuplicate && (phone || email)) {
@@ -73,8 +75,8 @@ export async function GET(req: NextRequest) {
 
     const clients = await db.client.findMany({
       where,
-      take: limit,
-      orderBy: { createdAt: "desc" },
+      ...(fetchAll ? {} : { take: limit }),
+      orderBy: fetchAll ? { name: "asc" } : { createdAt: "desc" },
       select: {
         id: true,
         clientNumber: true,

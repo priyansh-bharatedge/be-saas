@@ -31,12 +31,14 @@ export function StickyHorizontalTable({
     }
   }, []);
 
+  const hasCustomOverflowY = scrollContainerClassName.includes("overflow-y-");
+
   return (
     <div className={`relative w-full min-w-0 max-w-full ${className}`}>
       <div
         ref={contentRef}
         onWheel={handleWheel}
-        className={`w-full max-w-full overflow-x-auto overflow-y-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${scrollContainerClassName}`}
+        className={`w-full max-w-full overflow-x-auto ${hasCustomOverflowY ? "" : "overflow-y-visible"} [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${scrollContainerClassName}`}
       >
         {children}
       </div>

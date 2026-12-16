@@ -1569,6 +1569,7 @@ export async function getDealMasterDataAction(): Promise<
         where: clientWhere,
         select: {
           id: true,
+          clientNumber: true,
           name: true,
           phone: true,
           alternatePhone: true,
@@ -1582,7 +1583,6 @@ export async function getDealMasterDataAction(): Promise<
           company: { select: { name: true } },
         },
         orderBy: { name: "asc" },
-        take: 150,
       }),
       db.company.findMany({
         where: companyWhere,
@@ -1594,7 +1594,6 @@ export async function getDealMasterDataAction(): Promise<
           address: true,
         },
         orderBy: { name: "asc" },
-        take: 150,
       }),
       db.employee.findMany({
         where: { status: "ACTIVE" },
@@ -1625,6 +1624,7 @@ export async function getDealMasterDataAction(): Promise<
         })),
         clients: clients.map((c) => ({
           id: c.id,
+          clientNumber: c.clientNumber,
           name: c.name,
           phone: c.phone,
           alternatePhone: c.alternatePhone,

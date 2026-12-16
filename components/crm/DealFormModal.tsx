@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -37,6 +37,9 @@ import {
   Cog,
   Layers,
   X,
+  Search,
+  ChevronDown,
+  Check,
 } from "lucide-react";
 import {
   dealFormSchema,
@@ -433,13 +436,172 @@ export default function DealFormModal({
 
       setServiceLines([createEmptyDealService()]);
       setUploadedScreenshots([]);
+      setSelectedClientId("");
+      setSelectedCompanyId("");
+      setClientSearchQuery("");
+      setCompanySearchQuery("");
+      setClientDropdownOpen(false);
+      setCompanyDropdownOpen(false);
     }
   }, [deal, open, reset, masterData.employees]);
 
+  // Live clients list (syncs with masterData + fetches all 306+ clients on modal open)
+  const [liveClients, setLiveClients] = useState<DealMasterData["clients"]>(masterData.clients);
+  useEffect(() => {
+    setLiveClients(masterData.clients);
+  }, [masterData.clients]);
+
+  useEffect(() => {
+    if (!open || isEditing) return;
+    let cancelled = false;
+    fetch("/api/crm/clients/search?all=true", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled || !json?.success || !Array.isArray(json.clients)) return;
+        const mapped: DealMasterData["clients"] = json.clients.map((c: any) => ({
+          id: c.id,
+          clientNumber: c.clientNumber ?? null,
+          name: c.name || "",
+          phone: c.phone || "",
+          alternatePhone: c.alternatePhone ?? null,
+          email: c.email ?? null,
+          gender: c.gender ?? null,
+          state: c.state ?? null,
+          city: c.city ?? null,
+          address: c.address ?? null,
+          companyId: c.companyId ?? null,
+          companyName: c.company?.name || c.companyName || null,
+        }));
+        if (mapped.length > 0) {
+          setLiveClients(mapped);
+        }
+      })
+      .catch(() => {
+        // Fallback silently to masterData.clients
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isEditing]);
+
+  // Searchable Client Combobox State
+  const [selectedClientId, setSelectedClientId] = useState<string>("");
+  const [clientDropdownOpen, setClientDropdownOpen] = useState(false);
+  const [clientSearchQuery, setClientSearchQuery] = useState("");
+  const [clientActiveIndex, setClientActiveIndex] = useState(0);
+  const clientComboboxRef = useRef<HTMLDivElement>(null);
+  const clientSearchInputRef = useRef<HTMLInputElement>(null);
+
+  // Searchable Company Combobox State
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>("");
+  const [companyDropdownOpen, setCompanyDropdownOpen] = useState(false);
+  const [companySearchQuery, setCompanySearchQuery] = useState("");
+  const [companyActiveIndex, setCompanyActiveIndex] = useState(0);
+  const companyComboboxRef = useRef<HTMLDivElement>(null);
+  const companySearchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!clientDropdownOpen && !companyDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        clientDropdownOpen &&
+        clientComboboxRef.current &&
+        !clientComboboxRef.current.contains(e.target as Node)
+      ) {
+        setClientDropdownOpen(false);
+      }
+      if (
+        companyDropdownOpen &&
+        companyComboboxRef.current &&
+        !companyComboboxRef.current.contains(e.target as Node)
+      ) {
+        setCompanyDropdownOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setClientDropdownOpen(false);
+        setCompanyDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [clientDropdownOpen, companyDropdownOpen]);
+
+  useEffect(() => {
+    if (clientDropdownOpen) {
+      setClientActiveIndex(0);
+      requestAnimationFrame(() => clientSearchInputRef.current?.focus());
+    }
+  }, [clientDropdownOpen]);
+
+  useEffect(() => {
+    if (companyDropdownOpen) {
+      setCompanyActiveIndex(0);
+      requestAnimationFrame(() => companySearchInputRef.current?.focus());
+    }
+  }, [companyDropdownOpen]);
+
+  const filteredClients = useMemo(() => {
+    const q = clientSearchQuery.trim().toLowerCase();
+    if (!q) return liveClients;
+    const qDigits = q.replace(/[^\d]/g, "").replace(/^91(?=\d{10}$)/, "");
+    return liveClients.filter((c) => {
+      if (c.name.toLowerCase().includes(q)) return true;
+      if (c.email && c.email.toLowerCase().includes(q)) return true;
+      if (c.clientNumber && c.clientNumber.toLowerCase().includes(q)) return true;
+      if (c.companyName && c.companyName.toLowerCase().includes(q)) return true;
+      const p1 = (c.phone || "").replace(/[^\d]/g, "");
+      const p2 = (c.alternatePhone || "").replace(/[^\d]/g, "");
+      if (qDigits && (p1.includes(qDigits) || p2.includes(qDigits))) return true;
+      if ((c.phone || "").toLowerCase().includes(q)) return true;
+      if ((c.alternatePhone || "").toLowerCase().includes(q)) return true;
+      return false;
+    });
+  }, [liveClients, clientSearchQuery]);
+
+  const filteredCompanies = useMemo(() => {
+    const q = companySearchQuery.trim().toLowerCase();
+    if (!q) return masterData.companies;
+    return masterData.companies.filter(
+      (co) =>
+        co.name.toLowerCase().includes(q) ||
+        (co.companyType && co.companyType.toLowerCase().includes(q))
+    );
+  }, [masterData.companies, companySearchQuery]);
+
+  const selectedClientObj = useMemo(
+    () => liveClients.find((c) => c.id === selectedClientId) || null,
+    [liveClients, selectedClientId]
+  );
+
+  const selectedCompanyObj = useMemo(
+    () => masterData.companies.find((co) => co.id === selectedCompanyId) || null,
+    [masterData.companies, selectedCompanyId]
+  );
+
+  const handleClearClient = () => {
+    setSelectedClientId("");
+    setValue("clientId", "");
+    setValue("clientName", "");
+    setValue("clientPhone", "");
+    setValue("clientEmail", "");
+    setValue("clientAlternatePhone", "");
+    setValue("clientGender", "");
+    setValue("clientAddress", "");
+    setClientDropdownOpen(false);
+    setClientSearchQuery("");
+  };
+
   const handleSelectClient = (clientId: string) => {
-    const client = masterData.clients.find((c) => c.id === clientId);
+    const client = liveClients.find((c) => c.id === clientId);
     if (!client) return;
 
+    setSelectedClientId(client.id);
     setValue("clientId", client.id);
     setValue("clientName", client.name);
     setValue("clientPhone", client.phone);
@@ -454,6 +616,7 @@ export default function DealFormModal({
       setValue("companyName", client.companyName);
       if (client.companyId) {
         setValue("companyId", client.companyId);
+        setSelectedCompanyId(client.companyId);
         const comp = masterData.companies.find((co) => co.id === client.companyId);
         if (comp) {
           setValue("companyType", comp.companyType || "Private Limited Company");
@@ -462,17 +625,32 @@ export default function DealFormModal({
         }
       }
     }
+    setClientDropdownOpen(false);
+    setClientSearchQuery("");
+  };
+
+  const handleClearCompany = () => {
+    setSelectedCompanyId("");
+    setValue("companyId", "");
+    setValue("companyName", "");
+    setValue("companyIncorporatedDate", "");
+    setValue("companyAddress", "");
+    setCompanyDropdownOpen(false);
+    setCompanySearchQuery("");
   };
 
   const handleSelectCompany = (companyId: string) => {
     const comp = masterData.companies.find((co) => co.id === companyId);
     if (!comp) return;
 
+    setSelectedCompanyId(comp.id);
     setValue("companyId", comp.id);
     setValue("companyName", comp.name);
     setValue("companyType", comp.companyType || "Private Limited Company");
     setValue("companyIncorporatedDate", comp.incorporatedDate || "");
     setValue("companyAddress", comp.address || "");
+    setCompanyDropdownOpen(false);
+    setCompanySearchQuery("");
   };
 
   const handleSelectService = (index: number, serviceId: string) => {
@@ -812,23 +990,126 @@ export default function DealFormModal({
                 </h4>
               </div>
 
-              {masterData.clients.length > 0 && !isEditing && (
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-medium text-slate-500">Pick Existing:</span>
-                  <select
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 shadow-xs focus:ring-2 focus:ring-[#F0944D]/20"
-                    onChange={(e) => handleSelectClient(e.target.value)}
-                    defaultValue=""
-                  >
-                    <option value="" disabled>
-                      Select client...
-                    </option>
-                    {masterData.clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.phone})
-                      </option>
-                    ))}
-                  </select>
+              {liveClients.length > 0 && !isEditing && (
+                <div className="flex items-center gap-2 relative" ref={clientComboboxRef}>
+                  <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                    Pick Existing:
+                  </span>
+                  <div className="relative w-64 sm:w-72">
+                    <button
+                      type="button"
+                      onClick={() => setClientDropdownOpen((p) => !p)}
+                      className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 shadow-xs flex items-center justify-between gap-2 hover:border-[#F0944D]/60 focus:outline-none focus:ring-2 focus:ring-[#F0944D]/20 cursor-pointer"
+                    >
+                      <span className="truncate text-left">
+                        {selectedClientObj
+                          ? `${selectedClientObj.name} (${selectedClientObj.phone})`
+                          : `Select client... (${liveClients.length})`}
+                      </span>
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </button>
+
+                    {clientDropdownOpen && (
+                      <div className="absolute right-0 top-full mt-1.5 w-80 sm:w-96 rounded-xl bg-white border border-slate-200 shadow-xl z-50 overflow-hidden">
+                        <div className="p-2 border-b border-slate-100 bg-[#FCFAF7] sticky top-0">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              ref={clientSearchInputRef}
+                              type="text"
+                              value={clientSearchQuery}
+                              onChange={(e) => {
+                                setClientSearchQuery(e.target.value);
+                                setClientActiveIndex(0);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "ArrowDown") {
+                                  e.preventDefault();
+                                  setClientActiveIndex((prev) =>
+                                    Math.min(prev + 1, Math.max(0, filteredClients.length - 1))
+                                  );
+                                } else if (e.key === "ArrowUp") {
+                                  e.preventDefault();
+                                  setClientActiveIndex((prev) => Math.max(0, prev - 1));
+                                } else if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  const target = filteredClients[clientActiveIndex];
+                                  if (target) handleSelectClient(target.id);
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  setClientDropdownOpen(false);
+                                }
+                              }}
+                              placeholder="Search by client name, phone, email, or CL-ID..."
+                              className="w-full h-8 pl-8 pr-7 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#F0944D]/30"
+                            />
+                            {clientSearchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setClientSearchQuery("")}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                          <button
+                            type="button"
+                            onClick={handleClearClient}
+                            className="w-full px-3 py-2 text-left text-[11px] font-semibold text-[#C66318] bg-orange-50/40 hover:bg-orange-50 flex items-center justify-between cursor-pointer"
+                          >
+                            <span>+ Clear Selection / Create New Client</span>
+                            {!selectedClientId && <Check className="w-3.5 h-3.5 text-[#F0944D]" />}
+                          </button>
+
+                          {filteredClients.length === 0 ? (
+                            <div className="px-3 py-6 text-center text-xs text-slate-400">
+                              No clients match &ldquo;{clientSearchQuery}&rdquo;.
+                            </div>
+                          ) : (
+                            filteredClients.map((c, idx) => {
+                              const isSelected = selectedClientId === c.id;
+                              const isActive = idx === clientActiveIndex;
+                              return (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onClick={() => handleSelectClient(c.id)}
+                                  onMouseEnter={() => setClientActiveIndex(idx)}
+                                  className={`w-full px-3 py-2 text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? "bg-orange-50/80"
+                                      : isActive
+                                      ? "bg-slate-50"
+                                      : "hover:bg-slate-50"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold text-slate-900 truncate">
+                                      {c.name}
+                                    </span>
+                                    {c.clientNumber && (
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                                        {c.clientNumber}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                                    {[c.phone, c.email, c.companyName]
+                                      .filter(Boolean)
+                                      .join(" • ")}
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1031,22 +1312,118 @@ export default function DealFormModal({
               </div>
 
               {masterData.companies.length > 0 && !isEditing && (
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-medium text-slate-500">Pick Company:</span>
-                  <select
-                    className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 shadow-xs"
-                    onChange={(e) => handleSelectCompany(e.target.value)}
-                    defaultValue=""
-                  >
-                    <option value="" disabled>
-                      Select registered company...
-                    </option>
-                    {masterData.companies.map((co) => (
-                      <option key={co.id} value={co.id}>
-                        {co.name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex items-center gap-2 relative" ref={companyComboboxRef}>
+                  <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                    Pick Company:
+                  </span>
+                  <div className="relative w-64 sm:w-72">
+                    <button
+                      type="button"
+                      onClick={() => setCompanyDropdownOpen((p) => !p)}
+                      className="w-full h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 shadow-xs flex items-center justify-between gap-2 hover:border-[#F0944D]/60 focus:outline-none focus:ring-2 focus:ring-[#F0944D]/20 cursor-pointer"
+                    >
+                      <span className="truncate text-left">
+                        {selectedCompanyObj
+                          ? selectedCompanyObj.name
+                          : `Select registered company... (${masterData.companies.length})`}
+                      </span>
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </button>
+
+                    {companyDropdownOpen && (
+                      <div className="absolute right-0 top-full mt-1.5 w-80 sm:w-96 rounded-xl bg-white border border-slate-200 shadow-xl z-50 overflow-hidden">
+                        <div className="p-2 border-b border-slate-100 bg-[#FCFAF7] sticky top-0">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              ref={companySearchInputRef}
+                              type="text"
+                              value={companySearchQuery}
+                              onChange={(e) => {
+                                setCompanySearchQuery(e.target.value);
+                                setCompanyActiveIndex(0);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "ArrowDown") {
+                                  e.preventDefault();
+                                  setCompanyActiveIndex((prev) =>
+                                    Math.min(prev + 1, Math.max(0, filteredCompanies.length - 1))
+                                  );
+                                } else if (e.key === "ArrowUp") {
+                                  e.preventDefault();
+                                  setCompanyActiveIndex((prev) => Math.max(0, prev - 1));
+                                } else if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  const target = filteredCompanies[companyActiveIndex];
+                                  if (target) handleSelectCompany(target.id);
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  setCompanyDropdownOpen(false);
+                                }
+                              }}
+                              placeholder="Search company name or type..."
+                              className="w-full h-8 pl-8 pr-7 rounded-lg border border-slate-200 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#F0944D]/30"
+                            />
+                            {companySearchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setCompanySearchQuery("")}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                          <button
+                            type="button"
+                            onClick={handleClearCompany}
+                            className="w-full px-3 py-2 text-left text-[11px] font-semibold text-[#C66318] bg-orange-50/40 hover:bg-orange-50 flex items-center justify-between cursor-pointer"
+                          >
+                            <span>+ Clear Selection / Enter New Company</span>
+                            {!selectedCompanyId && <Check className="w-3.5 h-3.5 text-[#F0944D]" />}
+                          </button>
+
+                          {filteredCompanies.length === 0 ? (
+                            <div className="px-3 py-6 text-center text-xs text-slate-400">
+                              No companies match &ldquo;{companySearchQuery}&rdquo;.
+                            </div>
+                          ) : (
+                            filteredCompanies.map((co, idx) => {
+                              const isSelected = selectedCompanyId === co.id;
+                              const isActive = idx === companyActiveIndex;
+                              return (
+                                <button
+                                  key={co.id}
+                                  type="button"
+                                  onClick={() => handleSelectCompany(co.id)}
+                                  onMouseEnter={() => setCompanyActiveIndex(idx)}
+                                  className={`w-full px-3 py-2 text-left transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? "bg-orange-50/80"
+                                      : isActive
+                                      ? "bg-slate-50"
+                                      : "hover:bg-slate-50"
+                                  }`}
+                                >
+                                  <div className="text-xs font-semibold text-slate-900 truncate">
+                                    {co.name}
+                                  </div>
+                                  {co.companyType && (
+                                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                                      {co.companyType}
+                                    </div>
+                                  )}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

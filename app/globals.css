@@ -312,12 +312,12 @@
 
 .be-table-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #94a3b8 #f1f5f9;
+  scrollbar-color: #cbd5e1 #f1f5f9;
 }
 
 .be-table-scroll::-webkit-scrollbar {
-  height: 10px;
-  width: 10px;
+  height: 14px;
+  width: 14px;
 }
 
 .be-table-scroll::-webkit-scrollbar-track {
@@ -326,12 +326,14 @@
 }
 
 .be-table-scroll::-webkit-scrollbar-thumb {
-  background: #94a3b8;
+  background: #cbd5e1;
   border-radius: 9999px;
+  border: 2px solid #f1f5f9;
 }
 
-.be-table-scroll::-webkit-scrollbar-thumb:hover {
-  background: #64748b;
+.be-table-scroll::-webkit-scrollbar-thumb:hover,
+.be-table-scroll::-webkit-scrollbar-thumb:active {
+  background: #f0944d;
 }
 
 .dark .be-table-scroll {

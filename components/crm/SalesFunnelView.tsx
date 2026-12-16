@@ -1122,7 +1122,11 @@ export default function SalesFunnelView({
     return "remark";
   };
 
-  const renderDynamicCell = (col: SerializedFunnelColumn, entry: SerializedFunnelEntry) => {
+  const renderDynamicCell = (
+    col: SerializedFunnelColumn,
+    entry: SerializedFunnelEntry,
+    extraTdClass = ""
+  ) => {
     const draft = getDraft(entry);
     const tierMeta = getMissedEscalationTier(
       Number(draft.ticketSize || entry.ticketSize || 0)
@@ -1132,7 +1136,7 @@ export default function SalesFunnelView({
     switch (col.key) {
       case "bdmEmail":
         return (
-          <td key={col.id} className="py-2.5 px-3 min-w-[165px]">
+          <td key={col.id} className={`py-2.5 px-3 min-w-[165px] ${extraTdClass}`}>
             <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
               {entry.bdmName}
             </div>
@@ -1157,7 +1161,7 @@ export default function SalesFunnelView({
 
       case "contactPersonName":
         return (
-          <td key={col.id} className="py-2.5 px-3 min-w-[140px]">
+          <td key={col.id} className={`py-2.5 px-3 min-w-[140px] ${extraTdClass}`}>
             {editableCell && !isHighValueView ? (
               <input
                 type="text"
@@ -1178,7 +1182,7 @@ export default function SalesFunnelView({
 
       case "companyName":
         return (
-          <td key={col.id} className="py-2.5 px-3 min-w-[165px]">
+          <td key={col.id} className={`py-2.5 px-3 min-w-[165px] ${extraTdClass}`}>
             {editableCell && !isHighValueView ? (
               <div className="flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-[#F0944D] shrink-0" />
@@ -1201,7 +1205,7 @@ export default function SalesFunnelView({
 
       case "phone":
         return (
-          <td key={col.id} className="py-2.5 px-3 min-w-[125px]">
+          <td key={col.id} className={`py-2.5 px-3 min-w-[125px] ${extraTdClass}`}>
             {editableCell && !isHighValueView ? (
               <input
                 type="tel"
@@ -2138,12 +2142,12 @@ export default function SalesFunnelView({
           </div>
 
               {/* Dynamic Spreadsheet Table */}
-              <StickyHorizontalTable>
+              <StickyHorizontalTable scrollContainerClassName="max-h-[calc(100vh-330px)] overflow-y-auto">
                 <table className="min-w-[1400px] w-max text-left border-collapse text-xs">
                   <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900">
                     <tr className="border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                       {canBulkDeleteFunnel && (
-                        <th className="py-2.5 px-3 w-9">
+                        <th className="sticky left-0 z-30 bg-slate-50 dark:bg-slate-900 py-2.5 px-3 w-9">
                           <input
                             ref={(el) => {
                               if (el) {
@@ -2165,8 +2169,15 @@ export default function SalesFunnelView({
                           />
                         </th>
                       )}
-                      {visibleColumns.map((col) => (
-                        <th key={col.id} className="py-2.5 px-3 whitespace-nowrap">
+                      {visibleColumns.map((col, colIdx) => (
+                        <th
+                          key={col.id}
+                          className={`py-2.5 px-3 whitespace-nowrap ${
+                            colIdx === 0
+                              ? `sticky ${canBulkDeleteFunnel ? "left-9" : "left-0"} z-30 bg-slate-50 dark:bg-slate-900 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)]`
+                              : ""
+                          }`}
+                        >
                           {col.label}
                           {col.isRequired && <span className="text-rose-500 ml-0.5">*</span>}
                         </th>
@@ -2222,7 +2233,7 @@ export default function SalesFunnelView({
                               }`}
                           >
                             {canBulkDeleteFunnel && (
-                              <td className="py-2.5 px-3 w-9">
+                              <td className="sticky left-0 z-10 bg-white dark:bg-slate-950 py-2.5 px-3 w-9">
                                 <input
                                   type="checkbox"
                                   checked={selectedIds.has(entry.id)}
@@ -2239,7 +2250,15 @@ export default function SalesFunnelView({
                               </td>
                             )}
 
-                            {visibleColumns.map((col) => renderDynamicCell(col, entry))}
+                            {visibleColumns.map((col, colIdx) =>
+                              renderDynamicCell(
+                                col,
+                                entry,
+                                colIdx === 0
+                                  ? `sticky ${canBulkDeleteFunnel ? "left-9" : "left-0"} z-10 bg-white dark:bg-slate-950 shadow-[2px_0_6px_-2px_rgba(15,23,42,0.08)]`
+                                  : ""
+                              )
+                            )}
 
               {isOpenPoolView && (
                 <td className="py-2.5 px-3 min-w-[190px]">

@@ -170,12 +170,12 @@ export function FixedTableScrollbar({
         width: bounds.width,
         zIndex: 45,
       }}
-      className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-t border-slate-200 dark:border-slate-800 py-1 px-2 sm:pr-64 shadow-sm"
+      className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-t border-slate-200 dark:border-slate-800 py-1 px-2 pr-48 sm:pr-56 shadow-sm"
     >
       <div
         ref={fixedBarRef}
         onScroll={handleFixedScroll}
-        className="w-full overflow-x-auto overflow-y-hidden h-3 be-table-scroll"
+        className="w-full overflow-x-auto overflow-y-hidden h-3.5 be-table-scroll"
         aria-label="Horizontal table scrollbar"
       >
         <div style={{ width: spacerWidth, height: 1 }} />

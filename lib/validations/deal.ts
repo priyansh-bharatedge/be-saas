@@ -390,6 +390,7 @@ export interface DealMasterData {
   }[];
   clients: {
     id: string;
+    clientNumber?: string | null;
     name: string;
     phone: string;
     alternatePhone: string | null;
