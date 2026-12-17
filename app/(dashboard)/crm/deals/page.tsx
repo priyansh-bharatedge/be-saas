@@ -2,6 +2,7 @@ import DepartmentHeader from "@/components/layout/DepartmentHeader";
 import PageTransition from "@/components/animations/PageTransition";
 import DealsView from "@/components/crm/DealsView";
 import { getCurrentUser } from "@/lib/auth/session";
+import { isSuperAdminUser } from "@/lib/auth/rbac";
 import { getOperationRbacFlags } from "@/lib/crm/operations-helpers";
 import { resolveAuthorizedViewAsUser } from "@/lib/auth/view-as";
 import ViewAsOversightBanner from "@/components/layout/ViewAsOversightBanner";
@@ -34,6 +35,9 @@ export default async function CRMDealsPage({ searchParams }: PageProps) {
     getDealMasterDataAction(),
   ]);
   const { isOperationHod } = user ? getOperationRbacFlags(user) : { isOperationHod: false };
+  const isStrictLegalUser = Boolean(
+    user && ((user.department || "").trim().toLowerCase() === "legal" || isSuperAdminUser(user))
+  );
 
   let viewAsContext = null;
   if (user && resolvedParams.viewAsUserId) {
@@ -105,6 +109,7 @@ export default async function CRMDealsPage({ searchParams }: PageProps) {
         isCrossModuleInspect={isCrossModuleInspect}
         isAccountsUser={isAccountsUser}
         isLegalUser={isLegalUser}
+        isStrictLegalUser={isStrictLegalUser}
         isSalesUser={isSalesUser}
         isOperationHod={isOperationHod}
         canManageAll={canManageAll}

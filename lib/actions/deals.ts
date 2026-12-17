@@ -38,6 +38,14 @@ export interface ActionResult<T = unknown> {
   count?: number;
 }
 
+function isStrictLegalOrSuperAdmin(user: {
+  department?: string | null;
+  systemRole?: SystemRole;
+  role?: any;
+}): boolean {
+  return (user.department || "").trim().toLowerCase() === "legal" || isSuperAdminUser(user);
+}
+
 const DEAL_DETAIL_INCLUDE = {
   client: true,
   company: true,
@@ -412,7 +420,15 @@ export async function getDealsAction(params: {
       }),
     ]);
 
-    const serialized: SerializedDeal[] = deals.map((d) => serializeDealDetailRecord(d));
+    const strictLegal = isStrictLegalOrSuperAdmin(user);
+    const serialized: SerializedDeal[] = deals.map((d) => {
+      const rec = serializeDealDetailRecord(d);
+      if (!strictLegal) {
+        rec.legalDocSenderName = null;
+        rec.legalDocReceiverName = null;
+      }
+      return rec;
+    });
 
     return {
       success: true,
@@ -452,6 +468,7 @@ export async function createDealAction(
       userDept.includes("legal") ||
       scope.canManageAll ||
       user.systemRole === SystemRole.SUPER_ADMIN;
+    const canEditLegalDocTracking = isStrictLegalOrSuperAdmin(user);
 
     const parsed = dealFormSchema.parse(raw);
     const istYear = getCurrentIstYear();
@@ -650,10 +667,10 @@ export async function createDealAction(
           paymentScreenshotUrls: normalizedProofUrls,
           agreementTerms: isLegalOrAdmin ? (parsed.agreementTerms || null) : null,
           legalRemarks: isLegalOrAdmin ? (parsed.legalRemarks || null) : null,
-          legalDocSenderName: isLegalOrAdmin ? (parsed.legalDocSenderName || null) : null,
-          legalDocSenderDate: isLegalOrAdmin && parsed.legalDocSenderDate ? new Date(parsed.legalDocSenderDate) : null,
-          legalDocReceiverName: isLegalOrAdmin ? (parsed.legalDocReceiverName || null) : null,
-          legalDocReceiverDate: isLegalOrAdmin && parsed.legalDocReceiverDate ? new Date(parsed.legalDocReceiverDate) : null,
+          legalDocSenderName: canEditLegalDocTracking ? (parsed.legalDocSenderName || null) : null,
+          legalDocSenderDate: canEditLegalDocTracking && parsed.legalDocSenderDate ? new Date(parsed.legalDocSenderDate) : null,
+          legalDocReceiverName: canEditLegalDocTracking ? (parsed.legalDocReceiverName || null) : null,
+          legalDocReceiverDate: canEditLegalDocTracking && parsed.legalDocReceiverDate ? new Date(parsed.legalDocReceiverDate) : null,
           isQualityPassed: parsed.isQualityPassed || false,
           qualityRemarks: parsed.qualityRemarks || null,
           notes: parsed.notes || null,
@@ -846,6 +863,7 @@ export async function updateDealAction(
       userDept.includes("legal") ||
       scope.canManageAll ||
       user.systemRole === SystemRole.SUPER_ADMIN;
+    const canEditLegalDocTracking = isStrictLegalOrSuperAdmin(user);
 
     const parsed = dealFormSchema.parse(raw);
 
@@ -1049,12 +1067,12 @@ export async function updateDealAction(
           paymentScreenshotUrls: normalizedProofUrls,
           agreementTerms: isLegalOrAdmin ? (parsed.agreementTerms || null) : existing.agreementTerms,
           legalRemarks: isLegalOrAdmin ? (parsed.legalRemarks || null) : existing.legalRemarks,
-          legalDocSenderName: isLegalOrAdmin ? (parsed.legalDocSenderName || null) : existing.legalDocSenderName,
-          legalDocSenderDate: isLegalOrAdmin
+          legalDocSenderName: canEditLegalDocTracking ? (parsed.legalDocSenderName || null) : existing.legalDocSenderName,
+          legalDocSenderDate: canEditLegalDocTracking
             ? (parsed.legalDocSenderDate ? new Date(parsed.legalDocSenderDate) : null)
             : existing.legalDocSenderDate,
-          legalDocReceiverName: isLegalOrAdmin ? (parsed.legalDocReceiverName || null) : existing.legalDocReceiverName,
-          legalDocReceiverDate: isLegalOrAdmin
+          legalDocReceiverName: canEditLegalDocTracking ? (parsed.legalDocReceiverName || null) : existing.legalDocReceiverName,
+          legalDocReceiverDate: canEditLegalDocTracking
             ? (parsed.legalDocReceiverDate ? new Date(parsed.legalDocReceiverDate) : null)
             : existing.legalDocReceiverDate,
           isQualityPassed: parsed.isQualityPassed || false,

@@ -48,6 +48,7 @@ interface DealDetailModalProps {
   onSelectOperation?: (operationId: string) => void;
   canEdit?: boolean;
   isSalesUser?: boolean;
+  isStrictLegalUser?: boolean;
   canVerifyAndSendToLegal?: boolean;
   isVerifyAndSendPending?: boolean;
   onVerifyAndSendToLegal?: (dealId: string) => void;
@@ -63,6 +64,7 @@ export default function DealDetailModal({
   onSelectOperation,
   canEdit = true,
   isSalesUser = false,
+  isStrictLegalUser = false,
   canVerifyAndSendToLegal = false,
   isVerifyAndSendPending = false,
   onVerifyAndSendToLegal,
@@ -345,7 +347,7 @@ export default function DealDetailModal({
             </div>
           </div>
 
-          {/* Section 4: Legal Department Tracking (STRICTLY HIDDEN FOR SALES USERS) */}
+          {/* Section 4: Legal Department Tracking (Strictly Legal Dept & Super Admin for Sender/Receiver) */}
           {!isSalesUser && (
             <div className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-3">
               <div className="flex items-center gap-2 border-b border-indigo-100 pb-2">
@@ -354,24 +356,26 @@ export default function DealDetailModal({
                   Legal Department Tracking & Contract Execution
                 </h4>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
-                <div>
-                  <span className="text-slate-400 text-[11px]">Sender Name:</span>
-                  <p className="font-semibold text-slate-800">{deal.legalDocSenderName || "—"}</p>
+              {isStrictLegalUser && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                  <div>
+                    <span className="text-slate-400 text-[11px]">Sender Name:</span>
+                    <p className="font-semibold text-slate-800">{deal.legalDocSenderName || "—"}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[11px]">Dispatch Date:</span>
+                    <p className="font-medium text-slate-700">{deal.legalDocSenderDate || "—"}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[11px]">Receiver Name:</span>
+                    <p className="font-semibold text-slate-800">{deal.legalDocReceiverName || "—"}</p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[11px]">Signed Date:</span>
+                    <p className="font-medium text-slate-700">{deal.legalDocReceiverDate || "—"}</p>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-slate-400 text-[11px]">Dispatch Date:</span>
-                  <p className="font-medium text-slate-700">{deal.legalDocSenderDate || "—"}</p>
-                </div>
-                <div>
-                  <span className="text-slate-400 text-[11px]">Receiver Name:</span>
-                  <p className="font-semibold text-slate-800">{deal.legalDocReceiverName || "—"}</p>
-                </div>
-                <div>
-                  <span className="text-slate-400 text-[11px]">Signed Date:</span>
-                  <p className="font-medium text-slate-700">{deal.legalDocReceiverDate || "—"}</p>
-                </div>
-              </div>
+              )}
 
               {(deal.agreementTerms || deal.legalRemarks) && (
                 <div className="pt-2 border-t border-indigo-100/60 grid grid-cols-1 md:grid-cols-2 gap-3">

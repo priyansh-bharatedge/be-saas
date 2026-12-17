@@ -1092,6 +1092,7 @@ export default function PaymentsView({
       />
 
       <EditPaymentModal
+        key={editTarget?.id || "closed"}
         open={Boolean(editTarget)}
         onOpenChange={(open) => !open && setEditTarget(null)}
         payment={editTarget}
@@ -1103,6 +1104,7 @@ export default function PaymentsView({
             prev.map((item) => (item.id === updated.id ? updated : item))
           );
           setViewPayment((prev) => (prev?.id === updated.id ? updated : prev));
+          window.dispatchEvent(new Event("sidebar-counts-refresh"));
           router.refresh();
         }}
       />

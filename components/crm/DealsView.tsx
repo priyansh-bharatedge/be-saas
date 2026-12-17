@@ -105,6 +105,7 @@ interface DealsViewProps {
   isCrossModuleInspect?: boolean;
   isAccountsUser: boolean;
   isLegalUser: boolean;
+  isStrictLegalUser?: boolean;
   isSalesUser?: boolean;
   isOperationHod?: boolean;
   canManageAll: boolean;
@@ -119,6 +120,7 @@ export default function DealsView({
   isCrossModuleInspect = false,
   isAccountsUser,
   isLegalUser,
+  isStrictLegalUser = false,
   isSalesUser = false,
   isOperationHod = false,
   canManageAll,
@@ -946,6 +948,7 @@ export default function DealsView({
           onSelectOperation={handleOpenChildOperation}
           canEdit={false}
           isSalesUser={false}
+          isStrictLegalUser={isStrictLegalUser}
         />
 
         <OperationDetailModal
@@ -2012,6 +2015,7 @@ export default function DealsView({
           isVerifyAndSendPending={Boolean(viewDeal && actionPendingId === viewDeal.id)}
           onVerifyAndSendToLegal={handleVerifyAndSendToLegal}
           canReturnToLegal={canReturnDealToLegal}
+          isStrictLegalUser={isStrictLegalUser}
           onBackToLegal={() => {
             if (viewDeal) {
               setBackToLegalTarget(viewDeal);
@@ -2129,6 +2133,7 @@ export default function DealsView({
             isSubmitting={isSubmitting}
             isSalesUser={isSalesUser}
             isLegalUser={isLegalUser}
+            isStrictLegalUser={isStrictLegalUser}
             canManageAll={canManageAll}
           />
 

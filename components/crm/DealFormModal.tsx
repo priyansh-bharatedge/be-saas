@@ -96,6 +96,7 @@ interface DealFormModalProps {
   isSubmitting?: boolean;
   isSalesUser?: boolean;
   isLegalUser?: boolean;
+  isStrictLegalUser?: boolean;
   canManageAll?: boolean;
 }
 
@@ -110,9 +111,17 @@ export default function DealFormModal({
   isSubmitting = false,
   isSalesUser = false,
   isLegalUser = false,
+  isStrictLegalUser = false,
   canManageAll = false,
 }: DealFormModalProps) {
   const isEditing = Boolean(deal);
+  const canAccessLegalDocTracking = Boolean(isStrictLegalUser);
+
+  const legalEmployees = useMemo(() => {
+    return [...masterData.employees]
+      .filter((emp) => (emp.department || "").trim().toLowerCase() === "legal")
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [masterData.employees]);
 
   // Department RBAC for Legal fields:
   // - Sales Department: Hide Section 5 and per-service legal fields completely
@@ -1742,8 +1751,8 @@ export default function DealFormModal({
             ))}
           </div>
 
-          {/* SECTION 5: LEGAL TRACKING & DOCUMENT DISPATCH (Hidden for Sales, Read-Only for non-Legal, Editable for Legal & Super Admin) */}
-          {canViewLegal && (
+          {/* SECTION 5: LEGAL TRACKING & DOCUMENT DISPATCH (Strictly Legal Dept & Super Admin Only) */}
+          {canAccessLegalDocTracking && (
             <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 space-y-4">
               <div className="flex items-center justify-between border-b border-slate-200/60 pb-3">
                 <div className="flex items-center gap-2">
@@ -1752,22 +1761,28 @@ export default function DealFormModal({
                     5. Legal Department Tracking & Document Execution
                   </h4>
                 </div>
-                {!canEditLegal && (
-                  <Badge variant="outline" className="text-[10px] bg-slate-100 text-slate-600 border-slate-300">
-                    Read-Only (Legal Dept Only)
-                  </Badge>
-                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                 <div>
                   <Label className="text-[11px] font-medium text-slate-700">Legal Doc Sender Name</Label>
-                  <Input
+                  <select
                     {...register("legalDocSenderName")}
-                    placeholder="e.g. Adv. Rohit Verma"
-                    disabled={!canEditLegal}
-                    className={`mt-1 text-xs h-8 ${!canEditLegal ? "bg-slate-100/80 cursor-not-allowed text-slate-600" : "bg-white"}`}
-                  />
+                    className="w-full mt-1 h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#F0944D]/30"
+                  >
+                    <option value="">Select Legal sender...</option>
+                    {deal?.legalDocSenderName &&
+                      !legalEmployees.some((e) => e.name === deal.legalDocSenderName) && (
+                        <option value={deal.legalDocSenderName}>
+                          {deal.legalDocSenderName} (Legacy)
+                        </option>
+                      )}
+                    {legalEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.name}>
+                        {emp.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>
@@ -1775,19 +1790,29 @@ export default function DealFormModal({
                   <Input
                     type="date"
                     {...register("legalDocSenderDate")}
-                    disabled={!canEditLegal}
-                    className={`mt-1 text-xs h-8 ${!canEditLegal ? "bg-slate-100/80 cursor-not-allowed text-slate-600" : "bg-white"}`}
+                    className="mt-1 text-xs h-8 bg-white"
                   />
                 </div>
 
                 <div>
                   <Label className="text-[11px] font-medium text-slate-700">Legal Doc Receiver Name</Label>
-                  <Input
+                  <select
                     {...register("legalDocReceiverName")}
-                    placeholder="e.g. Ramesh Patel (Client)"
-                    disabled={!canEditLegal}
-                    className={`mt-1 text-xs h-8 ${!canEditLegal ? "bg-slate-100/80 cursor-not-allowed text-slate-600" : "bg-white"}`}
-                  />
+                    className="w-full mt-1 h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#F0944D]/30"
+                  >
+                    <option value="">Select Legal receiver...</option>
+                    {deal?.legalDocReceiverName &&
+                      !legalEmployees.some((e) => e.name === deal.legalDocReceiverName) && (
+                        <option value={deal.legalDocReceiverName}>
+                          {deal.legalDocReceiverName} (Legacy)
+                        </option>
+                      )}
+                    {legalEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.name}>
+                        {emp.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>
@@ -1795,8 +1820,7 @@ export default function DealFormModal({
                   <Input
                     type="date"
                     {...register("legalDocReceiverDate")}
-                    disabled={!canEditLegal}
-                    className={`mt-1 text-xs h-8 ${!canEditLegal ? "bg-slate-100/80 cursor-not-allowed text-slate-600" : "bg-white"}`}
+                    className="mt-1 text-xs h-8 bg-white"
                   />
                 </div>
               </div>

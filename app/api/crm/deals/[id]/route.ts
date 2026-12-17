@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { requirePermission } from "@/lib/auth/rbac";
+import { isSuperAdminUser, requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
 import { updateDealAction } from "@/lib/actions/deals";
 import { normalizePaymentScreenshots } from "@/lib/validations/payment";
@@ -114,10 +114,16 @@ export async function GET(
       );
     }
 
+    const isStrictLegal =
+      (user.department || "").trim().toLowerCase() === "legal" ||
+      isSuperAdminUser(user);
+
     return NextResponse.json({
       success: true,
       deal: {
         ...deal,
+        legalDocSenderName: isStrictLegal ? deal.legalDocSenderName : null,
+        legalDocReceiverName: isStrictLegal ? deal.legalDocReceiverName : null,
         paymentScreenshotUrls: normalizePaymentScreenshots(
           deal.paymentScreenshotUrls,
           deal.paymentScreenshotUrl

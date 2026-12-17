@@ -138,6 +138,37 @@ export function Sidebar({ user }: SidebarProps) {
     });
   };
 
+  const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    const fetchCounts = async () => {
+      try {
+        const res = await fetch("/api/sidebar/pending-counts", { cache: "no-store" });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (!cancelled && json && typeof json === "object") {
+          setPendingCounts(json);
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+
+    fetchCounts();
+    const interval = setInterval(fetchCounts, 60_000);
+    const onRefresh = () => fetchCounts();
+    window.addEventListener("focus", onRefresh);
+    window.addEventListener("sidebar-counts-refresh", onRefresh);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      window.removeEventListener("focus", onRefresh);
+      window.removeEventListener("sidebar-counts-refresh", onRefresh);
+    };
+  }, [user?.id, pathname]);
+
   const handleLogout = async () => {
     await unsubscribeDesktopPush();
     await logoutAction();
@@ -605,13 +636,20 @@ export function Sidebar({ user }: SidebarProps) {
                   }
                 }
                 const Icon = item.icon;
+                const rawBadge = pendingCounts[item.href] ?? item.badge;
+                const hasBadge =
+                  rawBadge !== undefined &&
+                  rawBadge !== null &&
+                  (typeof rawBadge !== "number" || rawBadge > 0);
+                const displayBadge =
+                  typeof rawBadge === "number" && rawBadge > 99 ? "99+" : rawBadge;
 
                 if (isCollapsed) {
                   return (
                     <Link
                       key={`${group.section}-${item.title}-${item.href}`}
                       href={item.href}
-                      title={item.title}
+                      title={hasBadge ? `${item.title} (${rawBadge} pending)` : item.title}
                       className={cn(
                         "relative flex items-center justify-center w-10 h-10 mx-auto rounded-2xl transition-all group",
                         isActive
@@ -625,8 +663,8 @@ export function Sidebar({ user }: SidebarProps) {
                           isActive ? "text-[#E86C2C]" : "text-slate-500 dark:text-slate-400 group-hover:text-slate-800 dark:group-hover:text-slate-200"
                         )}
                       />
-                      {item.badge !== undefined && (
-                        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#E86C2C] ring-2 ring-white dark:ring-slate-900" />
+                      {hasBadge && (
+                        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#F0944D] ring-2 ring-white dark:ring-slate-900" />
                       )}
                     </Link>
                   );
@@ -652,9 +690,16 @@ export function Sidebar({ user }: SidebarProps) {
                     <span className="truncate">{item.title}</span>
 
                     {/* Notification badge / count */}
-                    {item.badge !== undefined && (
-                      <span className="w-4 h-4 rounded-full bg-[#E86C2C] text-white text-[10px] font-bold flex items-center justify-center ml-auto shrink-0 shadow-2xs">
-                        {item.badge}
+                    {hasBadge && (
+                      <span
+                        className={cn(
+                          "ml-auto min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-semibold flex items-center justify-center shrink-0",
+                          isActive
+                            ? "bg-[#F0944D] text-white"
+                            : "bg-orange-50 text-[#D96E24] border border-orange-200/80"
+                        )}
+                      >
+                        {displayBadge}
                       </span>
                     )}
 

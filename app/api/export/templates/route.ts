@@ -35,11 +35,9 @@ export async function GET(req: NextRequest) {
 
     const templates = await db.exportTemplate.findMany({
       where: {
+        createdById: user.id,
+        isShared: false,
         ...(moduleKey ? { moduleKey } : {}),
-        OR: [{ createdById: user.id }, { isShared: true }],
-      },
-      include: {
-        createdBy: { select: { firstName: true, lastName: true } },
       },
       orderBy: { updatedAt: "desc" },
     });
@@ -85,7 +83,7 @@ export async function POST(req: NextRequest) {
         selectedFields: d.selectedFields as any,
         rowExpansionMode: d.rowExpansionMode,
         fileFormat: d.fileFormat,
-        isShared: resolved.isSuperAdmin ? Boolean(d.isShared) : false,
+        isShared: false,
         createdById: user.id,
       },
     });

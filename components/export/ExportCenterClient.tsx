@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -16,6 +16,7 @@ import {
   History,
   Layers,
   Loader2,
+  Lock,
   Plus,
   Search,
   Shield,
@@ -182,11 +183,17 @@ export function ExportCenterClient({
   } | null>(null);
   const [downloading, setDownloading] = useState(false);
 
-  // Saved Templates
+  // Saved Templates (Strictly Personal)
   const [templates, setTemplates] = useState<SavedTemplate[]>([]);
+  const [activeTemplate, setActiveTemplate] = useState<SavedTemplate | null>(null);
+  const [templateModuleOnly, setTemplateModuleOnly] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
+  const [updatingTemplate, setUpdatingTemplate] = useState(false);
+  const [deletingTemplateId, setDeletingTemplateId] = useState<string | null>(null);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const pendingTemplateRef = useRef<SavedTemplate | null>(null);
 
   // Export History
   const [historyLogs, setHistoryLogs] = useState<ExportAuditItem[]>([]);
@@ -265,11 +272,41 @@ export function ExportCenterClient({
         setActiveModuleMeta(json.module);
         const flds: ExportFieldDef[] = json.fields || [];
         setFields(flds);
-        const defaults = flds.filter((x) => x.defaultSelected).map((x) => x.key);
-        setSelectedFields(defaults.length > 0 ? defaults : flds.slice(0, 6).map((x) => x.key));
-        setConditions([]);
-        setScopeMode("ALL");
-        setRowExpansionMode("SUMMARY");
+
+        const pending = pendingTemplateRef.current;
+        if (pending && pending.moduleKey === selectedModuleKey) {
+          pendingTemplateRef.current = null;
+          setScopeMode(pending.scopeMode);
+          setConditionLogic(pending.conditionLogic);
+          setConditions(
+            (pending.conditions || []).map((c: any) => ({
+              id: makeCondId(),
+              fieldKey: c.fieldKey || "",
+              operator: c.operator || "contains",
+              value: String(c.value ?? ""),
+              valueTo: String(c.valueTo ?? ""),
+            }))
+          );
+          const validKeySet = new Set(flds.map((x) => x.key));
+          const validSavedFields = (pending.selectedFields || []).filter((k) => validKeySet.has(k));
+          setSelectedFields(
+            validSavedFields.length > 0
+              ? validSavedFields
+              : flds.filter((x) => x.defaultSelected).map((x) => x.key)
+          );
+          setRowExpansionMode(pending.rowExpansionMode || "SUMMARY");
+          setFileFormat(pending.fileFormat || "xlsx");
+          setActiveTemplate(pending);
+          setTemplateNotice(`Loaded personal template: ${pending.name} — Ready to Preview or Export`);
+        } else {
+          const defaults = flds.filter((x) => x.defaultSelected).map((x) => x.key);
+          setSelectedFields(defaults.length > 0 ? defaults : flds.slice(0, 6).map((x) => x.key));
+          setConditions([]);
+          setScopeMode("ALL");
+          setRowExpansionMode("SUMMARY");
+          setActiveTemplate(null);
+          setTemplateNotice(null);
+        }
       })
       .catch(() => toast.error("Failed to fetch module export schema."))
       .finally(() => setLoadingSchema(false));
@@ -439,18 +476,75 @@ export function ExportCenterClient({
         toast.error(json.error || "Failed to save template.");
         return;
       }
-      toast.success(`Saved template "${templateName.trim()}"`);
+      toast.success(`Saved personal template "${templateName.trim()}"`);
       setTemplateName("");
       setShowSaveTemplate(false);
+      if (json.template) {
+        setActiveTemplate(json.template);
+        setTemplateNotice(`Saved personal template: ${json.template.name}`);
+      }
       loadTemplates();
     } finally {
       setSavingTemplate(false);
     }
   };
 
+  const handleUpdateTemplate = async () => {
+    if (!activeTemplate) return;
+    setUpdatingTemplate(true);
+    try {
+      const res = await fetch(`/api/export/templates/${activeTemplate.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload()),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to update template.");
+        return;
+      }
+      toast.success(`Updated personal template "${activeTemplate.name}"`);
+      setActiveTemplate(json.template);
+      loadTemplates();
+    } finally {
+      setUpdatingTemplate(false);
+    }
+  };
+
+  const handleDeleteTemplate = async (e: React.MouseEvent, tpl: SavedTemplate) => {
+    e.stopPropagation();
+    setDeletingTemplateId(tpl.id);
+    try {
+      const res = await fetch(`/api/export/templates/${tpl.id}`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        toast.error(json.error || "Failed to delete template.");
+        return;
+      }
+      toast.success(`Deleted template "${tpl.name}"`);
+      if (activeTemplate?.id === tpl.id) {
+        setActiveTemplate(null);
+        setTemplateNotice(null);
+      }
+      setTemplates((prev) => prev.filter((t) => t.id !== tpl.id));
+    } finally {
+      setDeletingTemplateId(null);
+    }
+  };
+
   const applyTemplate = (tpl: SavedTemplate) => {
-    setSelectedModuleKey(tpl.moduleKey);
-    setTimeout(() => {
+    const isPermitted = modules.some((m) => m.key === tpl.moduleKey);
+    if (!isPermitted) {
+      setTemplateNotice(
+        `Permission revoked: You no longer have export access for "${tpl.moduleKey.replace(/_/g, " ")}".`
+      );
+      toast.error(`Export permission for "${tpl.moduleKey}" is no longer enabled.`);
+      return;
+    }
+
+    if (selectedModuleKey === tpl.moduleKey) {
       setScopeMode(tpl.scopeMode);
       setConditionLogic(tpl.conditionLogic);
       setConditions(
@@ -462,12 +556,28 @@ export function ExportCenterClient({
           valueTo: String(c.valueTo ?? ""),
         }))
       );
-      setSelectedFields(tpl.selectedFields || []);
+      const validKeySet = new Set(fields.map((x) => x.key));
+      const validSavedFields = (tpl.selectedFields || []).filter((k) => validKeySet.has(k));
+      if (validSavedFields.length > 0) {
+        setSelectedFields(validSavedFields);
+      }
       setRowExpansionMode(tpl.rowExpansionMode || "SUMMARY");
       setFileFormat(tpl.fileFormat || "xlsx");
-      toast.success(`Loaded template "${tpl.name}"`);
-    }, 250);
+      setActiveTemplate(tpl);
+      setTemplateNotice(`Loaded personal template: ${tpl.name} — Ready to Preview or Export`);
+      toast.success(`Loaded personal template: ${tpl.name}`);
+      return;
+    }
+
+    pendingTemplateRef.current = tpl;
+    setSelectedModuleKey(tpl.moduleKey);
+    toast.success(`Loading personal template: ${tpl.name}`);
   };
+
+  const visibleTemplates = useMemo(() => {
+    if (!templateModuleOnly || !selectedModuleKey) return templates;
+    return templates.filter((t) => t.moduleKey === selectedModuleKey);
+  }, [templates, templateModuleOnly, selectedModuleKey]);
 
   const modulesByProduct = useMemo(() => {
     const map: Record<"CRM" | "HRMS" | "SUPPORT", PermittedModuleItem[]> = {
@@ -511,30 +621,6 @@ export function ExportCenterClient({
             Export History
           </button>
         </div>
-
-        {activeTab === "builder" && templates.length > 0 && (
-          <div className="flex items-center gap-2">
-            <Bookmark className="w-3.5 h-3.5 text-[#F0944D]" />
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                const tpl = templates.find((t) => t.id === e.target.value);
-                if (tpl) applyTemplate(tpl);
-                e.target.value = "";
-              }}
-              className="h-9 px-3 rounded-xl border border-slate-200 bg-[#FCFAF7] text-xs font-medium text-slate-700"
-            >
-              <option value="" disabled>
-                Load Saved Template ({templates.length})...
-              </option>
-              {templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.moduleKey})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
       </div>
 
       {activeTab === "history" ? (
@@ -634,6 +720,123 @@ export function ExportCenterClient({
         </div>
       ) : (
         <div className="space-y-5">
+          {/* MY SAVED PERSONAL TEMPLATES BAR */}
+          <Card className="bg-white/85 dark:bg-slate-900/75 border-slate-200/80 shadow-xs">
+            <CardContent className="p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bookmark className="w-4 h-4 text-[#F0944D]" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-white">
+                    My Saved Templates ({templates.length})
+                  </h3>
+                  <span
+                    title="Private — Only visible to you"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold"
+                  >
+                    <Lock className="w-2.5 h-2.5" />
+                    Private — Only visible to you
+                  </span>
+                </div>
+
+                {selectedModuleKey && templates.length > 0 && (
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-[#FCFAF7] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setTemplateModuleOnly(false)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                        !templateModuleOnly
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      All ({templates.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTemplateModuleOnly(true)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                        templateModuleOnly
+                          ? "bg-[#F0944D] text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Current Module
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {templateNotice && (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-orange-50/80 border border-orange-200 text-xs text-[#C66318] font-medium">
+                  <span>{templateNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateNotice(null)}
+                    className="p-0.5 hover:text-slate-900 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {visibleTemplates.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  {templates.length === 0
+                    ? 'No personal templates saved yet. Configure Steps 1–4 below and click "Save as Personal Template".'
+                    : "No saved templates for the currently selected module."}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {visibleTemplates.map((tpl) => {
+                    const isLoaded = activeTemplate?.id === tpl.id;
+                    const modLabel =
+                      modules.find((m) => m.key === tpl.moduleKey)?.label ||
+                      tpl.moduleKey.replace(/_/g, " ");
+                    return (
+                      <div
+                        key={tpl.id}
+                        onClick={() => applyTemplate(tpl)}
+                        className={`group inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition-all cursor-pointer ${
+                          isLoaded
+                            ? "border-[#F0944D] bg-orange-50/80 ring-1 ring-[#F0944D]/30"
+                            : "border-slate-200 bg-[#FCFAF7] hover:border-[#F0944D]/60 hover:bg-white"
+                        }`}
+                      >
+                        <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span className="font-semibold text-slate-900">{tpl.name}</span>
+                        <Badge variant="outline" className="text-[10px] bg-white">
+                          {modLabel}
+                        </Badge>
+                        <span className="text-[10px] text-slate-500">
+                          {tpl.selectedFields?.length || 0} cols
+                        </span>
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] uppercase bg-slate-100 text-slate-700"
+                        >
+                          {tpl.fileFormat}
+                        </Badge>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteTemplate(e, tpl)}
+                          disabled={deletingTemplateId === tpl.id}
+                          title="Delete personal template"
+                          className="ml-0.5 p-1 rounded-md text-slate-400 opacity-70 group-hover:opacity-100 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                        >
+                          {deletingTemplateId === tpl.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* STEP 1: SELECT MODULE */}
           <Card className="bg-white/85 dark:bg-slate-900/75 border-slate-200/80 shadow-xs">
             <CardContent className="p-5 space-y-4">
@@ -1128,6 +1331,24 @@ export function ExportCenterClient({
                         Preview Matching Data
                       </Button>
 
+                      {activeTemplate && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleUpdateTemplate}
+                          disabled={updatingTemplate || selectedFields.length === 0}
+                          className="h-9 text-xs font-semibold gap-1.5 rounded-xl border-[#F0944D] text-[#C66318] hover:bg-orange-50 cursor-pointer"
+                        >
+                          {updatingTemplate ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          Update Template
+                        </Button>
+                      )}
+
                       <Button
                         type="button"
                         variant="outline"
@@ -1136,7 +1357,7 @@ export function ExportCenterClient({
                         className="h-9 text-xs font-semibold gap-1.5 rounded-xl cursor-pointer"
                       >
                         <Bookmark className="w-3.5 h-3.5" />
-                        Save as Template
+                        {activeTemplate ? "Save as New" : "Save as Personal Template"}
                       </Button>
 
                       <Button

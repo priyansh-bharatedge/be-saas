@@ -108,6 +108,22 @@ export default function EditPaymentModal({
         normalizePaymentScreenshots(payment.screenshotUrls, payment.screenshotUrl)
       );
       setPrimaryKey(payment.screenshotKey || "");
+    } else if (!open || !payment) {
+      setClientName("");
+      setClientPhone("");
+      setClientEmail("");
+      setAmount("");
+      setPaymentType(PaymentType.FIRST_PAYMENT);
+      setPaymentMode("BANK_TRANSFER");
+      setBankType(SalaryEntity.BSPL);
+      setTransactionRef("");
+      setPaymentDate("");
+      setStatus(PaymentVerificationStatus.UNVERIFIED);
+      setRecordedById("");
+      setDealId("");
+      setRemarks("");
+      setScreenshots([]);
+      setPrimaryKey("");
     }
   }, [open, payment]);
 
@@ -291,6 +307,7 @@ export default function EditPaymentModal({
       }
 
       toast.success(`Payment ${data.data.receiptNumber} updated cleanly!`);
+      setRemarks("");
       onSuccess(data.data);
       onOpenChange(false);
     } catch {
@@ -304,7 +321,15 @@ export default function EditPaymentModal({
     paymentMode && !STANDARD_PAYMENT_MODES.some((m) => m.value === paymentMode);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          setRemarks("");
+        }
+        onOpenChange(nextOpen);
+      }}
+    >
       <DialogContent className="max-w-3xl max-h-[90vh] p-0 flex flex-col overflow-hidden bg-white/95 backdrop-blur-xl border border-slate-200/80 shadow-2xl rounded-2xl">
         {/* Fixed Header */}
         <DialogHeader className="shrink-0 border-b border-slate-200 bg-white px-6 py-4">
