@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
-import { OperationStage, PaymentVerificationStatus } from "@prisma/client";
+import { OperationStage, PaymentVerificationStatus, Prisma } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
-import { isSuperAdminUser } from "@/lib/auth/rbac";
+import {
+  checkPermission,
+  isSuperAdminUser,
+  requireDashboardAccess,
+} from "@/lib/auth/rbac";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
 import { getOperationRbacFlags } from "@/lib/crm/operations-helpers";
 import { isClosedFunnelStatus } from "@/lib/hrms/sales-funnel";
@@ -24,54 +28,125 @@ export async function GET() {
     const dept = (user.department || "").trim().toLowerCase();
     const isAccounts = dept.includes("account");
     const isLegal = dept.includes("legal");
-    const isSales = dept.includes("sales") || dept.includes("marketing") || dept.includes("lead");
+    const isSales =
+      dept.includes("sales") || dept.includes("marketing") || dept.includes("lead");
     const isQuality = dept.includes("quality");
     const isOperation = dept.includes("operation");
 
-    const [paymentScope, funnelScope, opsFlags] = await Promise.all([
+    const [
+      paymentsPerm,
+      dealsPerm,
+      opsPerm,
+      funnelPerm,
+      tasksPerm,
+      paymentScope,
+      dealsScope,
+      funnelScope,
+    ] = await Promise.all([
+      requireDashboardAccess(user, "accounts_payments"),
+      checkPermission(user, "CRM", "deals", "canView"),
+      requireDashboardAccess(user, "operations_handover"),
+      checkPermission(user, "CRM", "sales_funnel", "canView"),
+      checkPermission(user, "CRM", "tasks", "canView"),
       getCrmUserScope(user, "payment_records"),
+      getCrmUserScope(user, "deals"),
       getCrmUserScope(user, "sales_funnel"),
-      Promise.resolve(getOperationRbacFlags(user)),
     ]);
 
+    const opsFlags = getOperationRbacFlags(user);
     const todayIst = toIstDateKey(new Date());
 
-    // 1. Payment Records (/crm/payments)
-    const paymentsWhere =
-      isSuperAdmin || isAccounts || paymentScope.canViewAll
-        ? { status: PaymentVerificationStatus.UNVERIFIED }
-        : paymentScope.allowedUserIds
-        ? {
+    // 1. Payment Records (/crm/payments) — matches getPaymentRecordsAction
+    const isPaymentsAccountsUser =
+      isSuperAdmin ||
+      dept === "account" ||
+      dept === "accounts" ||
+      paymentScope.canManageAll;
+    const paymentsPromise = !paymentsPerm.allowed
+      ? Promise.resolve(0)
+      : db.paymentRecord.count({
+          where: {
             status: PaymentVerificationStatus.UNVERIFIED,
+            ...(!paymentScope.canViewAll && !isPaymentsAccountsUser
+              ? paymentScope.allowedUserIds
+                ? {
+                    OR: [
+                      { recordedById: { in: paymentScope.allowedUserIds } },
+                      {
+                        client: {
+                          assignedEmployeeId: { in: paymentScope.allowedUserIds },
+                        },
+                      },
+                      {
+                        client: {
+                          createdById: { in: paymentScope.allowedUserIds },
+                        },
+                      },
+                    ],
+                  }
+                : { recordedById: user.id }
+              : {}),
+          },
+        });
+
+    // 2. Deals (/crm/deals) — matches getDealsAction RBAC ownership + role pending status
+    const isDealsAccountsUser =
+      dept === "account" || dept === "accounts" || dealsScope.canManageAll;
+    const isDealsLegalUser = dept === "legal" || dealsScope.canManageAll;
+    const dealsOwnershipWhere: Prisma.DealWhereInput =
+      !dealsScope.canViewAll &&
+      !isDealsAccountsUser &&
+      !isDealsLegalUser &&
+      dealsScope.allowedUserIds
+        ? {
             OR: [
-              { recordedById: { in: paymentScope.allowedUserIds } },
-              { client: { assignedEmployeeId: { in: paymentScope.allowedUserIds } } },
-              { client: { createdById: { in: paymentScope.allowedUserIds } } },
+              { assignedEmployeeId: { in: dealsScope.allowedUserIds } },
+              { partnerBdmId: { in: dealsScope.allowedUserIds } },
+              { client: { createdById: { in: dealsScope.allowedUserIds } } },
             ],
           }
-        : { status: PaymentVerificationStatus.UNVERIFIED, recordedById: user.id };
+        : {};
 
-    // 2. Deals (/crm/deals)
     const dealsPromise = (() => {
+      if (!dealsPerm.allowed) return Promise.resolve(0);
       if (isSuperAdmin) {
         return db.deal.count({
-          where: { accountsStatus: { in: ["PENDING_ACCOUNTS", "SENT_TO_LEGAL"] } },
+          where: {
+            ...dealsOwnershipWhere,
+            accountsStatus: { in: ["PENDING_ACCOUNTS", "SENT_TO_LEGAL"] },
+          },
         });
       }
       if (isAccounts) {
-        return db.deal.count({ where: { accountsStatus: "PENDING_ACCOUNTS" } });
+        return db.deal.count({
+          where: {
+            ...dealsOwnershipWhere,
+            accountsStatus: "PENDING_ACCOUNTS",
+          },
+        });
       }
       if (isLegal) {
-        return db.deal.count({ where: { accountsStatus: "SENT_TO_LEGAL" } });
+        return db.deal.count({
+          where: {
+            ...dealsOwnershipWhere,
+            accountsStatus: "SENT_TO_LEGAL",
+          },
+        });
       }
       if (isOperation || opsFlags.isOperationHod) {
-        return db.deal.count({ where: { accountsStatus: "SENT_TO_OPERATION" } });
+        return db.deal.count({
+          where: {
+            ...dealsOwnershipWhere,
+            accountsStatus: "SENT_TO_OPERATION",
+          },
+        });
       }
       return Promise.resolve(0);
     })();
 
-    // 3. Internal Operations (/crm/operations)
+    // 3. Internal Operations (/crm/operations) — matches getOperationsAction
     const operationsPromise = (() => {
+      if (!opsPerm.allowed) return Promise.resolve(0);
       if (isQuality && !isSuperAdmin) {
         return db.internalOperation.count({
           where: { stage: OperationStage.QUALITY },
@@ -92,7 +167,9 @@ export async function GET() {
               { caCs1Id: user.id },
               { caCs2Id: user.id },
               { assignedEmployeeIds: { has: user.id } },
-              ...(opsFlags.isOperationTl ? [{ assignedTm: { reportingManagerId: user.id } }] : []),
+              ...(opsFlags.isOperationTl
+                ? [{ assignedTm: { reportingManagerId: user.id } }]
+                : []),
             ],
           },
         });
@@ -102,11 +179,11 @@ export async function GET() {
 
     // 4. Sales Funnel (/crm/sales-funnel): Due Today + Missed Follow-ups (excluding Open Pool)
     const funnelPromise = (async () => {
-      if (!isSales && !isSuperAdmin) return 0;
+      if (!funnelPerm.allowed || (!isSales && !isSuperAdmin)) return 0;
       const bdmIds =
-        !isSuperAdmin && funnelScope.allowedUserIds
+        !funnelScope.canViewAll && funnelScope.allowedUserIds
           ? funnelScope.allowedUserIds
-          : isSuperAdmin
+          : funnelScope.canViewAll || isSuperAdmin
           ? null
           : [user.id];
 
@@ -135,12 +212,14 @@ export async function GET() {
     })();
 
     // 5. Tasks (/crm/tasks) & To-Do (/crm/todo)
-    const tasksPromise = db.crmTask.count({
-      where: {
-        assignedToId: user.id,
-        status: { in: ["PENDING", "IN_PROGRESS", "REOPENED"] },
-      },
-    });
+    const tasksPromise = !tasksPerm.allowed
+      ? Promise.resolve(0)
+      : db.crmTask.count({
+          where: {
+            assignedToId: user.id,
+            status: { in: ["PENDING", "IN_PROGRESS", "REOPENED"] },
+          },
+        });
 
     const todoPromise = db.personalTodo.count({
       where: {
@@ -157,7 +236,7 @@ export async function GET() {
       tasksCount,
       todoCount,
     ] = await Promise.all([
-      db.paymentRecord.count({ where: paymentsWhere }),
+      paymentsPromise,
       dealsPromise,
       operationsPromise,
       funnelPromise,
