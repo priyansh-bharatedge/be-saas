@@ -186,6 +186,7 @@ export function evaluateShiftEarlyLock(
 
 export interface ComputedShiftArrival {
   arrivalCategory: ArrivalCategory;
+  attendanceFlag: "LATE_LOGIN" | "SHORT_LEAVE_REQUIRED" | "HALF_DAY_REQUIRED" | null;
   compensationMinutesRequired: number;
   requiredShiftEndMinutesIST: number;
   requiredShiftEndIST: string;
@@ -212,11 +213,15 @@ export function computeShiftArrivalDecision(params: {
     | "lateMarkEndIST"
   >;
   clockInMinutesIST: number;
+  clockInSecondsIST?: number;
   monthlyLateMarksUsed: number;
   monthlyShortLeavesUsed: number;
 }): ComputedShiftArrival {
-  const { shift, clockInMinutesIST, monthlyLateMarksUsed, monthlyShortLeavesUsed } =
-    params;
+  const { shift, clockInMinutesIST, monthlyLateMarksUsed } = params;
+  const clockInSecs =
+    typeof params.clockInSecondsIST === "number"
+      ? params.clockInSecondsIST
+      : clockInMinutesIST * 60;
 
   const startMins = parseHHMMToMinutes(shift.startTimeIST) ?? 570;
   const endMins = parseHHMMToMinutes(shift.endTimeIST) ?? 1110;
@@ -230,10 +235,15 @@ export function computeShiftArrivalDecision(params: {
   const lateMarkEndMins =
     parseHHMMToMinutes(shift.lateMarkEndIST) ?? startMins + 30;
 
-  // Before early lock window (e.g. < 09:00 AM) -> On Time
+  const flexEndSecs = flexEndMins * 60;
+  const lateMarkEndSecs = lateMarkEndMins * 60;
+  const shortLeaveEndSecs = 11 * 3600; // 11:00:00 IST
+
+  // Before early lock window (e.g. < 09:00 AM) -> Present / On Time
   if (clockInMinutesIST < earlyOpenMins) {
     return {
       arrivalCategory: "ON_TIME",
+      attendanceFlag: null,
       compensationMinutesRequired: 0,
       requiredShiftEndMinutesIST: targetBaseEndMins,
       requiredShiftEndIST: `${formatMinutesToIst12h(targetBaseEndMins)} IST`,
@@ -246,12 +256,13 @@ export function computeShiftArrivalDecision(params: {
     };
   }
 
-  // Reporting Flexibility Window (e.g., 09:20-09:45 Mon-Fri, 09:50-10:00 Sat)
-  if (clockInMinutesIST <= flexEndMins) {
+  // Present window (up to 09:45:00 IST Mon-Fri, or 10:15:00 IST Sat)
+  if (clockInSecs <= flexEndSecs) {
     const compMins = Math.max(0, clockInMinutesIST - startMins);
     const reqEnd = targetBaseEndMins + compMins;
     return {
       arrivalCategory: "FLEX_COMPENSATE",
+      attendanceFlag: null,
       compensationMinutesRequired: compMins,
       requiredShiftEndMinutesIST: reqEnd,
       requiredShiftEndIST: `${formatMinutesToIst12h(reqEnd)} IST`,
@@ -264,77 +275,51 @@ export function computeShiftArrivalDecision(params: {
     };
   }
 
-  // Late Mark Window (e.g., 09:46-10:00 Mon-Fri, 10:01-10:30 Sat)
-  if (clockInMinutesIST <= lateMarkEndMins) {
-    if (monthlyLateMarksUsed < MONTHLY_LATE_MARK_LIMIT) {
-      const compMins = Math.max(0, clockInMinutesIST - startMins);
-      const reqEnd = targetBaseEndMins + compMins;
-      return {
-        arrivalCategory: "LATE_MARK",
-        compensationMinutesRequired: compMins,
-        requiredShiftEndMinutesIST: reqEnd,
-        requiredShiftEndIST: `${formatMinutesToIst12h(reqEnd)} IST`,
-        leaveDeductedDays: 0,
-        isLateComing: true,
-        isHalfDay: false,
-        nextLateMarkNumber: monthlyLateMarksUsed + 1,
-        nextShortLeaveNumber: null,
-        escalatedFromLateMarks: false,
-      };
-    }
-
-    // Monthly 3-Late-Mark pool exhausted -> escalate to Short Leave or Auto Half-Day
-    if (monthlyShortLeavesUsed < MONTHLY_SHORT_LEAVE_LIMIT) {
-      return {
-        arrivalCategory: "SHORT_LEAVE",
-        compensationMinutesRequired: 0,
-        requiredShiftEndMinutesIST: targetBaseEndMins,
-        requiredShiftEndIST: `${formatMinutesToIst12h(targetBaseEndMins)} IST`,
-        leaveDeductedDays: SHORT_LEAVE_DEDUCTION_DAYS,
-        isLateComing: true,
-        isHalfDay: false,
-        nextLateMarkNumber: null,
-        nextShortLeaveNumber: monthlyShortLeavesUsed + 1,
-        escalatedFromLateMarks: true,
-      };
-    }
-
+  // Late Login window (09:45:01 to 10:00:00 IST Mon-Fri): allowed 3/mo; >3 flagged for manual AR (no auto-leave)
+  if (clockInSecs <= lateMarkEndSecs) {
+    const compMins = Math.max(0, clockInMinutesIST - startMins);
+    const reqEnd = targetBaseEndMins + compMins;
+    const exceededMonthlyQuota = monthlyLateMarksUsed >= MONTHLY_LATE_MARK_LIMIT;
     return {
-      arrivalCategory: "AUTO_HALF_DAY",
-      compensationMinutesRequired: 0,
-      requiredShiftEndMinutesIST: targetBaseEndMins,
-      requiredShiftEndIST: `${formatMinutesToIst12h(targetBaseEndMins)} IST`,
-      leaveDeductedDays: AUTO_HALF_DAY_DEDUCTION_DAYS,
+      arrivalCategory: "LATE_MARK",
+      attendanceFlag: "LATE_LOGIN",
+      compensationMinutesRequired: compMins,
+      requiredShiftEndMinutesIST: reqEnd,
+      requiredShiftEndIST: `${formatMinutesToIst12h(reqEnd)} IST`,
+      leaveDeductedDays: 0,
       isLateComing: true,
-      isHalfDay: true,
-      nextLateMarkNumber: null,
+      isHalfDay: false,
+      nextLateMarkNumber: monthlyLateMarksUsed + 1,
       nextShortLeaveNumber: null,
-      escalatedFromLateMarks: true,
+      escalatedFromLateMarks: exceededMonthlyQuota,
     };
   }
 
-  // Short Leave & Auto Half-Day Window (> lateMarkEndMins, e.g. 10:01 AM+ Mon-Fri, 10:31 AM+ Sat)
-  if (monthlyShortLeavesUsed < MONTHLY_SHORT_LEAVE_LIMIT) {
+  // Short Leave flag window (10:00:01 to 11:00:00 IST): max 1.5 hrs, NO auto-leave deduction
+  if (clockInSecs <= shortLeaveEndSecs) {
     return {
       arrivalCategory: "SHORT_LEAVE",
+      attendanceFlag: "SHORT_LEAVE_REQUIRED",
       compensationMinutesRequired: 0,
       requiredShiftEndMinutesIST: targetBaseEndMins,
       requiredShiftEndIST: `${formatMinutesToIst12h(targetBaseEndMins)} IST`,
-      leaveDeductedDays: SHORT_LEAVE_DEDUCTION_DAYS,
+      leaveDeductedDays: 0,
       isLateComing: true,
       isHalfDay: false,
       nextLateMarkNumber: null,
-      nextShortLeaveNumber: monthlyShortLeavesUsed + 1,
+      nextShortLeaveNumber: null,
       escalatedFromLateMarks: false,
     };
   }
 
+  // Half Day flag window (> 11:00:00 IST): min 4.5 hrs, NO auto-leave deduction
   return {
     arrivalCategory: "AUTO_HALF_DAY",
+    attendanceFlag: "HALF_DAY_REQUIRED",
     compensationMinutesRequired: 0,
     requiredShiftEndMinutesIST: targetBaseEndMins,
     requiredShiftEndIST: `${formatMinutesToIst12h(targetBaseEndMins)} IST`,
-    leaveDeductedDays: AUTO_HALF_DAY_DEDUCTION_DAYS,
+    leaveDeductedDays: 0,
     isLateComing: true,
     isHalfDay: true,
     nextLateMarkNumber: null,

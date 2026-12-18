@@ -5,7 +5,7 @@ import bcrypt from "bcryptjs";
 import { NotificationType } from "@prisma/client";
 import { getCurrentUser } from "@/lib/auth/session";
 import { db } from "@/lib/db";
-import { createNotification } from "@/lib/actions/notifications";
+import { createNotification, notifyHRAdmins } from "@/lib/actions/notifications";
 import { canManageHrEmployeeFields } from "@/lib/auth/profile-policy";
 import { encryptPassword } from "@/lib/security/encryption";
 
@@ -87,9 +87,23 @@ export async function GET() {
     return NextResponse.json({ error: "Profile not found" }, { status: 404 });
   }
 
+  const pendingRequest = await (db as any).profileUpdateRequest?.findFirst?.({
+    where: { employeeId: user.id, status: "PENDING" },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      requestedChanges: true,
+      reason: true,
+      status: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+
   return NextResponse.json({
     success: true,
     profile,
+    pendingRequest: pendingRequest || null,
     canEditHrFields: canManageHrEmployeeFields(user),
   });
 }
@@ -208,7 +222,8 @@ export async function PATCH(req: NextRequest) {
       updateData.passportPhotoUrl = d.passportPhotoUrl ? d.passportPhotoUrl.trim() : null;
     }
 
-    // Optional Password Change
+    // Optional Password Change (self-service, applied immediately)
+    const passwordUpdateData: Record<string, unknown> = {};
     if (d.newPassword && d.newPassword.length > 0) {
       if (d.newPassword.length < 6) {
         return NextResponse.json(
@@ -237,70 +252,162 @@ export async function PATCH(req: NextRequest) {
           );
         }
       }
-      updateData.passwordHash = await bcrypt.hash(d.newPassword, 10);
-      updateData.encryptedPassword = encryptPassword(d.newPassword);
-      updateData.isPasswordSet = true;
+      passwordUpdateData.passwordHash = await bcrypt.hash(d.newPassword, 10);
+      passwordUpdateData.encryptedPassword = encryptPassword(d.newPassword);
+      passwordUpdateData.isPasswordSet = true;
     }
 
-    if (Object.keys(updateData).length === 0) {
+    // Build diff of personal profile fields for HR approval
+    const normalizeComparable = (val: unknown): string | null => {
+      if (val === undefined || val === null || val === "") return null;
+      if (val instanceof Date) {
+        return isNaN(val.getTime()) ? null : val.toISOString().split("T")[0];
+      }
+      return String(val).trim() || null;
+    };
+
+    const requestedChanges: Record<string, { oldValue: string | null; newValue: string | null }> = {};
+    for (const [key, newVal] of Object.entries(updateData)) {
+      const oldNorm = normalizeComparable((existing as Record<string, unknown>)[key]);
+      const newNorm = normalizeComparable(newVal);
+      if (oldNorm !== newNorm) {
+        requestedChanges[key] = {
+          oldValue: oldNorm,
+          newValue: newNorm,
+        };
+      }
+    }
+
+    const hasProfileChanges = Object.keys(requestedChanges).length > 0;
+    const hasPasswordChange = Object.keys(passwordUpdateData).length > 0;
+
+    if (!hasProfileChanges && !hasPasswordChange) {
       return NextResponse.json(
-        { error: "No editable personal profile fields provided." },
+        { error: "No changes detected to submit." },
         { status: 400 }
       );
     }
 
-    const updated = await db.employee.update({
-      where: { id: user.id },
-      data: updateData,
-      select: {
-        id: true,
-        firstName: true,
-        middleName: true,
-        lastName: true,
-        contactNumber: true,
-        phone: true,
-        personalEmail: true,
-        dateOfBirth: true,
-        gender: true,
-        currentAddress: true,
-        permanentAddress: true,
-        emergencyFirstName: true,
-        emergencyLastName: true,
-        emergencyNumber: true,
-        emergencyRelationship: true,
-        avatarUrl: true,
-      },
-    });
-
-    try {
-      await createNotification({
-        recipientEmail: existing.workEmail,
-        title: "Personal Profile Updated",
-        message: "Your personal profile details have been saved.",
-        type: NotificationType.INFO,
-        actionUrl: "/hrms/directory",
+    if (hasPasswordChange) {
+      await db.employee.update({
+        where: { id: user.id },
+        data: passwordUpdateData,
       });
-    } catch {
-      // Non-blocking notification
     }
 
-    revalidatePath("/hrms/directory");
-    revalidatePath("/hrms");
-    revalidatePath("/crm");
-    revalidatePath("/chat");
-    revalidatePath("/portal");
+    let pendingRequest: unknown = null;
+    if (hasProfileChanges) {
+      const reasonText =
+        typeof rawBody.reason === "string" && rawBody.reason.trim()
+          ? rawBody.reason.trim().slice(0, 500)
+          : null;
 
-    const fullName = `${updated.firstName} ${updated.lastName}`.trim();
+      const existingPending = await (db as any).profileUpdateRequest.findFirst({
+        where: { employeeId: user.id, status: "PENDING" },
+        orderBy: { createdAt: "desc" },
+      });
+
+      if (existingPending) {
+        pendingRequest = await (db as any).profileUpdateRequest.update({
+          where: { id: existingPending.id },
+          data: {
+            requestedChanges,
+            reason: reasonText ?? existingPending.reason,
+          },
+          select: {
+            id: true,
+            requestedChanges: true,
+            reason: true,
+            status: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        });
+      } else {
+        pendingRequest = await (db as any).profileUpdateRequest.create({
+          data: {
+            employeeId: user.id,
+            requestedChanges,
+            reason: reasonText,
+            status: "PENDING",
+          },
+          select: {
+            id: true,
+            requestedChanges: true,
+            reason: true,
+            status: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        });
+      }
+
+      try {
+        await notifyHRAdmins({
+          title: "Profile Update Request Pending",
+          message: `${existing.firstName} ${existing.lastName} (${existing.employeeId}) submitted ${Object.keys(requestedChanges).length} profile field change(s) for HR approval.`,
+          type: NotificationType.INFO,
+          actionUrl: "/hrms/leave?tab=profile-updates",
+        });
+      } catch {
+        // Non-blocking notification
+      }
+    }
+
+    revalidatePath("/hrms/leave");
+    revalidatePath("/hrms/directory");
+
+    const fullName = `${existing.firstName} ${existing.lastName}`.trim();
 
     return NextResponse.json({
       success: true,
+      pendingApproval: hasProfileChanges,
+      passwordUpdated: hasPasswordChange,
+      pendingRequest,
+      message: hasProfileChanges
+        ? hasPasswordChange
+          ? "Password updated immediately. Profile changes submitted for HR approval."
+          : "Profile changes submitted for HR approval."
+        : "Password updated successfully.",
       data: {
-        ...updated,
+        id: existing.id,
+        firstName: existing.firstName,
+        middleName: existing.middleName,
+        lastName: existing.lastName,
         fullName,
       },
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to update personal profile.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE() {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const existingPending = await (db as any).profileUpdateRequest.findFirst({
+      where: { employeeId: user.id, status: "PENDING" },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (!existingPending) {
+      return NextResponse.json({ error: "No pending profile update request found." }, { status: 404 });
+    }
+
+    await (db as any).profileUpdateRequest.update({
+      where: { id: existingPending.id },
+      data: { status: "CANCELLED" },
+    });
+
+    revalidatePath("/hrms/leave");
+    return NextResponse.json({ success: true, message: "Pending profile update request cancelled." });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "Failed to cancel pending request.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

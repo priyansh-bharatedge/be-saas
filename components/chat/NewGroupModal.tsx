@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Users, X, Search, Check, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { toast } from "sonner";
 
 interface Colleague {
   id: string;
@@ -40,13 +41,16 @@ export function NewGroupModal({ isOpen, onClose, onGroupCreated }: NewGroupModal
     const fetchColleagues = async () => {
       setLoadingColleagues(true);
       try {
-        const res = await fetch("/api/chat/search?q=");
-        const data = await res.json();
-        if (data.success && data.employees) {
-          setColleagues(data.employees);
+        const res = await fetch("/api/chat/search?q=", { cache: "no-store" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || "Failed to load colleagues.");
         }
+        setColleagues(data.employees || []);
       } catch (err) {
-        console.error("Failed to fetch colleagues:", err);
+        const msg = err instanceof Error ? err.message : "Failed to load colleagues.";
+        setError(msg);
+        toast.error(msg);
       } finally {
         setLoadingColleagues(false);
       }
@@ -105,10 +109,13 @@ export function NewGroupModal({ isOpen, onClose, onGroupCreated }: NewGroupModal
         throw new Error(data.error || "Failed to create group");
       }
 
+      toast.success(`Group "${groupName.trim()}" created`);
       onGroupCreated(data.conversationId);
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Error creating group");
+      const msg = err instanceof Error ? err.message : "Error creating group";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setIsSubmitting(false);
     }

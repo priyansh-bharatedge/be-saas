@@ -14,12 +14,14 @@ import {
   Users,
   Loader2,
   MessageSquare,
+  UserPlus,
 } from "lucide-react";
 import type { AuthUser } from "@/lib/auth/session";
 import type { ConversationSummary } from "@/lib/actions/chat";
 import { DockedChatWindow } from "./DockedChatWindow";
 import { useChatNotifications } from "./ChatNotificationProvider";
 import { ChatNotificationSettings } from "./ChatNotificationSettings";
+import { NewGroupModal } from "./NewGroupModal";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
 
@@ -89,6 +91,7 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
   const [colleagues, setColleagues] = useState<ColleagueSearchItem[]>([]);
   const [isSearchingColleagues, setIsSearchingColleagues] = useState(false);
   const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const convsAbortRef = useRef<AbortController | null>(null);
@@ -461,20 +464,31 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
                   />
                 </div>
 
-                <div className="flex items-center gap-1">
-                  {(["ALL", "UNREAD", "GROUPS"] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      onClick={() => setFilterTab(tab)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${filterTab === tab
-                        ? "bg-[#F0944D] text-white shadow-xs"
-                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
-                        }`}
-                    >
-                      {tab === "ALL" ? "All" : tab === "UNREAD" ? "Unread" : "Groups"}
-                    </button>
-                  ))}
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1">
+                    {(["ALL", "UNREAD", "GROUPS"] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setFilterTab(tab)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${filterTab === tab
+                          ? "bg-[#F0944D] text-white shadow-xs"
+                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+                          }`}
+                      >
+                        {tab === "ALL" ? "All" : tab === "UNREAD" ? "Unread" : "Groups"}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setGroupModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer shrink-0"
+                    title="Create new group chat"
+                  >
+                    <UserPlus className="w-3 h-3" />
+                    <span>+ New Group</span>
+                  </button>
                 </div>
               </div>
 
@@ -656,6 +670,15 @@ export function GlobalChatWidget({ user }: GlobalChatWidgetProps) {
           )}
         </AnimatePresence>
       </div>
+
+      <NewGroupModal
+        isOpen={groupModalOpen}
+        onClose={() => setGroupModalOpen(false)}
+        onGroupCreated={async (conversationId) => {
+          await fetchConversations();
+          openConversationBox(conversationId);
+        }}
+      />
     </div>
   );
 }

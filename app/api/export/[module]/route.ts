@@ -4,6 +4,10 @@ import { getScopeFilter, checkPermission, isSuperAdminUser } from "@/lib/auth/rb
 import { MODULE_REGISTRY } from "@/lib/import-export/registry";
 import { db } from "@/lib/db";
 import { generateAttendanceExportResponse } from "@/lib/hrms/attendance-export";
+import {
+  formatAttendanceIstDate,
+  formatAttendanceIstTime,
+} from "@/lib/hrms/attendance-columns";
 import { toIstDateInputValue } from "@/lib/crm/date-utils";
 import * as XLSX from "xlsx";
 
@@ -519,11 +523,14 @@ export async function POST(
         row["Employee Name"] = r.employee ? `${r.employee.firstName} ${r.employee.lastName}`.trim() : "";
         row["Work Email"] = r.employee?.workEmail || "";
         row["Department"] = r.employee?.department || "";
-        row["Date"] = r.date ? new Date(r.date).toISOString().split("T")[0] : "";
-        row["Clock In"] = r.clockInTime ? new Date(r.clockInTime).toLocaleTimeString("en-IN") : "";
-        row["Clock Out"] = r.clockOutTime ? new Date(r.clockOutTime).toLocaleTimeString("en-IN") : "";
-        row["Total Active Hours"] = r.totalActiveHours;
-        row["Status"] = r.currentStatus;
+        row["Date (IST)"] = formatAttendanceIstDate(r.date);
+        row["Clock-In (IST)"] = r.clockInTime ? formatAttendanceIstTime(r.clockInTime, { includeSeconds: true }) : "—";
+        row["Clock-Out (IST)"] = r.clockOutTime ? formatAttendanceIstTime(r.clockOutTime, { includeSeconds: true }) : "—";
+        row["Break Duration"] = `${r.totalBreakMinutes || 0} min`;
+        row["Net Working Hours"] = r.totalActiveHours;
+        row["Late/Exception Flag"] = r.attendanceFlag || r.arrivalCategory || "NONE";
+        row["Regularization Status"] = r.regularizationStatus || "NONE";
+        row["Attendance Status"] = r.status || r.currentStatus;
       } else if (moduleKey === "leaves") {
         row["Employee ID"] = r.employee?.employeeId || "";
         row["Employee Name"] = r.employee ? `${r.employee.firstName} ${r.employee.lastName}`.trim() : "";

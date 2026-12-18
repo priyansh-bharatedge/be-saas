@@ -15,11 +15,13 @@ import { Label } from "@/components/ui/label";
 import {
   Camera,
   Check,
+  Clock,
   KeyRound,
   Loader2,
   Lock,
   Trash2,
   User,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -52,6 +54,33 @@ interface ProfileData {
   teamLeader?: { firstName: string; lastName: string } | null;
 }
 
+interface PendingProfileRequest {
+  id: string;
+  requestedChanges: Record<string, { oldValue?: string | null; newValue?: string | null }>;
+  reason?: string | null;
+  status: string;
+  createdAt: string;
+}
+
+const FIELD_LABELS: Record<string, string> = {
+  firstName: "First Name",
+  middleName: "Middle Name",
+  lastName: "Last Name",
+  contactNumber: "Contact Number",
+  phone: "Alternate Phone",
+  personalEmail: "Personal Email",
+  dateOfBirth: "Date of Birth",
+  gender: "Gender",
+  currentAddress: "Current Address",
+  permanentAddress: "Permanent Address",
+  emergencyFirstName: "Emergency Contact First Name",
+  emergencyLastName: "Emergency Contact Last Name",
+  emergencyNumber: "Emergency Contact Number",
+  emergencyRelationship: "Emergency Relationship",
+  avatarUrl: "Profile Photo",
+  passportPhotoUrl: "Passport Photo",
+};
+
 interface MyProfileModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -82,8 +111,10 @@ export default function MyProfileModal({
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [cancellingRequest, setCancellingRequest] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [profile, setProfile] = useState<ProfileData | null>(null);
+  const [pendingRequest, setPendingRequest] = useState<PendingProfileRequest | null>(null);
 
   // Editable personal fields
   const [firstName, setFirstName] = useState("");
@@ -121,6 +152,7 @@ export default function MyProfileModal({
         if (data?.success && data.profile) {
           const p: ProfileData = data.profile;
           setProfile(p);
+          setPendingRequest(data.pendingRequest || null);
           setFirstName(p.firstName || "");
           setLastName(p.lastName || "");
           setContactNumber(p.contactNumber || "");
@@ -260,21 +292,49 @@ export default function MyProfileModal({
       }
 
       const updatedName = `${firstName.trim()} ${lastName.trim()}`.trim();
-      if (profile?.id && typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("be_profile_updated", {
-            detail: { employeeId: profile.id, name: updatedName, avatarUrl },
-          })
-        );
+      if (data.pendingApproval) {
+        setPendingRequest(data.pendingRequest || null);
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+        toast.success(data.message || "Profile changes submitted for HR approval.");
+        router.refresh();
+      } else {
+        if (profile?.id && typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("be_profile_updated", {
+              detail: { employeeId: profile.id, name: updatedName, avatarUrl },
+            })
+          );
+        }
+        toast.success(data.message || "Password updated successfully.");
+        onSaved?.({ name: updatedName, avatarUrl });
+        onOpenChange(false);
+        router.refresh();
       }
-      toast.success("Your profile has been updated.");
-      onSaved?.({ name: updatedName, avatarUrl });
-      onOpenChange(false);
-      router.refresh();
     } catch {
       toast.error("Network error saving profile.");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleWithdrawPending = async () => {
+    setCancellingRequest(true);
+    try {
+      const res = await fetch("/api/hrms/profile", { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.error(data.error || "Failed to withdraw request.");
+        return;
+      }
+      setPendingRequest(null);
+      toast.success("Pending profile update request withdrawn.");
+      router.refresh();
+    } catch {
+      toast.error("Network error withdrawing request.");
+    } finally {
+      setCancellingRequest(false);
     }
   };
 
@@ -306,6 +366,58 @@ export default function MyProfileModal({
           </div>
         ) : (
           <form onSubmit={handleSave} className="p-6 space-y-6">
+            {pendingRequest && (
+              <div className="rounded-2xl border border-amber-300/80 bg-amber-50/90 p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                      <Clock className="h-3 w-3" />
+                      Pending HR Approval
+                    </span>
+                    <span className="text-[11px] text-amber-700 font-medium">
+                      Submitted {formatDateDisplay(pendingRequest.createdAt)}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={cancellingRequest}
+                    onClick={handleWithdrawPending}
+                    className="h-7 px-2.5 text-[11px] font-semibold text-rose-700 border-rose-200 bg-white hover:bg-rose-50 gap-1"
+                  >
+                    {cancellingRequest ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <XCircle className="h-3 w-3" />
+                    )}
+                    Withdraw
+                  </Button>
+                </div>
+                <p className="text-xs text-amber-900/90">
+                  Your requested changes below are awaiting HR verification before updating your official record. Submitting again will update this pending request.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                  {Object.entries(pendingRequest.requestedChanges || {}).map(([field, diff]) => (
+                    <div
+                      key={field}
+                      className="text-[11px] bg-white/80 border border-amber-200/70 rounded-lg px-2.5 py-1.5"
+                    >
+                      <span className="font-semibold text-slate-700">
+                        {FIELD_LABELS[field] || field}:
+                      </span>{" "}
+                      <span className="text-slate-400 line-through">
+                        {diff?.oldValue || "—"}
+                      </span>{" "}
+                      <span className="text-amber-800 font-semibold">
+                        → {diff?.newValue || "—"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 1. Profile Photo / Avatar */}
             <div className="flex flex-wrap items-center gap-4 p-4 rounded-2xl bg-[#FCFAF7] border border-slate-200/70">
               <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white font-bold text-lg flex items-center justify-center overflow-hidden border-2 border-white shadow-sm shrink-0">
@@ -652,7 +764,7 @@ export default function MyProfileModal({
                 ) : (
                   <Check className="h-3.5 w-3.5" />
                 )}
-                Save My Profile
+                Submit for HR Approval
               </Button>
             </div>
           </form>

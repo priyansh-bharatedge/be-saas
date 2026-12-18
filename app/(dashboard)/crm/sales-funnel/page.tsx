@@ -14,6 +14,7 @@ interface SalesFunnelPageProps {
   searchParams: Promise<{
     sheetId?: string;
     sheetOwnerId?: string;
+    branch?: string;
     viewAsUserId?: string;
     followUp?: string;
     date?: string;
@@ -43,35 +44,42 @@ export default async function SalesFunnelPage({
   const isInspecting = Boolean(viewAsContext?.isInspecting && viewAsContext?.inspectedEmployee);
   const inspectedEmployee = viewAsContext?.inspectedEmployee || null;
 
+  const hasDrillDownParams = Boolean(
+    resolvedParams?.ticketFilter ||
+      resolvedParams?.date ||
+      resolvedParams?.from ||
+      resolvedParams?.to
+  );
+  const effectiveSheetOwnerId =
+    resolvedParams?.sheetOwnerId ||
+    (!resolvedParams?.sheetId && !isInspecting && hasDrillDownParams ? "ALL" : undefined);
+
   let res = await getSalesFunnelWorkspaceAction({
     sheetId: resolvedParams?.sheetId,
+    sheetOwnerId: effectiveSheetOwnerId,
+    branch: resolvedParams?.branch,
   });
 
+  // Graceful fallback if a non-admin user opens a drill-down URL without ALL access
+  if (!res.success && res.statusCode === 403 && effectiveSheetOwnerId === "ALL") {
+    res = await getSalesFunnelWorkspaceAction({
+      sheetId: resolvedParams?.sheetId,
+    });
+  }
+
   if (
-    res.success &&
-    res.data &&
-    !resolvedParams?.sheetId &&
-    resolvedParams?.sheetOwnerId &&
-    res.data.activeSheet?.ownerBdmId !== resolvedParams.sheetOwnerId
-  ) {
-    const ownerSheet =
-      res.data.sheets.find(
-        (s) => s.ownerBdmId === resolvedParams.sheetOwnerId && s.sheetType === "BDM_SHEET"
-      ) || res.data.sheets.find((s) => s.ownerBdmId === resolvedParams.sheetOwnerId);
-    if (ownerSheet) {
-      res = await getSalesFunnelWorkspaceAction({ sheetId: ownerSheet.id });
-    }
-  } else if (
     res.success &&
     res.data &&
     isInspecting &&
     inspectedEmployee &&
     !resolvedParams?.sheetId &&
+    !resolvedParams?.sheetOwnerId &&
     res.data.activeSheet?.ownerBdmId !== inspectedEmployee.id
   ) {
-    const targetSheet = res.data.sheets.find(
-      (s) => s.ownerBdmId === inspectedEmployee.id && s.sheetType === "BDM_SHEET"
-    ) || res.data.sheets.find((s) => s.ownerBdmId === inspectedEmployee.id);
+    const targetSheet =
+      res.data.sheets.find(
+        (s) => s.ownerBdmId === inspectedEmployee.id && s.sheetType === "BDM_SHEET"
+      ) || res.data.sheets.find((s) => s.ownerBdmId === inspectedEmployee.id);
     if (targetSheet) {
       res = await getSalesFunnelWorkspaceAction({ sheetId: targetSheet.id });
     }

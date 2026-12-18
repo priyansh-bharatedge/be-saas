@@ -6,8 +6,21 @@ import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
+const istDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 function toIstDateKey(dt: Date): string {
-  return dt.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  return istDateFormatter.format(dt);
+}
+
+function getIstDayBounds(dateKey: string): { startMs: number; endMs: number } {
+  const startMs = new Date(`${dateKey}T00:00:00.000+05:30`).getTime();
+  const endMs = new Date(`${dateKey}T23:59:59.999+05:30`).getTime();
+  return { startMs, endMs };
 }
 
 interface PeriodBucket {
@@ -45,7 +58,11 @@ export async function GET(req: NextRequest) {
 
     const now = new Date();
     const todayIst = toIstDateKey(now);
-    const yesterdayIst = toIstDateKey(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+    const todayBounds = getIstDayBounds(todayIst);
+    const yesterdayIst = toIstDateKey(new Date(todayBounds.startMs - 12 * 60 * 60 * 1000));
+    const yesterdayBounds = getIstDayBounds(yesterdayIst);
+    const customStartMs = from ? new Date(`${from}T00:00:00.000+05:30`).getTime() : null;
+    const customEndMs = to ? new Date(`${to}T23:59:59.999+05:30`).getTime() : null;
 
     const rawEntries = await db.salesFunnelEntry.findMany({
       where: {
@@ -94,26 +111,28 @@ export async function GET(req: NextRequest) {
     for (const row of entries) {
       const ticket = Number(row.ticketSize) || 0;
       const isZero = row.ticketSize === null || row.ticketSize === undefined || ticket <= 0;
-      const rowIst = toIstDateKey(row.updatedAt || row.importedAt);
+      const rowTs = new Date(row.updatedAt || row.importedAt).getTime();
 
       allTime.totalTicketSize += ticket;
       allTime.rowCount += 1;
       if (isZero) allTime.zeroTicketCount += 1;
 
-      if (rowIst === todayIst) {
+      if (rowTs >= todayBounds.startMs && rowTs <= todayBounds.endMs) {
         today.totalTicketSize += ticket;
         today.rowCount += 1;
         if (isZero) today.zeroTicketCount += 1;
       }
 
-      if (rowIst === yesterdayIst) {
+      if (rowTs >= yesterdayBounds.startMs && rowTs <= yesterdayBounds.endMs) {
         yesterday.totalTicketSize += ticket;
         yesterday.rowCount += 1;
         if (isZero) yesterday.zeroTicketCount += 1;
       }
 
       const inCustom =
-        (!from || rowIst >= from) && (!to || rowIst <= to) && Boolean(from || to);
+        Boolean(from || to) &&
+        (customStartMs === null || Number.isNaN(customStartMs) || rowTs >= customStartMs) &&
+        (customEndMs === null || Number.isNaN(customEndMs) || rowTs <= customEndMs);
       if (inCustom) {
         custom.totalTicketSize += ticket;
         custom.rowCount += 1;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useEffect, useTransition } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +24,8 @@ interface AttendanceRegularizationModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: () => void;
+  defaultDate?: string;
+  defaultType?: RegularizationType;
 }
 
 const REGULARIZATION_TYPES: { label: string; value: RegularizationType; desc: string }[] = [
@@ -37,10 +39,21 @@ export default function AttendanceRegularizationModal({
   isOpen,
   onClose,
   onSuccess,
+  defaultDate,
+  defaultType,
 }: AttendanceRegularizationModalProps) {
   const today = new Date().toISOString().split("T")[0];
-  const [date, setDate] = useState(today);
-  const [regularizationType, setRegularizationType] = useState<RegularizationType>("MISSED_PUNCH");
+  const [date, setDate] = useState(defaultDate || today);
+  const [regularizationType, setRegularizationType] = useState<RegularizationType>(
+    defaultType || "MISSED_PUNCH"
+  );
+
+  useEffect(() => {
+    if (isOpen) {
+      if (defaultDate) setDate(defaultDate);
+      if (defaultType) setRegularizationType(defaultType);
+    }
+  }, [isOpen, defaultDate, defaultType]);
   const [clockInTime, setClockInTime] = useState("09:30");
   const [clockOutTime, setClockOutTime] = useState("18:30");
   const [reason, setReason] = useState("");

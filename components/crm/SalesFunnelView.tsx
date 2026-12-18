@@ -259,6 +259,7 @@ export default function SalesFunnelView({
   const urlFromParam = searchParams.get("from") || "";
   const urlToParam = searchParams.get("to") || "";
   const urlTicketFilter = searchParams.get("ticketFilter") || "";
+  const urlBranchParam = searchParams.get("branch") || "";
 
   const istTodayStr = useMemo(() => getTodayIstKey(), []);
   const istYesterdayStr = useMemo(() => {
@@ -394,10 +395,15 @@ export default function SalesFunnelView({
 
   const [isRunningEscalations, setIsRunningEscalations] = useState(false);
 
-  const reloadWorkspace = (sheetId?: string) => {
+  const reloadWorkspace = (sheetId?: string, opts?: { preserveUrlFilters?: boolean }) => {
     startTransition(async () => {
       const targetId = sheetId || activeSheet?.id;
-      const res = await getSalesFunnelWorkspaceAction({ sheetId: targetId });
+      const isTargetAll = targetId === "__ALL_EMPLOYEES__";
+      const res = await getSalesFunnelWorkspaceAction(
+        isTargetAll
+          ? { sheetOwnerId: "ALL", branch: urlBranchParam || undefined }
+          : { sheetId: targetId }
+      );
       if (res.success && res.data) {
         setSheets(res.data.sheets);
         setColumns(res.data.columns);
@@ -416,10 +422,18 @@ export default function SalesFunnelView({
         }
         setSelectedIds(new Set());
         setDrafts({});
-        if (res.data.activeSheet) {
-          router.replace(`/crm/sales-funnel?sheetId=${res.data.activeSheet.id}`, {
-            scroll: false,
-          });
+        const isSameSheetRefresh =
+          opts?.preserveUrlFilters || (sheetId && sheetId === activeSheet?.id) || !sheetId;
+        if (res.data.activeSheet && !isSameSheetRefresh) {
+          if (res.data.activeSheet.sheetType === "ALL_EMPLOYEES") {
+            const p = new URLSearchParams({ sheetOwnerId: "ALL" });
+            if (urlBranchParam) p.set("branch", urlBranchParam);
+            router.replace(`/crm/sales-funnel?${p.toString()}`, { scroll: false });
+          } else {
+            router.replace(`/crm/sales-funnel?sheetId=${res.data.activeSheet.id}`, {
+              scroll: false,
+            });
+          }
         }
       } else {
         toast.error(res.error || "Failed to refresh Sales Funnel workspace.");
@@ -549,6 +563,10 @@ export default function SalesFunnelView({
   }, [statusOptions, entries]);
 
   // Categorized sheets for dropdown + Open Sheet pill
+  const allEmployeesSheet = useMemo(
+    () => sheets.find((s) => s.sheetType === "ALL_EMPLOYEES") || null,
+    [sheets]
+  );
   const highValueSheet = useMemo(
     () => sheets.find((s) => s.sheetType === "HIGH_VALUE_COMMON") || null,
     [sheets]
@@ -617,7 +635,7 @@ export default function SalesFunnelView({
 
       if (dateFrom) {
         const cmpDate =
-          urlDateParam === "today" || urlDateParam === "yesterday"
+          urlDateParam === "today" || urlDateParam === "yesterday" || urlFromParam || urlToParam
             ? new Date(entry.updatedAt || entry.importedAt).toLocaleDateString("en-CA", {
                 timeZone: "Asia/Kolkata",
               })
@@ -626,7 +644,7 @@ export default function SalesFunnelView({
       }
       if (dateTo) {
         const cmpDate =
-          urlDateParam === "today" || urlDateParam === "yesterday"
+          urlDateParam === "today" || urlDateParam === "yesterday" || urlFromParam || urlToParam
             ? new Date(entry.updatedAt || entry.importedAt).toLocaleDateString("en-CA", {
                 timeZone: "Asia/Kolkata",
               })
@@ -648,6 +666,8 @@ export default function SalesFunnelView({
     dateTo,
     todayKey,
     urlDateParam,
+    urlFromParam,
+    urlToParam,
     istTodayStr,
     istYesterdayStr,
   ]);
@@ -1783,7 +1803,7 @@ export default function SalesFunnelView({
                   New BDM Sheet
                 </Button>
 
-                {activeSheet && (
+                {activeSheet && activeSheet.sheetType !== "ALL_EMPLOYEES" && (
                   <Button
                     type="button"
                     size="sm"
@@ -1809,7 +1829,9 @@ export default function SalesFunnelView({
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    setBmTargetBdmId(activeSheet?.ownerBdmId || "");
+                    setBmTargetBdmId(
+                      activeSheet?.ownerBdmId === "ALL" ? "" : activeSheet?.ownerBdmId || ""
+                    );
                     setBmManagerId("");
                     setIsBmModalOpen(true);
                   }}
@@ -1958,6 +1980,47 @@ export default function SalesFunnelView({
                   </div>
 
                   <div className="max-h-[340px] overflow-y-auto p-1.5 space-y-2">
+                    {/* Group 0: All Employees Combined View (SUPER_ADMIN / HOD / BM) */}
+                    {allEmployeesSheet && (
+                      <div className="space-y-1">
+                        <div className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Combined View
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsSheetMenuOpen(false);
+                            reloadWorkspace(allEmployeesSheet.id);
+                          }}
+                          className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                            activeSheet?.sheetType === "ALL_EMPLOYEES"
+                              ? "bg-[#F0944D]/15 text-[#C66318] dark:text-[#F0944D] border border-[#F0944D]/40"
+                              : "hover:bg-slate-100/80 dark:hover:bg-slate-800/60"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Users className="w-4 h-4 text-[#F0944D] shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold truncate">
+                                All Employees
+                              </div>
+                              <div className="text-[10px] text-slate-500 truncate">
+                                {allEmployeesSheet.ownerBdmEmail || "All BDM Sheets Combined"}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 text-white dark:bg-slate-700">
+                              {allEmployeesSheet.entriesCount}
+                            </span>
+                            {activeSheet?.sheetType === "ALL_EMPLOYEES" && (
+                              <Check className="w-3.5 h-3.5 text-[#F0944D]" />
+                            )}
+                          </div>
+                        </button>
+                      </div>
+                    )}
+
                     {/* Group 1: Common Sheets */}
                     {highValueSheet && (
                       <div className="space-y-1">

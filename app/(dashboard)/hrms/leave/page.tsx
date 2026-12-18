@@ -1,12 +1,14 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getMyLeaveDataAction, getApprovalsQueueAction, getAllLeaveRequestsAction } from "@/lib/actions/leave";
+import { getMyLeaveDataAction, getApprovalsQueueAction } from "@/lib/actions/leave";
+import { canManageHrEmployeeFields } from "@/lib/auth/profile-policy";
+import { db } from "@/lib/db";
 import PageTransition from "@/components/animations/PageTransition";
 import LeaveBalanceCards from "@/components/leave/LeaveBalanceCards";
 import ApplyLeaveModal from "@/components/leave/ApplyLeaveModal";
 import MyLeaveRequestsTable from "@/components/leave/MyLeaveRequestsTable";
-import LeaveApprovalQueue from "@/components/leave/LeaveApprovalQueue";
-import { CalendarCheck, Users, ShieldCheck } from "lucide-react";
+import HrApprovalsSection from "@/components/hrms/HrApprovalsSection";
+import { CalendarCheck } from "lucide-react";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 
 export const dynamic = "force-dynamic";
@@ -16,9 +18,16 @@ export const metadata = {
   description: "2-Tier leave approval workflow, dynamic balances, and employee time-off logging.",
 };
 
-export default async function HRMSLeavePage() {
+export default async function HRMSLeavePage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ tab?: string }>;
+}) {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+
+  const resolvedSearchParams = searchParams ? await searchParams : {};
+  const canApproveProfileUpdates = canManageHrEmployeeFields(user);
 
   // Fetch personal leave data
   const leaveDataRes = await getMyLeaveDataAction();
@@ -28,13 +37,20 @@ export default async function HRMSLeavePage() {
   const queueRes = await getApprovalsQueueAction();
   const queueData = queueRes.success && queueRes.data ? queueRes.data : null;
 
+  const initialProfilePendingCount = canApproveProfileUpdates
+    ? await (db as any).profileUpdateRequest?.count?.({ where: { status: "PENDING" } }).catch(() => 0) ?? 0
+    : 0;
+
   const balances = leaveData?.balances || [];
   const personalRequests = leaveData?.requests || [];
   const employeeInfo = leaveData?.employeeInfo;
 
   const tlQueue = queueData?.tlQueue || [];
   const hrQueue = queueData?.hrQueue || [];
-  const hasReviewDuties = (queueData?.isTL && tlQueue.length > 0) || (queueData?.isHR && hrQueue.length > 0);
+  const hasReviewDuties =
+    (queueData?.isTL && tlQueue.length > 0) ||
+    (queueData?.isHR && hrQueue.length > 0) ||
+    canApproveProfileUpdates;
 
   return (
     <PermissionGuard product="HRMS" moduleKey="leaves">
@@ -69,30 +85,17 @@ export default async function HRMSLeavePage() {
           shiftTelemetry={leaveData?.shiftTelemetry}
         />
 
-        {/* 2. Review Queue Banner for Team Leaders & HR Admins (if pending items exist) */}
+        {/* 2. Review Queue Banner for Team Leaders & HR Admins */}
         {hasReviewDuties && (
-          <div className="rounded-[32px] bg-white/75 backdrop-blur-2xl border border-white/80 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 sm:p-8">
-            <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-600">
-                  <ShieldCheck className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Pending Review Queue</h3>
-                  <p className="text-xs text-slate-500">
-                    Requests awaiting your authorization as {queueData?.isHR ? "HR Admin" : "Team Leader"}.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <LeaveApprovalQueue
-              tlQueue={tlQueue}
-              hrQueue={hrQueue}
-              isHR={queueData?.isHR || false}
-              isTL={queueData?.isTL || false}
-            />
-          </div>
+          <HrApprovalsSection
+            tlQueue={tlQueue}
+            hrQueue={hrQueue}
+            isHR={queueData?.isHR || false}
+            isTL={queueData?.isTL || false}
+            canApproveProfileUpdates={canApproveProfileUpdates}
+            initialTab={resolvedSearchParams?.tab}
+            initialProfilePendingCount={initialProfilePendingCount}
+          />
         )}
 
         {/* 3. My Leave Applications Table (Light Glassmorphic Container) */}

@@ -152,7 +152,12 @@ export default function EditEmployeeModal({
             toast.error(data.error || "Failed to update personal profile.");
             return;
           }
-          toast.success("Personal contact details updated successfully!");
+          toast.success(
+            data.message ||
+              (data.pendingApproval
+                ? "Profile changes submitted for HR approval."
+                : "Personal contact details updated successfully!")
+          );
           onOpenChange(false);
           if (onSuccess) onSuccess();
         } catch {

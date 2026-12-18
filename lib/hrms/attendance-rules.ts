@@ -28,7 +28,9 @@ export interface IstDateTimeComponents {
   dayOfWeek: number; // 0 = Sunday .. 6 = Saturday
   hours: number;
   minutes: number;
+  seconds: number;
   minutesSinceMidnight: number;
+  secondsSinceMidnight: number;
   normalizedDate: Date; // UTC midnight representing IST calendar date
   timeStr24h: string; // "HH:MM"
   timeStr12h: string; // "hh:mm AM/PM"
@@ -45,7 +47,9 @@ export function getIstComponents(now: Date = new Date()): IstDateTimeComponents 
   const dayOfWeek = ist.getUTCDay();
   const hours = ist.getUTCHours();
   const minutes = ist.getUTCMinutes();
+  const seconds = ist.getUTCSeconds();
   const minutesSinceMidnight = hours * 60 + minutes;
+  const secondsSinceMidnight = hours * 3600 + minutes * 60 + seconds;
   const normalizedDate = new Date(Date.UTC(year, month, day));
 
   const timeStr24h = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
@@ -60,7 +64,9 @@ export function getIstComponents(now: Date = new Date()): IstDateTimeComponents 
     dayOfWeek,
     hours,
     minutes,
+    seconds,
     minutesSinceMidnight,
+    secondsSinceMidnight,
     normalizedDate,
     timeStr24h,
     timeStr12h,
@@ -118,6 +124,7 @@ export interface MorningClockInEvaluation {
   isLateComing: boolean;
   isHalfDay: boolean;
   lateReason: string | null;
+  attendanceFlag: string | null;
   autoShortLeaveId: string | null;
   lopDays: number;
   shiftId: string | null;
@@ -169,6 +176,7 @@ export async function evaluateMorningClockInRule(params: {
       isLateComing: false,
       isHalfDay: false,
       lateReason: null,
+      attendanceFlag: null,
       autoShortLeaveId: null,
       lopDays: 0,
       shiftId: activeShift?.id || null,
@@ -195,6 +203,7 @@ export async function evaluateMorningClockInRule(params: {
       isLateComing: false,
       isHalfDay: false,
       lateReason: null,
+      attendanceFlag: null,
       autoShortLeaveId: null,
       lopDays: 0,
       shiftId: null,
@@ -226,6 +235,7 @@ export async function evaluateMorningClockInRule(params: {
       isLateComing: false,
       isHalfDay: false,
       lateReason: null,
+      attendanceFlag: null,
       autoShortLeaveId: null,
       lopDays: 0,
       shiftId: activeShift.id,
@@ -254,6 +264,7 @@ export async function evaluateMorningClockInRule(params: {
       isLateComing: false,
       isHalfDay: false,
       lateReason: null,
+      attendanceFlag: null,
       autoShortLeaveId: null,
       lopDays: 0,
       shiftId: activeShift.id,
@@ -273,9 +284,10 @@ export async function evaluateMorningClockInRule(params: {
     ist.normalizedDate
   );
 
-  const decision = computeShiftArrivalDecision({
+    const decision = computeShiftArrivalDecision({
     shift: activeShift,
     clockInMinutesIST: ist.minutesSinceMidnight,
+    clockInSecondsIST: ist.secondsSinceMidnight,
     monthlyLateMarksUsed: monthlySummary.lateMarksUsed,
     monthlyShortLeavesUsed: monthlySummary.shortLeavesUsed,
   });
@@ -295,6 +307,7 @@ export async function evaluateMorningClockInRule(params: {
       isLateComing: false,
       isHalfDay: false,
       lateReason: null,
+      attendanceFlag: null,
       autoShortLeaveId: null,
       lopDays: 0,
       shiftId: activeShift.id,
@@ -319,6 +332,7 @@ export async function evaluateMorningClockInRule(params: {
       isLateComing: false,
       isHalfDay: false,
       lateReason: flexNote,
+      attendanceFlag: null,
       autoShortLeaveId: null,
       lopDays: 0,
       shiftId: activeShift.id,
@@ -331,16 +345,20 @@ export async function evaluateMorningClockInRule(params: {
     };
   }
 
-  // Case C: LATE_MARK (Monthly Pool: 3 Late Marks per month, zero leave deduction)
+  // Case C: LATE_MARK (Monthly Pool: 3 Late Marks per month; >3 flagged for manual AR, zero auto-leave)
   if (decision.arrivalCategory === "LATE_MARK") {
     const markNum = decision.nextLateMarkNumber ?? 1;
-    const reasonText = `Late Mark (${markNum}/${MONTHLY_LATE_MARK_LIMIT} this month) — Clock-in at ${ist.timeStr12h} IST • Complete shift until ${decision.requiredShiftEndIST}`;
+    const reasonText = decision.escalatedFromLateMarks
+      ? `Late Login (${markNum}/${MONTHLY_LATE_MARK_LIMIT} monthly limit exceeded) — Clock-in at ${ist.timeStr12h} IST • Manual Regularization required`
+      : `Late Login (${markNum}/${MONTHLY_LATE_MARK_LIMIT} this month) — Clock-in at ${ist.timeStr12h} IST • Complete shift until ${decision.requiredShiftEndIST}`;
 
     await createNotification({
       recipientUserId: employeeId,
       recipientEmail: employeeWorkEmail,
-      title: `Late Mark (${markNum}/${MONTHLY_LATE_MARK_LIMIT}) Recorded`,
-      message: `Late Mark (${markNum}/${MONTHLY_LATE_MARK_LIMIT} this month) recorded for ${dateLabel} at ${ist.timeStr12h} IST. Please complete your shift until ${decision.requiredShiftEndIST}.`,
+      title: decision.escalatedFromLateMarks
+        ? "Late Login Limit Exceeded — Regularization Required"
+        : `Late Login (${markNum}/${MONTHLY_LATE_MARK_LIMIT}) Recorded`,
+      message: reasonText,
       type: NotificationType.WARNING,
       actionUrl: "/hrms/attendance",
     });
@@ -351,6 +369,7 @@ export async function evaluateMorningClockInRule(params: {
       isLateComing: true,
       isHalfDay: false,
       lateReason: reasonText,
+      attendanceFlag: "LATE_LOGIN",
       autoShortLeaveId: null,
       lopDays: 0,
       shiftId: activeShift.id,
@@ -444,102 +463,24 @@ export async function evaluateMorningClockInRule(params: {
     });
   };
 
-  // Case D: SHORT_LEAVE (0.25 day leave deduction, Monthly Pool: 2 Short Leaves/month)
+  // Case D: SHORT_LEAVE_REQUIRED (10:00:01 - 11:00:00 IST) — Flag only, NO auto-leave or deduction
   if (decision.arrivalCategory === "SHORT_LEAVE") {
-    const shortNum = decision.nextShortLeaveNumber ?? 1;
-    const escalatedTag = decision.escalatedFromLateMarks
-      ? " (3/3 Late Marks exhausted)"
-      : "";
-    const baseReason = `Auto Short Leave (${shortNum}/${MONTHLY_SHORT_LEAVE_LIMIT} this month)${escalatedTag} — Clock-in at ${ist.timeStr12h} IST`;
-
-    const lateMinutes = Math.max(
-      1,
-      ist.minutesSinceMidnight - (Math.round(Number(activeShift.flexEndIST.split(":")[0]) * 60 + Number(activeShift.flexEndIST.split(":")[1])) || 585)
-    );
-    const lateWindowHours = Math.max(0.05, Number((lateMinutes / 60).toFixed(2)));
-
-    const deduction = await runLeaveDeductionTx(0.25, baseReason);
-
-    let autoShortLeaveId: string | null = null;
-    if (!alreadyLeaveDeductionApplied) {
-      const autoShortLeave = await db.$transaction(async (tx) => {
-        const req = await tx.leaveRequest.create({
-          data: {
-            employeeId,
-            leaveType: LeaveType.SHORT_LEAVE,
-            startDate: ist.normalizedDate,
-            endDate: ist.normalizedDate,
-            totalDays: 0.25,
-            startTime: activeShift.flexEndIST,
-            endTime: ist.timeStr24h,
-            durationHours: lateWindowHours,
-            reason: `${baseReason} • ${deduction.note}`,
-            tlStatus: ApprovalStatus.APPROVED,
-            hrStatus: ApprovalStatus.APPROVED,
-            finalStatus: ApprovalStatus.APPROVED,
-          },
-        });
-
-        const existingShortBal = await tx.leaveBalance.findUnique({
-          where: {
-            employeeId_leaveType_year: {
-              employeeId,
-              leaveType: LeaveType.SHORT_LEAVE,
-              year: ist.year,
-            },
-          },
-        });
-        const prevHours = existingShortBal?.monthlyShortHours ?? 0;
-
-        await tx.leaveBalance.upsert({
-          where: {
-            employeeId_leaveType_year: {
-              employeeId,
-              leaveType: LeaveType.SHORT_LEAVE,
-              year: ist.year,
-            },
-          },
-          update: {
-            monthlyShortLeaves: shortNum,
-            monthlyShortHours: Number((prevHours + lateWindowHours).toFixed(2)),
-          },
-          create: {
-            employeeId,
-            leaveType: LeaveType.SHORT_LEAVE,
-            year: ist.year,
-            allocatedDays: 0,
-            usedDays: 0,
-            remainingDays: 0,
-            monthlyShortLeaves: shortNum,
-            monthlyShortHours: Number(lateWindowHours.toFixed(2)),
-          },
-        });
-
-        return req;
-      });
-      autoShortLeaveId = autoShortLeave.id;
-    }
-
-    const fullReason = `${baseReason} • ${deduction.note}`;
+    const flagReason = `Late arrival at ${ist.timeStr12h} IST — Short Leave (max 1.5 hrs) or Regularization required (no auto-leave deducted)`;
 
     await Promise.all([
       createNotification({
         recipientUserId: employeeId,
         recipientEmail: employeeWorkEmail,
-        title: `Auto Short Leave (${shortNum}/${MONTHLY_SHORT_LEAVE_LIMIT}) Applied`,
-        message: `Auto Short Leave (${shortNum}/${MONTHLY_SHORT_LEAVE_LIMIT} this month) recorded for ${dateLabel} at ${ist.timeStr12h} IST. ${
-          deduction.deducted > 0
-            ? `0.25 day deducted from your Leave Balance (Remaining: ${deduction.remainingAfter}).`
-            : deduction.note
-        }`,
+        title: "Short Leave / Regularization Required",
+        message: `You clocked in at ${ist.timeStr12h} IST on ${dateLabel}. Please submit a Short Leave (max 1.5 hrs) or Attendance Regularization request for manager/HR approval.`,
         type: NotificationType.WARNING,
-        actionUrl: "/hrms/leave",
+        actionUrl: "/hrms/attendance",
       }),
       notifyHRAdmins({
-        title: `Auto Short Leave (${shortNum}/${MONTHLY_SHORT_LEAVE_LIMIT}): ${employeeName}`,
+        title: `Short Leave Flagged: ${employeeName}`,
         message: `${employeeName}${
           employeeDepartment ? ` (${employeeDepartment})` : ""
-        } clocked in at ${ist.timeStr12h} IST on ${dateLabel} (${activeShift.name}). ${baseReason}. ${deduction.note}.`,
+        } clocked in at ${ist.timeStr12h} IST on ${dateLabel} (${activeShift.name}). Flagged for manual Short Leave / Regularization.`,
         type: NotificationType.WARNING,
         actionUrl: "/hrms/attendance",
       }),
@@ -550,101 +491,57 @@ export async function evaluateMorningClockInRule(params: {
       status: AttendanceStatus.LATE_COMING,
       isLateComing: true,
       isHalfDay: false,
-      lateReason: fullReason,
-      autoShortLeaveId,
-      lopDays: deduction.lopDays,
+      lateReason: flagReason,
+      attendanceFlag: "SHORT_LEAVE_REQUIRED",
+      autoShortLeaveId: null,
+      lopDays: 0,
       shiftId: activeShift.id,
       shiftName: activeShift.name,
       arrivalCategory: "SHORT_LEAVE",
       compensationMinutesRequired: 0,
       requiredShiftEndIST: decision.requiredShiftEndIST,
-      leaveDeductedAmount: deduction.deducted,
-      leaveDeductionApplied: true,
+      leaveDeductedAmount: 0,
+      leaveDeductionApplied: false,
     };
   }
 
-  // Case E: AUTO_HALF_DAY (0.5 day leave deduction, 2/2 monthly Short Leaves exhausted)
-  const baseHalfDayReason = `Auto Half-Day recorded for ${dateLabel} (${MONTHLY_SHORT_LEAVE_LIMIT}/${MONTHLY_SHORT_LEAVE_LIMIT} monthly Short Leaves exhausted) — Clock-in at ${ist.timeStr12h} IST`;
-  const halfDayDeduction = await runLeaveDeductionTx(0.5, baseHalfDayReason);
-  const fullHalfDayReason = `${baseHalfDayReason} • ${halfDayDeduction.note}`;
+  // Case E: HALF_DAY_REQUIRED (> 11:00:00 IST) — Flag only, NO auto-leave or deduction
+  const flagHalfDayReason = `Late arrival at ${ist.timeStr12h} IST (after 11:00 AM) — Half Day (min 4.5 hrs) or Regularization required (no auto-leave deducted)`;
 
-  const hodRecipients = employeeDepartment
-    ? await db.employee.findMany({
-        where: {
-          status: "ACTIVE",
-          systemRole: SystemRole.HOD,
-          department: { equals: employeeDepartment, mode: "insensitive" },
-          id: { not: employeeId },
-        },
-        select: { id: true },
-      })
-    : [];
-
-  const notifTasks: Promise<unknown>[] = [
+  await Promise.all([
     createNotification({
       recipientUserId: employeeId,
       recipientEmail: employeeWorkEmail,
-      title: "Auto Half-Day Recorded",
-      message: `Auto Half-Day recorded for ${dateLabel} (2/2 monthly Short Leaves exhausted). ${
-        halfDayDeduction.deducted > 0
-          ? `0.5 day deducted from your Leave Balance (Remaining: ${halfDayDeduction.remainingAfter}).`
-          : halfDayDeduction.note
-      }`,
-      type: NotificationType.WARNING,
-      actionUrl: "/hrms/leave",
-    }),
-    notifyHRAdmins({
-      title: `Auto Half-Day Recorded: ${employeeName}`,
-      message: `${employeeName}${
-        employeeDepartment ? ` (${employeeDepartment})` : ""
-      } received an Auto Half-Day on ${dateLabel} at ${ist.timeStr12h} IST (2/2 monthly Short Leaves exhausted). ${halfDayDeduction.note}.`,
+      title: "Half-Day / Regularization Required",
+      message: `You clocked in at ${ist.timeStr12h} IST on ${dateLabel}. Flagged as Half-Day (min 4.5 hrs). Please submit a Half-Day Leave or Attendance Regularization request if applicable.`,
       type: NotificationType.WARNING,
       actionUrl: "/hrms/attendance",
     }),
-  ];
-
-  if (teamLeaderId && teamLeaderId !== employeeId) {
-    notifTasks.push(
-      createNotification({
-        recipientUserId: teamLeaderId,
-        title: `Team Auto Half-Day Alert: ${employeeName}`,
-        message: `${employeeName} received an Auto Half-Day for ${dateLabel} at ${ist.timeStr12h} IST (2/2 monthly Short Leaves exhausted). ${halfDayDeduction.note}.`,
-        type: NotificationType.WARNING,
-        actionUrl: "/hrms/attendance",
-      })
-    );
-  }
-
-  for (const hod of hodRecipients) {
-    if (hod.id !== teamLeaderId) {
-      notifTasks.push(
-        createNotification({
-          recipientUserId: hod.id,
-          title: `Dept Auto Half-Day Alert: ${employeeName}`,
-          message: `${employeeName} (${employeeDepartment}) received an Auto Half-Day for ${dateLabel} at ${ist.timeStr12h} IST (2/2 monthly Short Leaves exhausted). ${halfDayDeduction.note}.`,
-          type: NotificationType.WARNING,
-          actionUrl: "/hrms/attendance",
-        })
-      );
-    }
-  }
-
-  await Promise.all(notifTasks);
+    notifyHRAdmins({
+      title: `Half-Day Flagged: ${employeeName}`,
+      message: `${employeeName}${
+        employeeDepartment ? ` (${employeeDepartment})` : ""
+      } clocked in at ${ist.timeStr12h} IST on ${dateLabel} (${activeShift.name}). Flagged as Half-Day.`,
+      type: NotificationType.WARNING,
+      actionUrl: "/hrms/attendance",
+    }),
+  ]);
 
   return {
     blocked: false,
     status: AttendanceStatus.HALF_DAY,
     isLateComing: true,
     isHalfDay: true,
-    lateReason: fullHalfDayReason,
+    lateReason: flagHalfDayReason,
+    attendanceFlag: "HALF_DAY_REQUIRED",
     autoShortLeaveId: null,
-    lopDays: halfDayDeduction.lopDays,
+    lopDays: 0,
     shiftId: activeShift.id,
     shiftName: activeShift.name,
     arrivalCategory: "AUTO_HALF_DAY",
     compensationMinutesRequired: 0,
     requiredShiftEndIST: decision.requiredShiftEndIST,
-    leaveDeductedAmount: halfDayDeduction.deducted,
-    leaveDeductionApplied: true,
+    leaveDeductedAmount: 0,
+    leaveDeductionApplied: false,
   };
 }

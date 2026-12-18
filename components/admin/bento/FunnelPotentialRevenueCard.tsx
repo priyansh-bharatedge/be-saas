@@ -120,10 +120,9 @@ export function FunnelPotentialRevenueCard({
 
   const hasBranch = Boolean(selectedBranch && selectedBranch !== "ALL");
   const buildFunnelHref = (extra: Record<string, string>) => {
-    const p = new URLSearchParams(extra);
+    const p = new URLSearchParams({ sheetOwnerId: "ALL", ...extra });
     if (hasBranch) p.set("branch", selectedBranch);
-    const qs = p.toString();
-    return qs ? `/crm/sales-funnel?${qs}` : "/crm/sales-funnel";
+    return `/crm/sales-funnel?${p.toString()}`;
   };
 
   const primaryTile = period === "custom" ? custom : allTime;

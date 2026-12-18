@@ -400,10 +400,26 @@ export async function createGroupAction({
     }
 
     // Filter out current user from participantIds and ensure uniqueness
-    const uniqueIds = Array.from(new Set(participantIds.filter((id) => id !== user.id)));
+    const candidateIds = Array.from(
+      new Set(participantIds.map((id) => String(id).trim()).filter((id) => id && id !== user.id))
+    );
+
+    if (candidateIds.length === 0) {
+      return { success: false, error: "Please select at least one colleague to add to the group." };
+    }
+
+    const validEmployees = await db.employee.findMany({
+      where: {
+        id: { in: candidateIds },
+        status: "ACTIVE",
+        workEmail: { not: AI_AGENT_EMAIL },
+      },
+      select: { id: true },
+    });
+    const uniqueIds = validEmployees.map((e) => e.id);
 
     if (uniqueIds.length === 0) {
-      return { success: false, error: "Please select at least one colleague to add to the group." };
+      return { success: false, error: "Selected colleagues are not active employees." };
     }
 
     const group = await db.chatConversation.create({

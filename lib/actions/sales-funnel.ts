@@ -77,7 +77,7 @@ export interface SerializedFunnelColumn {
 export interface SerializedFunnelSheet {
   id: string;
   name: string;
-  sheetType: SalesFunnelSheetType;
+  sheetType: SalesFunnelSheetType | "ALL_EMPLOYEES";
   ownerBdmId: string | null;
   ownerBdmName: string | null;
   ownerBdmEmail: string | null;
@@ -432,6 +432,8 @@ function canViewHighValueEntry(params: {
  */
 export async function getSalesFunnelWorkspaceAction(params?: {
   sheetId?: string;
+  sheetOwnerId?: string;
+  branch?: string;
 }): Promise<ActionResult<SalesFunnelWorkspacePayload>> {
   try {
     const user = await getCurrentUser();
@@ -624,6 +626,49 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       updatedAt: s.updatedAt.toISOString(),
     }));
 
+    const canViewAllEmployees = funnelScope.canViewAll || isSalesHod || isBranchManager;
+    const requestedBranch =
+      params?.branch && params.branch.trim().toUpperCase() !== "ALL"
+        ? params.branch.trim()
+        : "";
+    const allBdmSheets = serializedSheets.filter(
+      (s) => s.sheetType === SalesFunnelSheetType.BDM_SHEET
+    );
+    const allEmployeesSheet: SerializedFunnelSheet | null = canViewAllEmployees
+      ? {
+          id: "__ALL_EMPLOYEES__",
+          name: "All Employees (Combined)",
+          sheetType: "ALL_EMPLOYEES",
+          ownerBdmId: "ALL",
+          ownerBdmName: "All Employees",
+          ownerBdmEmail: requestedBranch
+            ? `Branch: ${requestedBranch} • All BDM Sheets Combined`
+            : "All BDM Sheets Combined",
+          ownerBdmBranch: requestedBranch || null,
+          sharedWithEmployeeIds: [],
+          shareWithAllSales: false,
+          entriesCount: allBdmSheets.reduce((sum, s) => sum + (s.entriesCount || 0), 0),
+          totalTicketSize: allBdmSheets.reduce((sum, s) => sum + (s.totalTicketSize || 0), 0),
+          updatedAt: new Date().toISOString(),
+        }
+      : null;
+
+    if (allEmployeesSheet) {
+      serializedSheets.unshift(allEmployeesSheet);
+    }
+
+    const wantsAllEmployees =
+      params?.sheetId === "__ALL_EMPLOYEES__" ||
+      params?.sheetOwnerId?.trim().toUpperCase() === "ALL";
+
+    if (wantsAllEmployees && !canViewAllEmployees) {
+      return {
+        success: false,
+        statusCode: 403,
+        error: "Forbidden: You do not have access to All Employees combined view.",
+      };
+    }
+
     if (params?.sheetId && !serializedSheets.some((s) => s.id === params.sheetId)) {
       return {
         success: false,
@@ -633,8 +678,16 @@ export async function getSalesFunnelWorkspaceAction(params?: {
     }
 
     const activeSheet =
+      (wantsAllEmployees && allEmployeesSheet ? allEmployeesSheet : null) ||
       (params?.sheetId
         ? serializedSheets.find((s) => s.id === params.sheetId)
+        : null) ||
+      (params?.sheetOwnerId && params.sheetOwnerId.trim().toUpperCase() !== "ALL"
+        ? serializedSheets.find(
+            (s) =>
+              s.sheetType === SalesFunnelSheetType.BDM_SHEET &&
+              s.ownerBdmId === params.sheetOwnerId
+          ) || serializedSheets.find((s) => s.ownerBdmId === params.sheetOwnerId)
         : null) ||
       serializedSheets.find(
         (s) => s.sheetType === SalesFunnelSheetType.BDM_SHEET && s.ownerBdmId === user.id
@@ -649,7 +702,34 @@ export async function getSalesFunnelWorkspaceAction(params?: {
 
     let entriesRaw: Parameters<typeof serializeEntry>[0][] = [];
     if (activeSheet) {
-      if (activeSheet.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON) {
+      if (activeSheet.sheetType === "ALL_EMPLOYEES") {
+        const rawCombined = await db.salesFunnelEntry.findMany({
+          where: {
+            ...(funnelScope.canViewAll ? {} : { bdmId: { in: funnelScope.allowedOwnerIds } }),
+          },
+          include: {
+            bdm: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                workEmail: true,
+                branch: true,
+              },
+            },
+          },
+          orderBy: [{ updatedAt: "desc" }, { importedAt: "desc" }],
+        });
+        const targetBranchKey = requestedBranch ? getBranchKey(requestedBranch) : null;
+        entriesRaw = targetBranchKey
+          ? rawCombined.filter((e) => getBranchKey(e.bdm?.branch) === targetBranchKey)
+          : rawCombined;
+        activeSheet.entriesCount = entriesRaw.length;
+        activeSheet.totalTicketSize = entriesRaw.reduce(
+          (sum, e) => sum + (Number(e.ticketSize) || 0),
+          0
+        );
+      } else if (activeSheet.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON) {
         entriesRaw = scopedHighValueEntries;
       } else if (activeSheet.sheetType === SalesFunnelSheetType.OPEN_POOL) {
         entriesRaw = await db.salesFunnelEntry.findMany({
@@ -718,6 +798,7 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       activeSheet &&
         activeSheet.sheetType !== SalesFunnelSheetType.OPEN_POOL &&
         (funnelScope.canViewAll ||
+          activeSheet.sheetType === "ALL_EMPLOYEES" ||
           activeSheet.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON ||
           (activeSheet.sheetType === SalesFunnelSheetType.BDM_SHEET &&
             Boolean(

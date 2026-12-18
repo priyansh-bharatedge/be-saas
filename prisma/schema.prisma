@@ -923,6 +923,8 @@ model Attendance {
   currentStatus    TrackerStatus       @default(CLOCKED_OUT)
   status           AttendanceStatus    @default(PRESENT)
   arrivalCategory  String?             // "ON_TIME" | "FLEX_COMPENSATE" | "LATE_MARK" | "SHORT_LEAVE" | "AUTO_HALF_DAY"
+  attendanceFlag   String?             // "LATE_LOGIN" | "SHORT_LEAVE_REQUIRED" | "HALF_DAY_REQUIRED" | "MISSED_PUNCH_OUT"
+  regularizationStatus String          @default("NONE") // "NONE" | "PENDING" | "APPROVED" | "REJECTED"
   compensationMinutesRequired Int      @default(0)
   requiredShiftEndIST String?
   leaveDeductedAmount Float            @default(0)
@@ -1076,6 +1078,10 @@ model Employee {
   // Attendance Regularization Relations
   attendanceRegularizations AttendanceRegularization[] @relation("EmployeeRegularizations")
   reviewedRegularizations   AttendanceRegularization[] @relation("ReviewedRegularizations")
+
+  // Profile Update Requests
+  profileUpdateRequests ProfileUpdateRequest[] @relation("EmployeeProfileUpdates")
+  reviewedProfileUpdates ProfileUpdateRequest[] @relation("ReviewedProfileUpdates")
 
   // HRMS Workflow Engine Relations
   createdWorkflows       HrmsWorkflow[]     @relation("CreatedWorkflows")
@@ -2324,6 +2330,25 @@ model ExportAuditLog {
   @@index([employeeId, createdAt])
   @@index([moduleKey, createdAt])
   @@map("export_audit_logs")
+}
+
+model ProfileUpdateRequest {
+  id               String    @id @default(cuid())
+  employeeId       String
+  employee         Employee  @relation("EmployeeProfileUpdates", fields: [employeeId], references: [id], onDelete: Cascade)
+  requestedChanges Json
+  reason           String?
+  status           String    @default("PENDING") // "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED"
+  reviewedById     String?
+  reviewedBy       Employee? @relation("ReviewedProfileUpdates", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt       DateTime?
+  reviewNote       String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([employeeId])
+  @@index([status])
+  @@map("profile_update_requests")
 }
 
 

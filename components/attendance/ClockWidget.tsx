@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import PendingAttendanceExceptionModal from "./PendingAttendanceExceptionModal";
 import {
   Dialog,
   DialogContent,
@@ -144,6 +145,8 @@ export default function ClockWidget({
   const [serverSyncedAtMs, setServerSyncedAtMs] = useState<number>(() => Date.now());
   const [, setIstTickCounter] = useState(0);
   const [earlyOutModalOpen, setEarlyOutModalOpen] = useState(false);
+  const [pendingExceptionCount, setPendingExceptionCount] = useState(0);
+  const [exceptionModalOpen, setExceptionModalOpen] = useState(false);
   const [earlyOutWarning, setEarlyOutWarning] = useState<{
     remainingMinutes: number;
     requiredShiftEnd12h: string;
@@ -977,6 +980,17 @@ export default function ClockWidget({
             </motion.div>
           )}
         </AnimatePresence>
+        {pendingExceptionCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setExceptionModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold shadow-2xs transition-colors cursor-pointer"
+            title="View pending attendance exceptions requiring Regularization or Leave"
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            <span>Action Required ({pendingExceptionCount})</span>
+          </button>
+        )}
       </div>
 
       {/* Centerpiece Bento Glass Grid: Left Timer Sub-Tile + Right Action Zone Sub-Tile */}
@@ -1606,6 +1620,12 @@ export default function ClockWidget({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <PendingAttendanceExceptionModal
+        externalOpen={exceptionModalOpen}
+        onExternalOpenChange={setExceptionModalOpen}
+        onExceptionCountChange={setPendingExceptionCount}
+      />
     </div>
   );
 }
