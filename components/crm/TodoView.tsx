@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRightCircle,
   Calendar,
   CalendarCheck,
@@ -69,6 +70,34 @@ function splitScheduledIso(iso: string | null): { date: string; time: string } {
     hour12: false,
   });
   return { date, time };
+}
+
+function getTodoDeadlineMs(iso: string | null): number | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  if (isNaN(dt.getTime())) return null;
+  if (dt.getUTCSeconds() === 1) {
+    const dateKey = dt.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    return new Date(`${dateKey}T23:59:59+05:30`).getTime();
+  }
+  return dt.getTime();
+}
+
+function formatRemainingCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+}
+
+function formatOverdueAgo(ms: number): string {
+  const totalMin = Math.max(1, Math.floor(ms / 60000));
+  if (totalMin < 60) return `Overdue by ${totalMin}m`;
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hrs < 24) return mins > 0 ? `Overdue by ${hrs}h ${mins}m` : `Overdue by ${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return `Overdue by ${days}d`;
 }
 
 function formatTodoSchedule(iso: string | null): { dateLabel: string; timeLabel: string | null } {
@@ -143,8 +172,42 @@ export default function TodoView() {
   const [editDate, setEditDate] = useState("");
   const [editTime, setEditTime] = useState("");
   const [carryingForward, setCarryingForward] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const warnedTodoIdsRef = useRef<Set<string>>(new Set());
 
-  const todayKey = useMemo(() => getIstDateKey(), []);
+  const todayKey = useMemo(
+    () => getIstDateKey(new Date(nowMs).toISOString()),
+    [nowMs]
+  );
+
+  const hasImminentWarning = useMemo(() => {
+    return todos.some((t) => {
+      if (t.isCompleted) return false;
+      const dl = getTodoDeadlineMs(t.scheduledFor);
+      if (dl === null) return false;
+      const diff = dl - nowMs;
+      return diff > 0 && diff <= 15 * 60 * 1000;
+    });
+  }, [todos, nowMs]);
+
+  useEffect(() => {
+    const intervalMs = hasImminentWarning ? 1000 : 10000;
+    const id = setInterval(() => setNowMs(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [hasImminentWarning]);
+
+  useEffect(() => {
+    for (const t of todos) {
+      if (t.isCompleted) continue;
+      const dl = getTodoDeadlineMs(t.scheduledFor);
+      if (dl === null) continue;
+      const diff = dl - nowMs;
+      if (diff > 0 && diff <= 15 * 60 * 1000 && !warnedTodoIdsRef.current.has(t.id)) {
+        warnedTodoIdsRef.current.add(t.id);
+        toast.warning(`Hurry up! "${t.title}" is due in ${formatRemainingCountdown(diff)}.`);
+      }
+    }
+  }, [todos, nowMs]);
 
   const fetchTodos = useCallback(async () => {
     setLoading(true);
@@ -166,10 +229,12 @@ export default function TodoView() {
   }, [fetchTodos]);
 
   const overdueCount = useMemo(() => {
-    return todos.filter(
-      (t) => !t.isCompleted && t.scheduledFor && getIstDateKey(t.scheduledFor) < todayKey
-    ).length;
-  }, [todos, todayKey]);
+    return todos.filter((t) => {
+      if (t.isCompleted) return false;
+      const dl = getTodoDeadlineMs(t.scheduledFor);
+      return dl !== null && dl <= nowMs;
+    }).length;
+  }, [todos, nowMs]);
 
   const tabCounts = useMemo(() => {
     const today = todos.filter(
@@ -501,16 +566,24 @@ export default function TodoView() {
           ) : (
             visibleTodos.map((todo) => {
               const isEditing = editingId === todo.id;
-              const isOverdue =
-                !todo.isCompleted &&
-                Boolean(todo.scheduledFor) &&
-                getIstDateKey(todo.scheduledFor) < todayKey;
+              const deadlineMs = getTodoDeadlineMs(todo.scheduledFor);
+              const remainingMs =
+                !todo.isCompleted && deadlineMs !== null ? deadlineMs - nowMs : null;
+              const isOverdue = remainingMs !== null && remainingMs <= 0;
+              const isWarning =
+                remainingMs !== null && remainingMs > 0 && remainingMs <= 15 * 60 * 1000;
               const sched = formatTodoSchedule(todo.scheduledFor);
 
               return (
                 <div
                   key={todo.id}
-                  className="group bg-white border border-slate-200/80 hover:border-orange-200 rounded-xl p-4 transition-all shadow-2xs flex items-start justify-between gap-3"
+                  className={`group border rounded-xl p-4 transition-all shadow-2xs flex items-start justify-between gap-3 ${
+                    isOverdue
+                      ? "border-rose-300 bg-rose-50/50"
+                      : isWarning
+                        ? "border-amber-300 bg-amber-50/40"
+                        : "bg-white border-slate-200/80 hover:border-orange-200"
+                  }`}
                 >
                   <div className="flex items-start gap-3.5 flex-1 min-w-0">
                     <button
@@ -580,24 +653,33 @@ export default function TodoView() {
                           >
                             {todo.title}
                           </span>
-                          {isOverdue && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                              Overdue
+                          {isWarning && remainingMs !== null && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse tabular-nums">
+                              ⏳ Hurry up! Complete on time — {formatRemainingCountdown(remainingMs)} left
+                            </span>
+                          )}
+                          {isOverdue && remainingMs !== null && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-300">
+                              <AlertTriangle className="w-3 h-3" />
+                              ⚠ Overdue — Time is up! ({formatOverdueAgo(Math.abs(remainingMs))})
                             </span>
                           )}
                         </div>
-                        {(sched.dateLabel || (todo.isCompleted && todo.completedAt)) && (
+                        {(sched.dateLabel || sched.timeLabel || (todo.isCompleted && todo.completedAt)) && (
                           <div className="flex flex-wrap items-center gap-2 mt-2 text-[11px]">
                             {sched.dateLabel && (
                               <span
                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border ${
                                   isOverdue
-                                    ? "bg-rose-50/70 text-rose-700 border-rose-200"
-                                    : "bg-slate-50 text-slate-600 border-slate-200/80"
+                                    ? "bg-rose-50/70 text-rose-600 font-semibold border-rose-200"
+                                    : isWarning
+                                      ? "bg-amber-50 text-amber-800 font-semibold border-amber-200"
+                                      : "bg-slate-50 text-slate-600 border-slate-200/80"
                                 }`}
                               >
                                 <Calendar className="w-3 h-3" />
                                 {sched.dateLabel}
+                                {sched.timeLabel ? ` • ${sched.timeLabel}` : ""}
                               </span>
                             )}
                             {todo.isCompleted && todo.completedAt && (
