@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth/rbac";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
 import { getOperationRbacFlags } from "@/lib/crm/operations-helpers";
+import { resolveSalesFunnelScope } from "@/lib/crm/sales-funnel-scope";
 import { isClosedFunnelStatus } from "@/lib/hrms/sales-funnel";
 import { db } from "@/lib/db";
 
@@ -180,12 +181,10 @@ export async function GET() {
     // 4. Sales Funnel (/crm/sales-funnel): Due Today + Missed Follow-ups (excluding Open Pool)
     const funnelPromise = (async () => {
       if (!funnelPerm.allowed || (!isSales && !isSuperAdmin)) return 0;
-      const bdmIds =
-        !funnelScope.canViewAll && funnelScope.allowedUserIds
-          ? funnelScope.allowedUserIds
-          : funnelScope.canViewAll || isSuperAdmin
-          ? null
-          : [user.id];
+      const resolvedFunnelScope = await resolveSalesFunnelScope(user);
+      const bdmIds = resolvedFunnelScope.canViewAll
+        ? null
+        : resolvedFunnelScope.allowedOwnerIds;
 
       const entries = await db.salesFunnelEntry.findMany({
         where: {

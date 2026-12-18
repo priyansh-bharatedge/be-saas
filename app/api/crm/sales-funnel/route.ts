@@ -1,9 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
-import { createManualFunnelEntryAction } from "@/lib/actions/sales-funnel";
+import {
+  createManualFunnelEntryAction,
+  getSalesFunnelWorkspaceAction,
+} from "@/lib/actions/sales-funnel";
 import { ensureSalesFunnelSheetForEmployee } from "@/lib/hrms/sales-funnel";
 
 export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const sheetId = searchParams.get("sheetId")?.trim() || undefined;
+    const res = await getSalesFunnelWorkspaceAction({ sheetId });
+
+    if (!res.success) {
+      return NextResponse.json(
+        { success: false, error: res.error || "Failed to load Sales Funnel." },
+        { status: res.statusCode || 400 }
+      );
+    }
+
+    return NextResponse.json({ success: true, data: res.data });
+  } catch (err: unknown) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: err instanceof Error ? err.message : "Failed to load Sales Funnel.",
+      },
+      { status: 500 }
+    );
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {

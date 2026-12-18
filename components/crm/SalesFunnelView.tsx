@@ -99,6 +99,7 @@ interface SalesFunnelViewProps {
   initialOpenPoolCount: number;
   initialMissedCount: number;
   initialDueTodayCount: number;
+  hasLinkedTeamMembers?: boolean;
   employees: FunnelEmployeeOption[];
   initialFollowUpFilter?: "ALL" | "DUE_TODAY" | "MISSED" | "UPCOMING";
 }
@@ -200,6 +201,7 @@ export default function SalesFunnelView({
   initialOpenPoolCount,
   initialMissedCount,
   initialDueTodayCount,
+  hasLinkedTeamMembers: initialHasLinkedTeamMembers = true,
   employees,
   initialFollowUpFilter = "ALL",
 }: SalesFunnelViewProps) {
@@ -229,6 +231,9 @@ export default function SalesFunnelView({
   const [openPoolCount, setOpenPoolCount] = useState(initialOpenPoolCount);
   const [missedCount, setMissedCount] = useState(initialMissedCount);
   const [dueTodayCount, setDueTodayCount] = useState(initialDueTodayCount);
+  const [hasLinkedTeamMembers, setHasLinkedTeamMembers] = useState(
+    initialHasLinkedTeamMembers
+  );
   const [isPending, startTransition] = useTransition();
 
   // Sheet Selector Dropdown state
@@ -406,6 +411,9 @@ export default function SalesFunnelView({
         setOpenPoolCount(res.data.openPoolCount);
         setMissedCount(res.data.missedFollowUpCount);
         setDueTodayCount(res.data.dueTodayCount);
+        if (typeof res.data.hasLinkedTeamMembers === "boolean") {
+          setHasLinkedTeamMembers(res.data.hasLinkedTeamMembers);
+        }
         setSelectedIds(new Set());
         setDrafts({});
         if (res.data.activeSheet) {
@@ -2016,8 +2024,18 @@ export default function SalesFunnelView({
                                 }`}
                             >
                               <div className="min-w-0">
-                                <div className="text-xs font-semibold truncate">
-                                  {sheet.name}
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-semibold truncate">
+                                    {sheet.name}
+                                  </span>
+                                  {sheet.ownerRole && (
+                                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold uppercase bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200/70 shrink-0">
+                                      {sheet.ownerRole}
+                                      {sheet.ownerRole === "TM" && sheet.ownerTlName
+                                        ? ` • ${sheet.ownerTlName}`
+                                        : ""}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                                   {sheet.ownerBdmEmail}
@@ -2297,7 +2315,9 @@ export default function SalesFunnelView({
                                 ? "No 3-day inactive leads currently in the Open Sheet."
                                 : isHighValueView
                                   ? "No high-value follow-ups (>₹10,000) matching your tier and filters."
-                                  : "No Sales Funnel entries in this sheet yet."}
+                                  : userFunnelRole === "BM" && !hasLinkedTeamMembers
+                                    ? "No TL/TM sheets are linked to your Branch Manager account yet — ask Sales HOD/Admin to link them via Branch Manager Link."
+                                    : "No Sales Funnel entries in this sheet yet."}
                             </p>
                             <p className="text-xs">
                               {canManageWorkspace && !isHighValueView && !isOpenPoolView

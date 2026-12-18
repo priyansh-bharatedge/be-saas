@@ -145,6 +145,7 @@ export default async function SalesFunnelPage({
           initialOpenPoolCount={d.openPoolCount}
           initialMissedCount={d.missedFollowUpCount}
           initialDueTodayCount={d.dueTodayCount}
+          hasLinkedTeamMembers={d.hasLinkedTeamMembers}
           employees={d.employees}
           initialFollowUpFilter={initialFollowUpFilter}
         />

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getCrmUserScope } from "@/lib/auth/crm-scope";
+import { resolveSalesFunnelScope } from "@/lib/crm/sales-funnel-scope";
 import { requirePermission, isSuperAdminUser, isItDepartment } from "@/lib/auth/rbac";
 import {
   FunnelColumnFieldType,
@@ -85,6 +86,8 @@ export interface SerializedFunnelSheet {
   shareWithAllSales: boolean;
   entriesCount: number;
   totalTicketSize?: number;
+  ownerRole?: "BM" | "TL" | "TM" | "HOD" | "ADMIN";
+  ownerTlName?: string | null;
   updatedAt: string;
 }
 
@@ -189,6 +192,7 @@ export interface SalesFunnelWorkspacePayload {
   openPoolCount: number;
   missedFollowUpCount: number;
   dueTodayCount: number;
+  hasLinkedTeamMembers?: boolean;
   employees: FunnelEmployeeOption[];
 }
 
@@ -406,7 +410,7 @@ function canViewHighValueEntry(params: {
   if (isBranchManager) {
     return (
       ticket > 50000 &&
-      (entry.assignedBmId === userId || getBranchKey(entry.bdm.branch) === userBranchKey)
+      (entry.assignedBmId === userId || Boolean(allowedTeamUserIds?.includes(entry.bdmId)))
     );
   }
 
@@ -537,34 +541,17 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       bdmActiveCountsRaw.map((g) => [g.sheetId, Number(g._sum.ticketSize) || 0])
     );
 
-    const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
-    const isSuperAdmin =
-      isSuperAdminUser(user) ||
-      (user.systemRole === SystemRole.ADMIN && !isItDepartment(user.department));
-    const isLeadHandlerOrMarketing =
-      /lead\s*handler|leads\s*handler|marketing/i.test(
-        `${user.jobTitle || ""} ${currentEmp?.designation || ""}`
-      ) ||
-      (currentEmp?.department || "").toLowerCase().includes("lead") ||
-      (currentEmp?.department || "").toLowerCase().includes("marketing");
-
+    const funnelScope = await resolveSalesFunnelScope(user, allEmployees);
+    const canManage = funnelScope.canManageWorkspace;
+    const isSuperAdmin = funnelScope.isSuperAdmin;
+    const isLeadHandlerOrMarketing = funnelScope.isLeadHandlerOrMarketing;
     const isFullAdminOrLeadHandler = isSuperAdmin || isLeadHandlerOrMarketing;
-    const isSalesHod = currentEmp ? isSalesHodEmployee(currentEmp) : false;
+    const isSalesHod = funnelScope.isSalesHod;
     const isPureSalesHod = isSalesHod && !isFullAdminOrLeadHandler;
-    const isBranchManager = currentEmp
-      ? isBranchManagerTitle(currentEmp.designation, currentEmp.jobTitle)
-      : false;
+    const isBranchManager = funnelScope.isBranchManager;
 
     const userFunnelRole: SalesFunnelWorkspacePayload["userFunnelRole"] =
-      isFullAdminOrLeadHandler
-        ? "ADMIN"
-        : isSalesHod
-          ? "HOD"
-          : isBranchManager
-            ? "BM"
-            : scope.isTeamLeader
-              ? "TL"
-              : "BDM";
+      funnelScope.tier === "NONE" ? "BDM" : funnelScope.tier;
 
     const userBranchKey = getBranchKey(currentEmp?.branch);
     const isSalesEmp = currentEmp ? isSalesDepartmentEmployee(currentEmp) : false;
@@ -578,44 +565,37 @@ export async function getSalesFunnelWorkspaceAction(params?: {
         isPureSalesHod,
         isBranchManager,
         userBranchKey,
-        isTeamLeader: scope.isTeamLeader,
-        allowedTeamUserIds: scope.allowedUserIds,
+        isTeamLeader: funnelScope.isTeamLeader,
+        allowedTeamUserIds: funnelScope.allowedOwnerIds,
       })
     );
 
     const visibleSheetsRaw = allSheetsRaw.filter((sheet) => {
       if (sheet.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON) {
         return (
-          canManage ||
-          isFullAdminOrLeadHandler ||
-          isSalesHod ||
+          funnelScope.canViewAll ||
           isBranchManager ||
-          scope.isTeamLeader ||
+          funnelScope.isTeamLeader ||
           sheet.sharedWithEmployeeIds.includes(user.id)
         );
       }
 
       if (sheet.sheetType === SalesFunnelSheetType.OPEN_POOL) {
         return (
-          canManage ||
-          isFullAdminOrLeadHandler ||
-          isSalesHod ||
+          funnelScope.canViewAll ||
           isBranchManager ||
-          scope.isTeamLeader ||
+          funnelScope.isTeamLeader ||
           sheet.sharedWithEmployeeIds.includes(user.id) ||
           (sheet.shareWithAllSales && isSalesEmp)
         );
       }
 
       // BDM_SHEET
-      if (canManage || isFullAdminOrLeadHandler || isSalesHod) return true;
+      if (funnelScope.canViewAll) return true;
       if (sheet.ownerBdmId === user.id) return true;
       if (sheet.sharedWithEmployeeIds.includes(user.id)) return true;
-      if (isBranchManager && sheet.ownerBdm) {
-        return getBranchKey(sheet.ownerBdm.branch) === userBranchKey;
-      }
-      if (scope.isTeamLeader && sheet.ownerBdmId && scope.allowedUserIds) {
-        return scope.allowedUserIds.includes(sheet.ownerBdmId);
+      if (sheet.ownerBdmId && funnelScope.allowedOwnerIdSet.has(sheet.ownerBdmId)) {
+        return true;
       }
       return false;
     });
@@ -630,6 +610,8 @@ export async function getSalesFunnelWorkspaceAction(params?: {
         : null,
       ownerBdmEmail: s.ownerBdm?.workEmail || null,
       ownerBdmBranch: s.ownerBdm?.branch || null,
+      ownerRole: s.ownerBdmId ? funnelScope.roleByOwnerId[s.ownerBdmId] : undefined,
+      ownerTlName: s.ownerBdmId ? funnelScope.tlNameByOwnerId[s.ownerBdmId] || null : null,
       sharedWithEmployeeIds: s.sharedWithEmployeeIds || [],
       shareWithAllSales: Boolean(s.shareWithAllSales),
       entriesCount:
@@ -641,6 +623,14 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       totalTicketSize: activeTicketBySheet.get(s.id) || 0,
       updatedAt: s.updatedAt.toISOString(),
     }));
+
+    if (params?.sheetId && !serializedSheets.some((s) => s.id === params.sheetId)) {
+      return {
+        success: false,
+        statusCode: 403,
+        error: "Forbidden: You do not have access to this Sales Funnel sheet.",
+      };
+    }
 
     const activeSheet =
       (params?.sheetId
@@ -727,16 +717,13 @@ export async function getSalesFunnelWorkspaceAction(params?: {
     const canEditActiveSheet = Boolean(
       activeSheet &&
         activeSheet.sheetType !== SalesFunnelSheetType.OPEN_POOL &&
-        (canManage ||
-          isFullAdminOrLeadHandler ||
-          isSalesHod ||
-          isBranchManager ||
+        (funnelScope.canViewAll ||
           activeSheet.sheetType === SalesFunnelSheetType.HIGH_VALUE_COMMON ||
           (activeSheet.sheetType === SalesFunnelSheetType.BDM_SHEET &&
-            (activeSheet.ownerBdmId === user.id ||
-              (scope.isTeamLeader &&
-                activeSheet.ownerBdmId &&
-                scope.allowedUserIds?.includes(activeSheet.ownerBdmId)))))
+            Boolean(
+              activeSheet.ownerBdmId &&
+                funnelScope.allowedOwnerIdSet.has(activeSheet.ownerBdmId)
+            )))
     );
 
     const employees: FunnelEmployeeOption[] = allEmployees.map((emp) => ({
@@ -849,6 +836,7 @@ export async function getSalesFunnelWorkspaceAction(params?: {
         openPoolCount,
         missedFollowUpCount,
         dueTodayCount,
+        hasLinkedTeamMembers: funnelScope.hasLinkedTeamMembers,
         employees,
       },
     };
@@ -1374,28 +1362,16 @@ export async function updateFunnelEntryAction(raw: {
 
     if (!existing) return { success: false, error: "Sales Funnel entry not found." };
 
-    const scope = await getCrmUserScope(user);
+    const funnelScope = await resolveSalesFunnelScope(user, allEmployees);
     const currentEmp = allEmployees.find((e) => e.id === user.id);
-    const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
-    const isSuperAdmin =
-      isSuperAdminUser(user) ||
-      (user.systemRole === SystemRole.ADMIN && !isItDepartment(user.department));
-    const isSalesHod = currentEmp ? isSalesHodEmployee(currentEmp) : false;
-    const isBmSameBranch =
-      currentEmp &&
-      isBranchManagerTitle(currentEmp.designation, currentEmp.jobTitle) &&
-      getBranchKey(currentEmp.branch) === getBranchKey(existing.bdm.branch);
 
     const canEditRow =
-      canManage ||
-      isSuperAdmin ||
-      isSalesHod ||
+      funnelScope.canViewAll ||
       existing.bdmId === user.id ||
       existing.assignedTlId === user.id ||
       existing.assignedBmId === user.id ||
       existing.assignedHodId === user.id ||
-      Boolean(isBmSameBranch) ||
-      Boolean(scope.allowedUserIds?.includes(existing.bdmId));
+      funnelScope.allowedOwnerIdSet.has(existing.bdmId);
 
     if (!canEditRow) {
       return {
@@ -1556,13 +1532,13 @@ export async function updateFunnelEntryAction(raw: {
     const actorName = currentEmp
       ? `${currentEmp.firstName} ${currentEmp.lastName}`.trim()
       : user.name || "User";
-    const actorRole: RemarkLogItem["authorRole"] = isSalesHod
+    const actorRole: RemarkLogItem["authorRole"] = funnelScope.isSalesHod
       ? "HOD"
-      : isBmSameBranch
+      : funnelScope.isBranchManager
         ? "BM"
-        : scope.isTeamLeader
+        : funnelScope.isTeamLeader
           ? "TL"
-          : isSuperAdmin || canManage
+          : funnelScope.isSuperAdmin || funnelScope.canManageWorkspace
             ? "ADMIN"
             : "BDM";
 
