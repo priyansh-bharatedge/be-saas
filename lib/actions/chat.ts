@@ -49,6 +49,7 @@ export interface ChatAttachmentItem {
 export interface ConversationSummary {
   id: string;
   isGroup: boolean;
+  createdById?: string;
   isAiAgent?: boolean;
   isPinned?: boolean;
   name: string;
@@ -269,6 +270,7 @@ export async function getConversationsAction(): Promise<ActionResult<Conversatio
         return {
           id: conv.id,
           isGroup: conv.isGroup,
+          createdById: conv.createdById,
           isAiAgent: conv.isAiAgent,
           isPinned: conv.isAiAgent,
           name: title,

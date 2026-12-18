@@ -1041,6 +1041,33 @@ export function ChatClient({
     fetchMessages(activeId, false);
   };
 
+  // Handle creator-only group rename
+  const handleRenameGroup = async (conversationId: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    const res = await fetch(`/api/chat/conversations/${conversationId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: trimmed }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to rename group.");
+    }
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              name: data.name || trimmed,
+              updatedAt: data.updatedAt || new Date().toISOString(),
+            }
+          : c
+      )
+    );
+    await Promise.all([fetchConversations(), fetchMessages(conversationId, true)]);
+  };
+
   // Open Contact Info Drawer (WhatsApp style)
   const handleOpenContactInfo = useCallback(
     (contact?: ContactInfoProfile | null) => {
@@ -1220,6 +1247,7 @@ export function ChatClient({
           isOversightMode={chatMode === "ALL_ORG_CHATS"}
           isAiThinking={isAiThinking}
           onTriggerTestReport={handleTriggerTestReport}
+          onRenameGroup={handleRenameGroup}
         />
       </div>
 
@@ -1265,6 +1293,10 @@ export function ChatClient({
           onUpdateGroupPermission={handleUpdateGroupPermission}
           onUpdateMemberPermission={handleUpdateMemberPermission}
           onUpdateGroupAvatar={handleUpdateGroupAvatar}
+          isGroupCreator={Boolean(
+            activeConversation.isGroup && activeConversation.createdById === currentUserId
+          )}
+          onRenameGroup={(newName) => handleRenameGroup(activeConversation.id, newName)}
           onSelectMember={(p) => handleOpenContactInfo(p)}
           canAddMembers={Boolean(
             isSuperAdmin ||

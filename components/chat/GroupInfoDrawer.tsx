@@ -18,6 +18,8 @@ import {
   Trash2,
   Upload,
   UserPlus,
+  Pencil,
+  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChatParticipantInfo } from "@/lib/actions/chat";
@@ -40,6 +42,8 @@ interface GroupInfoDrawerProps {
   onSelectMember?: (participant: ChatParticipantInfo) => void;
   canAddMembers?: boolean;
   onOpenAddMembers?: () => void;
+  isGroupCreator?: boolean;
+  onRenameGroup?: (newName: string) => Promise<void>;
   onOpenLightbox?: (
     photoUrl: string,
     title: string,
@@ -67,6 +71,8 @@ export function GroupInfoDrawer({
   onSelectMember,
   canAddMembers = false,
   onOpenAddMembers,
+  isGroupCreator = false,
+  onRenameGroup,
   onOpenLightbox,
 }: GroupInfoDrawerProps) {
   const [isLeaving, setIsLeaving] = useState(false);
@@ -75,11 +81,38 @@ export function GroupInfoDrawer({
   const [groupAvatar, setGroupAvatar] = useState<string | null | undefined>(avatarUrl);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState(conversationName);
+  const [isSavingRename, setIsSavingRename] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setGroupAvatar(avatarUrl);
   }, [avatarUrl]);
+
+  useEffect(() => {
+    setIsRenaming(false);
+    setRenameDraft(conversationName);
+  }, [conversationId, conversationName]);
+
+  const handleSaveDrawerRename = async () => {
+    if (!onRenameGroup) return;
+    const trimmed = renameDraft.trim();
+    if (!trimmed || trimmed === conversationName) {
+      setIsRenaming(false);
+      setRenameDraft(conversationName);
+      return;
+    }
+    setIsSavingRename(true);
+    try {
+      await onRenameGroup(trimmed);
+      setIsRenaming(false);
+    } catch {
+      // Keep input open on error
+    } finally {
+      setIsSavingRename(false);
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -226,10 +259,70 @@ export function GroupInfoDrawer({
             <div className="w-9 h-9 rounded-xl bg-[#EBF3F6] border border-[#ACCAD5]/50 flex items-center justify-center text-[#3D6472]">
               <Users className="h-5 w-5" />
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 truncate max-w-[200px]">
-                {conversationName}
-              </h3>
+            <div className="min-w-0">
+              {isRenaming && isGroup && isGroupCreator ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleSaveDrawerRename();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setIsRenaming(false);
+                        setRenameDraft(conversationName);
+                      }
+                    }}
+                    maxLength={80}
+                    autoFocus
+                    disabled={isSavingRename}
+                    className="h-7 px-2 rounded-md border border-[#F0944D] bg-white text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#F0944D]/30 w-[160px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveDrawerRename}
+                    disabled={isSavingRename || !renameDraft.trim()}
+                    className="p-1 rounded-md text-emerald-600 hover:bg-emerald-50 cursor-pointer disabled:opacity-40"
+                    title="Save group name"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRenaming(false);
+                      setRenameDraft(conversationName);
+                    }}
+                    disabled={isSavingRename}
+                    className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    title="Cancel"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <h3 className="text-sm font-bold text-slate-900 truncate max-w-[180px]">
+                    {conversationName}
+                  </h3>
+                  {isGroup && isGroupCreator && onRenameGroup && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenameDraft(conversationName);
+                        setIsRenaming(true);
+                      }}
+                      className="p-1 rounded-md text-slate-400 hover:text-[#C66318] hover:bg-orange-50 transition-colors cursor-pointer"
+                      title="Rename group"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
               <p className="text-[11px] text-slate-400">
                 {isGroup ? `${participants.length} group members` : "Direct Conversation"}
               </p>
