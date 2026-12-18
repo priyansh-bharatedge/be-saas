@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import DepartmentHeader from "@/components/layout/DepartmentHeader";
 import PageTransition from "@/components/animations/PageTransition";
 import QuotationsView from "@/components/crm/QuotationsView";
@@ -30,11 +31,19 @@ export default async function CRMQuotationsPage() {
         departmentBadge="CRM COMMERCIAL"
       />
 
-      <QuotationsView
-        initialQuotations={quotations}
-        masterData={masterData}
-        canManageAll={canManageAll}
-      />
+      <Suspense
+        fallback={
+          <div className="p-10 text-center text-xs text-slate-400">
+            Loading Quotations...
+          </div>
+        }
+      >
+        <QuotationsView
+          initialQuotations={quotations}
+          masterData={masterData}
+          canManageAll={canManageAll}
+        />
+      </Suspense>
     </PageTransition>
   );
 }

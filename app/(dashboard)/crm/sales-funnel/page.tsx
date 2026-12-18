@@ -11,7 +11,16 @@ import SalesFunnelView from "@/components/crm/SalesFunnelView";
 export const dynamic = "force-dynamic";
 
 interface SalesFunnelPageProps {
-  searchParams: Promise<{ sheetId?: string; viewAsUserId?: string; followUp?: string }>;
+  searchParams: Promise<{
+    sheetId?: string;
+    sheetOwnerId?: string;
+    viewAsUserId?: string;
+    followUp?: string;
+    date?: string;
+    from?: string;
+    to?: string;
+    ticketFilter?: string;
+  }>;
 }
 
 export default async function SalesFunnelPage({
@@ -39,6 +48,20 @@ export default async function SalesFunnelPage({
   });
 
   if (
+    res.success &&
+    res.data &&
+    !resolvedParams?.sheetId &&
+    resolvedParams?.sheetOwnerId &&
+    res.data.activeSheet?.ownerBdmId !== resolvedParams.sheetOwnerId
+  ) {
+    const ownerSheet =
+      res.data.sheets.find(
+        (s) => s.ownerBdmId === resolvedParams.sheetOwnerId && s.sheetType === "BDM_SHEET"
+      ) || res.data.sheets.find((s) => s.ownerBdmId === resolvedParams.sheetOwnerId);
+    if (ownerSheet) {
+      res = await getSalesFunnelWorkspaceAction({ sheetId: ownerSheet.id });
+    }
+  } else if (
     res.success &&
     res.data &&
     isInspecting &&

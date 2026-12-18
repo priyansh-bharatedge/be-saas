@@ -51,6 +51,8 @@ import {
 } from "./TeamRollUpModal";
 import { WeeklyRevenueCard } from "./WeeklyRevenueCard";
 import { TargetTrackerCard } from "./TargetTrackerCard";
+import { FunnelPotentialRevenueCard } from "./FunnelPotentialRevenueCard";
+import { QuotationExpectedReceivableCard } from "./QuotationExpectedReceivableCard";
 import { SalesFunnel3DCard } from "./SalesFunnel3DCard";
 import { TeamPerformanceSection } from "./TeamPerformanceSection";
 import { AdminCrmSalesTelemetrySection } from "./AdminCrmSalesTelemetrySection";
@@ -806,6 +808,20 @@ export function ExecutiveBentoGrid({
           className="w-full"
         />
       </div>
+
+      {/* =========================================================================
+          ROW 1A: POTENTIAL REVENUE FROM SALES FUNNEL (Live IST Ticket Size + ₹0)
+         ========================================================================= */}
+      <FunnelPotentialRevenueCard
+        selectedBranch={activeBranch?.name || "ALL"}
+      />
+
+      {/* =========================================================================
+          ROW 1A-2: EXPECTED RECEIVABLE FROM QUOTATION (Live IST Net Payable)
+         ========================================================================= */}
+      <QuotationExpectedReceivableCard
+        selectedBranch={activeBranch?.name || "ALL"}
+      />
 
       {/* =========================================================================
           ROW 1B: CRM SALES & TARGETS TELEMETRY (Attainment, 50/50 Revenue, Calls, Payments)

@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { StickyHorizontalTable } from "@/components/ui/StickyHorizontalTable";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   FileText,
   Plus,
@@ -24,6 +24,7 @@ import {
   ExternalLink,
   Loader2,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,6 +67,7 @@ export default function QuotationsView({
   canManageAll,
 }: QuotationsViewProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const isSuperAdmin = useIsSuperAdmin();
   const { can } = usePermissions();
   const canCreateQuotation = can("CRM", "quotations", "canCreate");
@@ -77,6 +79,18 @@ export default function QuotationsView({
   const [quotations, setQuotations] = useState<SerializedQuotation[]>(initialQuotations);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [datePreset, setDatePreset] = useState<string>(
+    () => (searchParams.get("date") || "").toLowerCase()
+  );
+  const [customFrom, setCustomFrom] = useState<string>(
+    () => searchParams.get("from") || ""
+  );
+  const [customTo, setCustomTo] = useState<string>(
+    () => searchParams.get("to") || ""
+  );
+  const [preparedByFilter, setPreparedByFilter] = useState<string>(
+    () => searchParams.get("preparedById") || ""
+  );
   const {
     selectedIds: selectedQuotationIds,
     isDeleting: isBulkDeleting,
@@ -110,6 +124,41 @@ export default function QuotationsView({
   const acceptedCount = quotations.filter((q) => q.status === QuotationStatus.ACCEPTED).length;
   const totalPipelineValue = quotations.reduce((acc, q) => acc + (q.grandTotal || 0), 0);
 
+  // IST Date Helpers for URL drill-down filtering
+  const toIstDateKey = (dt: Date | string) =>
+    new Date(dt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const todayIst = toIstDateKey(new Date());
+  const yesterdayIst = toIstDateKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
+  const weekStartIst = (() => {
+    const [y, m, d] = todayIst.split("-").map(Number);
+    const utcMid = new Date(Date.UTC(y, m - 1, d));
+    const day = utcMid.getUTCDay();
+    utcMid.setUTCDate(utcMid.getUTCDate() - (day === 0 ? 6 : day - 1));
+    return utcMid.toISOString().slice(0, 10);
+  })();
+
+  const clearDrilldownFilters = () => {
+    setDatePreset("");
+    setCustomFrom("");
+    setCustomTo("");
+    setPreparedByFilter("");
+    router.replace("/crm/quotations", { scroll: false });
+  };
+
+  const activeFilterLabel = (() => {
+    if (preparedByFilter) {
+      const match = quotations.find((q) => q.preparedById === preparedByFilter);
+      return `Prepared By: ${match?.preparedByName || preparedByFilter}`;
+    }
+    if (datePreset === "today") return "Today's Quotations";
+    if (datePreset === "yesterday") return "Yesterday's Quotations";
+    if (datePreset === "this_week") return "This Week's Quotations";
+    if (customFrom || customTo) {
+      return `Range: ${customFrom || "..."} to ${customTo || "..."}`;
+    }
+    return "";
+  })();
+
   // Filtered list
   const filteredQuotations = quotations.filter((q) => {
     const matchesStatus = statusFilter === "ALL" || q.status === statusFilter;
@@ -122,7 +171,18 @@ export default function QuotationsView({
       (q.clientEmail && q.clientEmail.toLowerCase().includes(qTerm)) ||
       (q.companyName && q.companyName.toLowerCase().includes(qTerm));
 
-    return matchesStatus && matchesSearch;
+    if (!matchesStatus || !matchesSearch) return false;
+
+    if (preparedByFilter && q.preparedById !== preparedByFilter) return false;
+
+    const qIst = toIstDateKey(q.createdAt);
+    if (datePreset === "today" && qIst !== todayIst) return false;
+    if (datePreset === "yesterday" && qIst !== yesterdayIst) return false;
+    if (datePreset === "this_week" && (qIst < weekStartIst || qIst > todayIst)) return false;
+    if (customFrom && qIst < customFrom) return false;
+    if (customTo && qIst > customTo) return false;
+
+    return true;
   });
 
   // Handle Create / Edit Submission
@@ -136,6 +196,7 @@ export default function QuotationsView({
             prev.map((item) => (item.id === res.data!.id ? res.data! : item))
           );
           toast.success(`Quotation ${res.data.quotationNumber} updated & PDF regenerated.`);
+          window.dispatchEvent(new Event("quotations-updated"));
           setIsFormOpen(false);
           setSelectedQuotation(null);
         } else {
@@ -146,6 +207,7 @@ export default function QuotationsView({
         if (res.success && res.data) {
           setQuotations((prev) => [res.data!, ...prev]);
           toast.success(`Quotation ${res.data.quotationNumber} created & PDF generated.`);
+          window.dispatchEvent(new Event("quotations-updated"));
           setIsFormOpen(false);
         } else {
           toast.error(res.error || "Failed to create quotation.");
@@ -324,6 +386,17 @@ export default function QuotationsView({
               className="pl-9 text-xs bg-white/80 border-slate-200/80 shadow-2xs h-9"
             />
           </div>
+          {activeFilterLabel && (
+            <button
+              type="button"
+              onClick={clearDrilldownFilters}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-50 border border-orange-200 text-xs font-semibold text-[#C66318] hover:bg-orange-100 transition-colors cursor-pointer shrink-0"
+              title="Clear active drill-down filter"
+            >
+              <span>Filtered: {activeFilterLabel}</span>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">

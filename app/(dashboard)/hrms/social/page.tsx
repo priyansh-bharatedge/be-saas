@@ -23,8 +23,8 @@ export default async function HRMSSocialWallPage() {
 
   return (
     <PageTransition>
-      <div className="space-y-6">
-        <div className="max-w-4xl mx-auto">
+      <div className="space-y-4">
+        <div className="w-full max-w-[680px] mx-auto px-4">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
               Social Wall &amp; Announcements

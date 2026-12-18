@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { SerializedSocialPost } from "@/lib/actions/social";
 import {
   SOCIAL_REACTIONS,
@@ -20,6 +20,8 @@ import {
   Loader2,
   Megaphone,
   Users,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -66,6 +68,30 @@ export default function SocialWallView({
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
   const [openReactorKey, setOpenReactorKey] = useState<string | null>(null);
   const [postToDelete, setPostToDelete] = useState<SerializedSocialPost | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; alt: string } | null>(null);
+  const [carouselIndexByPost, setCarouselIndexByPost] = useState<Record<string, number>>({});
+  const [feedFilter, setFeedFilter] = useState<"ALL" | "PINNED" | "ANNOUNCEMENTS">("ALL");
+
+  const {
+    pinnedPosts,
+    announcementPosts,
+    filteredPosts,
+  } = useMemo(() => {
+    const pinned = posts.filter((p) => p.isPinned);
+    const announcements = posts.filter((p) => p.isAnnouncement);
+    const filtered =
+      feedFilter === "PINNED"
+        ? pinned
+        : feedFilter === "ANNOUNCEMENTS"
+          ? announcements
+          : posts;
+
+    return {
+      pinnedPosts: pinned,
+      announcementPosts: announcements,
+      filteredPosts: filtered,
+    };
+  }, [posts, feedFilter]);
 
   const refreshFeed = async () => {
     const res = await fetch("/api/hrms/social", { cache: "no-store" });
@@ -255,9 +281,9 @@ export default function SocialWallView({
   };
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
-      {/* Open Employee Social Wall Composer */}
-      <div className="rounded-[32px] bg-white/80 dark:bg-slate-900/80 backdrop-blur-2xl border border-white/90 dark:border-slate-800 shadow-[0_12px_40px_rgba(0,0,0,0.03)] p-6 space-y-4">
+    <div className="w-full max-w-[680px] mx-auto px-4 space-y-4">
+      {/* Open Employee Social Wall Composer (Compact) */}
+      <div className="w-full bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 rounded-2xl bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white flex items-center justify-center shadow-xs">
@@ -400,20 +426,48 @@ export default function SocialWallView({
         </div>
       </div>
 
+      {/* Filter Pills */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: "ALL", label: `All Posts (${posts.length})` },
+            { id: "PINNED", label: `Pinned (${pinnedPosts.length})` },
+            { id: "ANNOUNCEMENTS", label: `Official Announcements (${announcementPosts.length})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setFeedFilter(tab.id)}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+              feedFilter === tab.id
+                ? "bg-slate-900 text-white border-slate-900"
+                : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* Feed Stream */}
-      {posts.length === 0 ? (
-        <div className="rounded-[32px] bg-white/75 dark:bg-slate-900/75 border border-white/80 dark:border-slate-800 p-12 text-center space-y-2">
+      {filteredPosts.length === 0 ? (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-12 text-center space-y-2 shadow-sm">
           <Sparkles className="h-8 w-8 text-[#ACCAD5] mx-auto" />
           <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
-            Welcome to the BharatEdge Social Wall
+            {posts.length === 0
+              ? "Welcome to the BharatEdge Social Wall"
+              : "No posts match this filter"}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Publish your first team update, shoutout, celebration, or announcement above!
+            {posts.length === 0
+              ? "Publish your first team update, shoutout, celebration, or announcement above!"
+              : "Switch back to All Posts to view the full feed."}
           </p>
         </div>
       ) : (
-        <div className="space-y-5">
-          {posts.map((post) => {
+        <div className="space-y-4">
+          {filteredPosts.map((post) => {
             const initials = getInitials(post.authorName);
             const showComments =
               expandedComments[post.id] ?? post.comments.length <= 3;
@@ -422,40 +476,62 @@ export default function SocialWallView({
             const allowDelete = post.canDelete ?? (isAuthor || canManagePosts);
             const allowPin = post.canPin ?? canManagePosts;
 
+            const imageAttachments = (post.mediaUrls || []).filter(
+              (m) =>
+                m.mimeType?.startsWith("image/") ||
+                /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(m.url)
+            );
+            const fileAttachments = (post.mediaUrls || []).filter(
+              (m) =>
+                !(
+                  m.mimeType?.startsWith("image/") ||
+                  /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(m.url)
+                )
+            );
+            const rawIdx = carouselIndexByPost[post.id] ?? 0;
+            const activeImageIdx =
+              imageAttachments.length > 0
+                ? Math.max(0, Math.min(rawIdx, imageAttachments.length - 1))
+                : 0;
+            const activeImage = imageAttachments[activeImageIdx] || null;
+
             return (
               <article
                 key={post.id}
-                className={`rounded-[30px] bg-white/80 dark:bg-slate-900/80 backdrop-blur-2xl border shadow-[0_10px_35px_rgba(0,0,0,0.03)] p-6 space-y-4 transition-all ${
+                id={`social-post-${post.id}`}
+                className={`bg-white dark:bg-slate-900 border rounded-2xl shadow-sm overflow-hidden transition-all ${
                   post.isPinned
-                    ? "border-[#F0944D]/50 ring-1 ring-[#F0944D]/20"
+                    ? "border-[#F0944D]/60 ring-1 ring-[#F0944D]/20"
                     : post.isAnnouncement
-                      ? "border-indigo-300/60 ring-1 ring-indigo-200/40"
-                      : "border-white/80 dark:border-slate-800"
+                      ? "border-indigo-300/70 ring-1 ring-indigo-200/40"
+                      : "border-slate-200/80 dark:border-slate-800"
                 }`}
               >
-                {/* Header */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    {post.authorAvatarUrl ? (
-                      <img
-                        src={post.authorAvatarUrl}
-                        alt={post.authorName}
-                        className="h-11 w-11 rounded-full object-cover border border-[#ACCAD5]/60"
-                      />
-                    ) : (
-                      <div className="h-11 w-11 rounded-full bg-gradient-to-br from-[#ACCAD5] to-[#F0944D] text-white font-bold text-xs flex items-center justify-center shadow-2xs">
-                        {initials}
-                      </div>
-                    )}
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {/* Instagram-Style Card Header */}
+                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-[2px] rounded-full bg-gradient-to-tr from-[#F0944D] to-amber-300 shrink-0">
+                      {post.authorAvatarUrl ? (
+                        <img
+                          src={post.authorAvatarUrl}
+                          alt={post.authorName}
+                          className="h-11 w-11 rounded-full object-cover bg-white"
+                        />
+                      ) : (
+                        <div className="h-11 w-11 rounded-full bg-white dark:bg-slate-900 text-[#C66318] font-bold text-xs flex items-center justify-center">
+                          {initials}
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
                           {post.authorName}
                         </span>
                         {post.isAnnouncement && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/80 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
                             <Megaphone className="h-2.5 w-2.5" />
-                            Official Announcement
+                            Official
                           </span>
                         )}
                         {post.isPinned && (
@@ -465,21 +541,20 @@ export default function SocialWallView({
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {post.authorDesignation} • {post.authorDepartment}
-                        {post.authorBranch ? ` (${post.authorBranch})` : ""} •{" "}
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {post.authorDesignation} • {post.authorDepartment} •{" "}
                         {formatSocialIstTimestamp(post.createdAt)}
                       </div>
                     </div>
                   </div>
 
                   {(allowPin || allowEdit || allowDelete) && (
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5 shrink-0">
                       {allowPin && (
                         <button
                           type="button"
                           onClick={() => handleTogglePin(post.id)}
-                          className="p-2 rounded-full text-slate-400 hover:text-[#F0944D] hover:bg-orange-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-full text-slate-400 hover:text-[#F0944D] hover:bg-orange-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                           title={post.isPinned ? "Unpin Post" : "Pin to Top"}
                         >
                           {post.isPinned ? (
@@ -493,7 +568,7 @@ export default function SocialWallView({
                         <button
                           type="button"
                           onClick={() => handleStartEdit(post)}
-                          className="p-2 rounded-full text-slate-400 hover:text-[#588594] hover:bg-[#EBF3F6] dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-full text-slate-400 hover:text-[#588594] hover:bg-[#EBF3F6] dark:hover:bg-slate-800 transition-colors cursor-pointer"
                           title="Edit Post"
                         >
                           <Edit3 className="h-4 w-4" />
@@ -503,7 +578,7 @@ export default function SocialWallView({
                         <button
                           type="button"
                           onClick={() => setPostToDelete(post)}
-                          className="p-2 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                          className="p-1.5 rounded-full text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                           title="Delete Post"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -513,66 +588,114 @@ export default function SocialWallView({
                   )}
                 </div>
 
-                {/* Body Content */}
-                <div className="text-xs sm:text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
-                  {post.content}
-                </div>
-
-                {/* Media Grid */}
-                {post.mediaUrls && post.mediaUrls.length > 0 && (
-                  <div
-                    className={`grid gap-2.5 ${
-                      post.mediaUrls.length === 1
-                        ? "grid-cols-1"
-                        : "grid-cols-1 sm:grid-cols-2"
-                    }`}
-                  >
-                    {post.mediaUrls.map((m, idx) => {
-                      const isImage =
-                        m.mimeType?.startsWith("image/") ||
-                        /\.(png|jpe?g|gif|webp|svg)(\?|$)/i.test(m.url);
-                      if (isImage) {
-                        return (
-                          <button
-                            key={`${m.url}-${idx}`}
-                            type="button"
-                            onClick={() =>
-                              openDocumentPreview(
-                                m.url,
-                                m.fileName || `${post.authorName} — Photo ${idx + 1}`,
-                                "image"
-                              )
-                            }
-                            className="block rounded-2xl overflow-hidden border border-slate-200/80 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 cursor-pointer text-left"
-                          >
-                            <img
-                              src={m.url}
-                              alt={m.fileName || "Post photo"}
-                              className="w-full max-h-96 object-cover hover:scale-[1.01] transition-transform"
-                            />
-                          </button>
-                        );
-                      }
-                      return (
-                        <a
-                          key={`${m.url}-${idx}`}
-                          href={m.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="flex items-center gap-2.5 p-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-[#588594] hover:underline"
-                        >
-                          <FileText className="h-4 w-4 shrink-0" />
-                          <span className="truncate">
-                            {m.fileName || "View Attached File"}
-                          </span>
-                        </a>
-                      );
-                    })}
+                {/* Caption Above the Image (LinkedIn Style) */}
+                {post.content?.trim() && (
+                  <div className="px-4 pb-3 text-sm text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                    {post.content}
                   </div>
                 )}
 
-                {/* Interactive Emoji Reaction Bar & Who Reacted Popover */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                {/* Edge-to-Edge Media Frame with Soft Blurred Backdrop */}
+                {activeImage && (
+                  <div className="w-full relative overflow-hidden bg-slate-100/80 dark:bg-slate-950/40 flex items-center justify-center">
+                    <img
+                      src={activeImage.url}
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-30 scale-110 pointer-events-none"
+                    />
+                    <img
+                      src={activeImage.url}
+                      alt={activeImage.fileName || "Post attachment"}
+                      onClick={() =>
+                        setLightboxImage({
+                          url: activeImage.url,
+                          alt:
+                            activeImage.fileName ||
+                            `${post.authorName} — Photo ${activeImageIdx + 1}`,
+                        })
+                      }
+                      className="relative z-10 w-full h-auto max-h-[480px] object-contain cursor-pointer"
+                    />
+
+                    {imageAttachments.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCarouselIndexByPost((prev) => ({
+                              ...prev,
+                              [post.id]:
+                                (activeImageIdx - 1 + imageAttachments.length) %
+                                imageAttachments.length,
+                            }))
+                          }
+                          className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 h-8 w-8 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center transition-colors cursor-pointer"
+                          aria-label="Previous photo"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCarouselIndexByPost((prev) => ({
+                              ...prev,
+                              [post.id]:
+                                (activeImageIdx + 1) % imageAttachments.length,
+                            }))
+                          }
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 h-8 w-8 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center transition-colors cursor-pointer"
+                          aria-label="Next photo"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-xs">
+                          {imageAttachments.map((_, dotIdx) => (
+                            <button
+                              key={dotIdx}
+                              type="button"
+                              onClick={() =>
+                                setCarouselIndexByPost((prev) => ({
+                                  ...prev,
+                                  [post.id]: dotIdx,
+                                }))
+                              }
+                              className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                                dotIdx === activeImageIdx
+                                  ? "w-4 bg-[#F0944D]"
+                                  : "w-1.5 bg-white/60 hover:bg-white"
+                              }`}
+                              aria-label={`Go to photo ${dotIdx + 1}`}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Non-Image File Attachments */}
+                {fileAttachments.length > 0 && (
+                  <div className="px-4 py-2 space-y-1.5">
+                    {fileAttachments.map((m, idx) => (
+                      <a
+                        key={`${m.url}-${idx}`}
+                        href={m.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-[#588594] hover:underline"
+                      >
+                        <FileText className="h-4 w-4 shrink-0" />
+                        <span className="truncate">
+                          {m.fileName || "View Attached File"}
+                        </span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+
+                {/* Interactive Emoji Reaction Bar & Comments Toggle */}
+                <div className="px-4 py-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 relative">
                     {SOCIAL_REACTIONS.map((item) => {
                       const stat = post.reactions.find(
@@ -679,9 +802,9 @@ export default function SocialWallView({
                 </div>
 
                 {/* Comments Thread */}
-                <div className="space-y-2.5 pt-2">
+                <div className="space-y-2">
                   {showComments && post.comments.length > 0 && (
-                    <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                    <div className="px-4 pb-2 space-y-2 max-h-64 overflow-y-auto">
                       {post.comments.map((c) => {
                         const commentInitials = getInitials(c.authorName);
                         const allowCommentDelete =
@@ -692,7 +815,7 @@ export default function SocialWallView({
                         return (
                           <div
                             key={c.id}
-                            className="flex items-start justify-between gap-2.5 p-3 rounded-2xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 text-xs"
+                            className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 text-xs"
                           >
                             <div className="flex items-start gap-2.5 min-w-0">
                               {c.authorAvatarUrl ? (
@@ -710,9 +833,6 @@ export default function SocialWallView({
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="font-bold text-slate-900 dark:text-slate-100">
                                     {c.authorName}
-                                  </span>
-                                  <span className="text-[10px] text-slate-500">
-                                    {c.authorDesignation} • {c.authorDepartment}
                                   </span>
                                   <span className="text-[10px] text-slate-400">
                                     • {formatSocialIstTimestamp(c.createdAt)}
@@ -740,11 +860,11 @@ export default function SocialWallView({
                     </div>
                   )}
 
-                  {/* Add Comment Input */}
-                  <div className="flex items-center gap-2">
+                  {/* Minimal Comment Input */}
+                  <div className="border-t border-slate-100 dark:border-slate-800 px-4 py-2.5 flex items-center gap-2">
                     <input
                       type="text"
-                      placeholder="Write a comment or appreciation..."
+                      placeholder="Add a comment..."
                       value={commentDrafts[post.id] || ""}
                       onChange={(e) =>
                         setCommentDrafts((prev) => ({
@@ -758,22 +878,46 @@ export default function SocialWallView({
                           handleAddComment(post.id);
                         }
                       }}
-                      className="flex-1 h-9 px-3.5 rounded-full bg-slate-50/90 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-[#588594]"
+                      className="flex-1 bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                     />
-                    <Button
-                      size="sm"
-                      variant="outline"
+                    <button
+                      type="button"
                       onClick={() => handleAddComment(post.id)}
                       disabled={isPending || !(commentDrafts[post.id] || "").trim()}
-                      className="h-9 rounded-full px-4 text-xs font-semibold border-slate-200 dark:border-slate-700 cursor-pointer"
+                      className="text-xs font-semibold text-[#F0944D] hover:text-[#D96E24] disabled:text-slate-300 dark:disabled:text-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed"
                     >
                       Post
-                    </Button>
+                    </button>
                   </div>
                 </div>
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Full-Screen Image Lightbox Modal */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImage(null)}
+            className="absolute top-4 right-4 h-10 w-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Close image preview"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxImage.url}
+            alt={lightboxImage.alt}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-[95vw] max-h-[92vh] object-contain rounded-lg shadow-2xl"
+          />
         </div>
       )}
 

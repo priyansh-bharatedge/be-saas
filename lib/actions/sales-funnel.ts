@@ -84,6 +84,7 @@ export interface SerializedFunnelSheet {
   sharedWithEmployeeIds: string[];
   shareWithAllSales: boolean;
   entriesCount: number;
+  totalTicketSize?: number;
   updatedAt: string;
 }
 
@@ -527,9 +528,13 @@ export async function getSalesFunnelWorkspaceAction(params?: {
       by: ["sheetId"],
       where: { isOpenPool: false },
       _count: { id: true },
+      _sum: { ticketSize: true },
     });
     const activeCountBySheet = new Map(
       bdmActiveCountsRaw.map((g) => [g.sheetId, g._count.id])
+    );
+    const activeTicketBySheet = new Map(
+      bdmActiveCountsRaw.map((g) => [g.sheetId, Number(g._sum.ticketSize) || 0])
     );
 
     const canManage = canManageFunnelWorkspace(user, currentEmp?.designation);
@@ -633,6 +638,7 @@ export async function getSalesFunnelWorkspaceAction(params?: {
           : s.sheetType === SalesFunnelSheetType.OPEN_POOL
             ? openPoolCount
             : activeCountBySheet.get(s.id) || 0,
+      totalTicketSize: activeTicketBySheet.get(s.id) || 0,
       updatedAt: s.updatedAt.toISOString(),
     }));
 

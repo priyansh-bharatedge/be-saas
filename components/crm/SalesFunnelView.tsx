@@ -250,13 +250,43 @@ export default function SalesFunnelView({
   }, []);
 
   // Filters
+  const urlDateParam = (searchParams.get("date") || "").toLowerCase();
+  const urlFromParam = searchParams.get("from") || "";
+  const urlToParam = searchParams.get("to") || "";
+  const urlTicketFilter = searchParams.get("ticketFilter") || "";
+
+  const istTodayStr = useMemo(() => getTodayIstKey(), []);
+  const istYesterdayStr = useMemo(() => {
+    const dt = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    return dt.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  }, []);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [tierFilter, setTierFilter] = useState<string>("ALL");
+  const [ticketFilter, setTicketFilter] = useState<"ALL" | "ZERO">(() =>
+    urlTicketFilter.toLowerCase() === "zero" ? "ZERO" : "ALL"
+  );
   const [followUpFilter, setFollowUpFilter] = useState<string>(initialFollowUpFilter || "ALL");
   const [bdmFilter, setBdmFilter] = useState<string>("ALL");
-  const [dateFrom, setDateFrom] = useState<string>("");
-  const [dateTo, setDateTo] = useState<string>("");
+  const [dateFrom, setDateFrom] = useState<string>(() => {
+    if (urlDateParam === "today") return getTodayIstKey();
+    if (urlDateParam === "yesterday") {
+      return new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString("en-CA", {
+        timeZone: "Asia/Kolkata",
+      });
+    }
+    return urlFromParam;
+  });
+  const [dateTo, setDateTo] = useState<string>(() => {
+    if (urlDateParam === "today") return getTodayIstKey();
+    if (urlDateParam === "yesterday") {
+      return new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString("en-CA", {
+        timeZone: "Asia/Kolkata",
+      });
+    }
+    return urlToParam;
+  });
 
   // Permissions & Bulk Delete
   const isSuperAdmin = useIsSuperAdmin();
@@ -293,6 +323,7 @@ export default function SalesFunnelView({
         setEntries((prev) => prev.filter((item) => item.id !== deleteTargetEntry.id));
         setDeleteTargetEntry(null);
         toast.success("Record deleted successfully");
+        window.dispatchEvent(new Event("sales-funnel-updated"));
         reloadWorkspace(activeSheet?.id);
         router.refresh();
       } else {
@@ -556,6 +587,10 @@ export default function SalesFunnelView({
         if (tier !== tierFilter) return false;
       }
 
+      if (ticketFilter === "ZERO" && (Number(entry.ticketSize) || 0) > 0) {
+        return false;
+      }
+
       if (bdmFilter !== "ALL" && entry.bdmId !== bdmFilter) return false;
 
       if (followUpFilter !== "ALL") {
@@ -573,11 +608,21 @@ export default function SalesFunnelView({
       }
 
       if (dateFrom) {
-        const cmpDate = entry.followUpDate || entry.importedAt.slice(0, 10);
+        const cmpDate =
+          urlDateParam === "today" || urlDateParam === "yesterday"
+            ? new Date(entry.updatedAt || entry.importedAt).toLocaleDateString("en-CA", {
+                timeZone: "Asia/Kolkata",
+              })
+            : entry.followUpDate || entry.importedAt.slice(0, 10);
         if (cmpDate < dateFrom) return false;
       }
       if (dateTo) {
-        const cmpDate = entry.followUpDate || entry.importedAt.slice(0, 10);
+        const cmpDate =
+          urlDateParam === "today" || urlDateParam === "yesterday"
+            ? new Date(entry.updatedAt || entry.importedAt).toLocaleDateString("en-CA", {
+                timeZone: "Asia/Kolkata",
+              })
+            : entry.followUpDate || entry.importedAt.slice(0, 10);
         if (cmpDate > dateTo) return false;
       }
 
@@ -588,12 +633,27 @@ export default function SalesFunnelView({
     searchQuery,
     statusFilter,
     tierFilter,
+    ticketFilter,
     bdmFilter,
     followUpFilter,
     dateFrom,
     dateTo,
     todayKey,
+    urlDateParam,
+    istTodayStr,
+    istYesterdayStr,
   ]);
+
+  const { sheetTotalTicketSize, sheetZeroTicketCount } = useMemo(() => {
+    let total = 0;
+    let zeroCount = 0;
+    for (const entry of filteredEntries) {
+      const val = Number(entry.ticketSize) || 0;
+      total += val;
+      if (val <= 0) zeroCount += 1;
+    }
+    return { sheetTotalTicketSize: total, sheetZeroTicketCount: zeroCount };
+  }, [filteredEntries]);
 
   const bdmFilterOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -743,6 +803,7 @@ export default function SalesFunnelView({
       if (res.notice) {
         toast.info(res.notice);
       }
+      window.dispatchEvent(new Event("sales-funnel-updated"));
       reloadWorkspace(activeSheet?.id);
     } catch {
       toast.error("Network error saving entry.");
@@ -1074,6 +1135,7 @@ export default function SalesFunnelView({
       setIsAddRowOpen(false);
       setManualValues({ status: defaultStatusOption });
       setManualNotInterestedReason("");
+      window.dispatchEvent(new Event("sales-funnel-updated"));
       reloadWorkspace(activeSheet.id);
     } finally {
       setIsCreatingRow(false);
@@ -1660,6 +1722,27 @@ export default function SalesFunnelView({
               </span>
             </div>
 
+            <div className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/60 flex items-center gap-1.5 text-xs">
+              <span className="font-bold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                Total Ticket Size: ₹{sheetTotalTicketSize.toLocaleString("en-IN")}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                setTicketFilter((prev) => (prev === "ZERO" ? "ALL" : "ZERO"))
+              }
+              className={`px-3 py-1.5 rounded-xl border flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                ticketFilter === "ZERO"
+                  ? "bg-rose-600 text-white border-rose-600 shadow-xs"
+                  : "bg-rose-50 dark:bg-rose-950/40 border-rose-200/70 dark:border-rose-800/60 text-rose-800 dark:text-rose-300 hover:bg-rose-100"
+              }`}
+              title="Click to filter rows with ₹0 Ticket Size"
+            >
+              <span>₹0 Ticket: {sheetZeroTicketCount}</span>
+            </button>
+
             {isPending && (
               <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F0944D]" /> Syncing...
@@ -1942,6 +2025,11 @@ export default function SalesFunnelView({
                                 </div>
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
+                                {typeof sheet.totalTicketSize === "number" && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60 tabular-nums">
+                                    ₹{sheet.totalTicketSize.toLocaleString("en-IN")}
+                                  </span>
+                                )}
                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
                                   {sheet.entriesCount}
                                 </span>
