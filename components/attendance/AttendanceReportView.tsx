@@ -159,7 +159,7 @@ export default function AttendanceReportView({
   const { can } = usePermissions();
   const canImportAttendance = can("HRMS", "attendance", "canImport");
   const canExportAttendance = can("HRMS", "attendance", "canExport");
-  const canBulkDeleteAttendance = isSuperAdmin && can("HRMS", "attendance", "canDelete");
+  const canBulkDeleteAttendance = can("HRMS", "attendance", "canDelete");
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const {

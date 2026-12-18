@@ -231,10 +231,11 @@ export async function DELETE(
     if (!user) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
-    if (!isSuperAdminUser(user)) {
+    const perm = await requirePermission(user, "CRM", "operations", "canDelete");
+    if (!perm.allowed) {
       return NextResponse.json(
-        { success: false, error: "Forbidden: Only Super Admin can delete operation records." },
-        { status: 403 }
+        { success: false, error: perm.error },
+        { status: perm.status }
       );
     }
 

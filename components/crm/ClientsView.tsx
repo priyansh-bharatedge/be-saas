@@ -72,7 +72,7 @@ export default function ClientsView({
   const canDeleteClient = can("CRM", "clients", "canDelete");
   const canImportClient = can("CRM", "clients", "canImport");
   const canExportClient = can("CRM", "clients", "canExport");
-  const canBulkDeleteClient = isSuperAdmin && canDeleteClient;
+  const canBulkDeleteClient = canDeleteClient;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedClientIds,
@@ -449,12 +449,12 @@ export default function ClientsView({
                             <Edit2 className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {isSuperAdmin && (
+                        {canDeleteClient && (
                           <button
                             type="button"
                             onClick={() => setDeletingClient(client)}
                             className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
-                            title="Delete Client (Super Admin Only)"
+                            title="Delete Client"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

@@ -73,7 +73,7 @@ export default function QuotationsView({
   const canDeleteQuotation = can("CRM", "quotations", "canDelete");
   const canImportQuotation = can("CRM", "quotations", "canImport");
   const canExportQuotation = can("CRM", "quotations", "canExport");
-  const canBulkDeleteQuotation = isSuperAdmin && canDeleteQuotation;
+  const canBulkDeleteQuotation = canDeleteQuotation;
   const [quotations, setQuotations] = useState<SerializedQuotation[]>(initialQuotations);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -592,8 +592,8 @@ export default function QuotationsView({
                             </Button>
                           )}
 
-                          {/* Delete Quotation (Super Admin Only) */}
-                          {isSuperAdmin && (
+                          {/* Delete Quotation */}
+                          {canDeleteQuotation && (
                             <Button
                               variant="ghost"
                               size="icon"

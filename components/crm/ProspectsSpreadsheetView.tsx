@@ -104,7 +104,7 @@ export default function ProspectsSpreadsheetView({
   const canDeleteProspect = can("CRM", "prospects", "canDelete");
   const canImportProspect = can("CRM", "prospects", "canImport");
   const canExportProspect = can("CRM", "prospects", "canExport");
-  const canBulkDeleteProspect = isSuperAdmin && canDeleteProspect;
+  const canBulkDeleteProspect = canDeleteProspect;
   const {
     selectedIds: selectedRowIds,
     isDeleting: isBulkDeleting,
@@ -1228,11 +1228,11 @@ export default function ProspectsSpreadsheetView({
                                   </span>
                                 )}
 
-                                {isSuperAdmin && (
+                                {canDeleteProspect && (
                                   <button
                                     type="button"
                                     onClick={() => setDeletingRowId(row.id)}
-                                    title="Delete Row (Super Admin Only)"
+                                    title="Delete Row"
                                     className="p-1 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />

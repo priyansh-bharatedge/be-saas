@@ -274,6 +274,10 @@ export default function DealDetailModal({
                 <span className="text-slate-400 text-[11px]">PAN Number:</span>
                 <p className="font-mono font-medium text-slate-800">{deal.panNumber || "—"}</p>
               </div>
+              <div>
+                <span className="text-slate-400 text-[11px]">GST Number:</span>
+                <p className="font-mono font-medium text-slate-800">{deal.gstNumber || "—"}</p>
+              </div>
             </div>
           </div>
 

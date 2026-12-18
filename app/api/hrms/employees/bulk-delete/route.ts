@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
+import { requirePermission } from "@/lib/auth/rbac";
 import { canDeleteEmployeeRecord } from "@/lib/auth/profile-policy";
 import { db } from "@/lib/db";
 import { Role, SystemRole, EmployeeStatus, NotificationType, Prisma } from "@prisma/client";
@@ -26,13 +27,11 @@ async function handleBulkDelete(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
     }
 
-    // Strict SUPER_ADMIN backend authorization gate
-    const isAuthorized = user.systemRole === SystemRole.SUPER_ADMIN;
-
-    if (!isAuthorized) {
+    const perm = await requirePermission(user, "HRMS", "employees", "canDelete");
+    if (!perm.allowed) {
       return NextResponse.json(
-        { error: "Forbidden: Bulk deletion is strictly restricted to SUPER_ADMIN privileges." },
-        { status: 403 }
+        { error: perm.error },
+        { status: perm.status }
       );
     }
 

@@ -67,7 +67,7 @@ export default function SalesReportsView({
   const canManageCols =
     canManageColumns || can("CRM", "sales_reports", "canEdit");
   const canDeleteReport = can("CRM", "sales_reports", "canDelete");
-  const canBulkDeleteReport = isSuperAdmin && canDeleteReport;
+  const canBulkDeleteReport = canDeleteReport;
 
   const {
     selectedIds: selectedReportIds,

@@ -266,7 +266,7 @@ export default function SalesFunnelView({
   const canDeleteFunnel = can("CRM", "sales_funnel", "canDelete");
   const canImportFunnel = can("CRM", "sales_funnel", "canImport");
   const canExportFunnel = can("CRM", "sales_funnel", "canExport");
-  const canBulkDeleteFunnel = isSuperAdmin && canDeleteFunnel;
+  const canBulkDeleteFunnel = canDeleteFunnel;
   const effectiveCanEditSheet = canEditActiveSheet && canEditFunnel;
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const { isDeleting: isBulkDeleting, runBulkDelete: runFunnelBulkDelete } =
@@ -2324,12 +2324,12 @@ export default function SalesFunnelView({
                   )}
                 </Button>
 
-                {isSuperAdmin && (
+                {canDeleteFunnel && (
                   <Button
                     type="button"
                     size="sm"
                     variant="ghost"
-                    title="Delete Row (Super Admin Only)"
+                    title="Delete Row"
                     onClick={() =>
                       setDeleteTargetEntry({
                         id: entry.id,

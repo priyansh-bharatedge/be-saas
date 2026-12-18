@@ -68,7 +68,7 @@ export default function CompaniesView({
   const canDeleteCompany = can("CRM", "companies", "canDelete");
   const canImportCompany = can("CRM", "companies", "canImport");
   const canExportCompany = can("CRM", "companies", "canExport");
-  const canBulkDeleteCompany = isSuperAdmin && canDeleteCompany;
+  const canBulkDeleteCompany = canDeleteCompany;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedCompanyIds,
@@ -435,12 +435,12 @@ export default function CompaniesView({
                               <Edit2 className="h-3.5 w-3.5" />
                             </button>
                           )}
-                          {isSuperAdmin && (
+                          {canDeleteCompany && (
                             <button
                               type="button"
                               onClick={() => setDeletingCompany(comp)}
                               className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
-                              title="Delete Company (Super Admin Only)"
+                              title="Delete Company"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>

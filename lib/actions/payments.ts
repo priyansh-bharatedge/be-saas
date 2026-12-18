@@ -1327,11 +1327,12 @@ export async function deletePaymentRecordAction(
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized.", statusCode: 401 };
-    if (!isSuperAdminUser(user as Parameters<typeof isSuperAdminUser>[0])) {
+    const perm = await requirePermission(user, "CRM", "payment_records", "canDelete");
+    if (!perm.allowed) {
       return {
         success: false,
-        error: "Forbidden: Only Super Admin can delete payment records.",
-        statusCode: 403,
+        error: perm.error,
+        statusCode: perm.status,
       };
     }
 

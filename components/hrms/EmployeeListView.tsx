@@ -145,8 +145,8 @@ export function EmployeeListView({
   const canImportEmp = canCreate && can("HRMS", "employees", "canImport");
   const canExportEmp = can("HRMS", "employees", "canExport");
   const canEditEmp = canEditHrFields && can("HRMS", "employees", "canEdit");
-  const canDeleteEmp = canDelete && can("HRMS", "employees", "canDelete");
-  const canBulkDeleteEmp = isSuperAdmin && can("HRMS", "employees", "canDelete");
+  const canDeleteEmp = can("HRMS", "employees", "canDelete");
+  const canBulkDeleteEmp = canDeleteEmp;
   const [employees, setEmployees] = useState<EmployeeRecord[]>(initialEmployees);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
@@ -882,12 +882,12 @@ export function EmployeeListView({
                             <span>Edit My Profile</span>
                           </button>
                         ) : null}
-                        {isSuperAdmin && emp.id !== currentUserId && (
+                        {canDeleteEmp && emp.id !== currentUserId && (emp.systemRole !== "SUPER_ADMIN" || isSuperAdmin) && (
                           <button
                             type="button"
                             onClick={(e) => handleOpenDelete(e, emp)}
                             className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
-                            title="Delete Staff Record (Super Admin Only)"
+                            title="Delete Staff Record"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

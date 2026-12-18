@@ -176,6 +176,13 @@ export const dealFormSchema = z.object({
     .transform((v) => v.toUpperCase())
     .refine((v) => v.length > 0, "PAN Card Number is required")
     .refine((v) => /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(v), "Invalid PAN format (e.g. ABCDE1234F)"),
+  gstNumber: z
+    .string()
+    .trim()
+    .max(20, "GST Number must be at most 20 characters")
+    .optional()
+    .nullable()
+    .transform((v) => (v ? v.toUpperCase() : null)),
   stage: z.nativeEnum(DealStage).default(DealStage.LEAD),
 
   // Client Section
@@ -401,6 +408,7 @@ export interface DealMasterData {
     address: string | null;
     companyId: string | null;
     companyName: string | null;
+    gstNumber?: string | null;
   }[];
   companies: {
     id: string;
@@ -408,6 +416,7 @@ export interface DealMasterData {
     companyType: string | null;
     incorporatedDate: string | null;
     address: string | null;
+    gstNumber?: string | null;
   }[];
   employees: {
     id: string;

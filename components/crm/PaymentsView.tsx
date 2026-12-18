@@ -123,7 +123,7 @@ export default function PaymentsView({
   const canExportPayment = can("CRM", "payment_records", "canExport");
   const canApprovePayment = can("CRM", "payment_records", "canApprove");
   const canCreateDealFromPayment = can("CRM", "deals", "canCreate");
-  const canBulkDeletePayment = isSuperAdmin && canDeletePayment;
+  const canBulkDeletePayment = canDeletePayment;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedPaymentIds,
@@ -1040,8 +1040,8 @@ export default function PaymentsView({
                               </Button>
                             )}
 
-                            {/* Delete Button (Super Admin Only) */}
-                            {isSuperAdmin && (
+                            {/* Delete Button */}
+                            {canDeletePayment && (
                               <Button
                                 variant="ghost"
                                 size="icon"

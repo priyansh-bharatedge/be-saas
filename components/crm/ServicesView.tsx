@@ -67,7 +67,7 @@ export default function ServicesView({
   const canDeleteService = can("CRM", "services", "canDelete");
   const canImportService = can("CRM", "services", "canImport");
   const canExportService = can("CRM", "services", "canExport");
-  const canBulkDeleteService = isSuperAdmin && canDeleteService;
+  const canBulkDeleteService = canDeleteService;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedServiceIds,
@@ -429,12 +429,12 @@ export default function ServicesView({
                                 <Edit2 className="h-3.5 w-3.5" />
                               </button>
                             )}
-                            {isSuperAdmin && (
+                            {canDeleteService && (
                               <button
                                 type="button"
                                 onClick={() => setDeletingService(service)}
                                 className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
-                                title="Delete Service (Super Admin Only)"
+                                title="Delete Service"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>

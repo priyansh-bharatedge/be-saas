@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
 import { isSuperAdminUser, requirePermission } from "@/lib/auth/rbac";
 import { db } from "@/lib/db";
-import { updateDealAction } from "@/lib/actions/deals";
+import { deleteDealAction, updateDealAction } from "@/lib/actions/deals";
 import { normalizePaymentScreenshots } from "@/lib/validations/payment";
 
 export const dynamic = "force-dynamic";
@@ -130,6 +130,50 @@ export async function GET(
         ),
       },
     });
+  } catch (error: any) {
+    return NextResponse.json(
+      { success: false, error: error.message || "Internal server error." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id: dealId } = await context.params;
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json(
+        { success: false, error: "Unauthorized. Please log in." },
+        { status: 401 }
+      );
+    }
+
+    const perm = await requirePermission(user, "CRM", "deals", "canDelete");
+    if (!perm.allowed) {
+      return NextResponse.json(
+        { success: false, error: perm.error },
+        { status: perm.status }
+      );
+    }
+
+    const result = await deleteDealAction(dealId);
+    if (!result.success) {
+      const status = result.error?.includes("Forbidden")
+        ? 403
+        : result.error?.includes("not found")
+        ? 404
+        : 400;
+      return NextResponse.json(
+        { success: false, error: result.error || "Failed to delete deal." },
+        { status }
+      );
+    }
+
+    return NextResponse.json({ success: true });
   } catch (error: any) {
     return NextResponse.json(
       { success: false, error: error.message || "Internal server error." },

@@ -1383,8 +1383,9 @@ export async function deleteProspectRowAction(rowId: string): Promise<ActionResu
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-    if (!isSuperAdminUser(user)) {
-      return { success: false, error: "Forbidden: Only Super Admin can delete prospect rows." };
+    const perm = await requirePermission(user, "CRM", "prospects", "canDelete");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
     }
 
     await db.prospectRow.delete({ where: { id: rowId } });

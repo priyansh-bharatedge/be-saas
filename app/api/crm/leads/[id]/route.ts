@@ -45,10 +45,11 @@ export async function DELETE(
       return NextResponse.json({ success: false, error: "Unauthorized." }, { status: 401 });
     }
 
-    if (!isSuperAdminUser(user)) {
+    const perm = await requirePermission(user, "CRM", "leads", "canDelete");
+    if (!perm.allowed) {
       return NextResponse.json(
-        { success: false, error: "Forbidden: Only Super Admin can delete leads." },
-        { status: 403 }
+        { success: false, error: perm.error },
+        { status: perm.status }
       );
     }
 

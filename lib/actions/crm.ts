@@ -247,8 +247,9 @@ export async function deleteServiceAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-    if (!isSuperAdminUser(user)) {
-      return { success: false, error: "Forbidden: Only Super Admin can delete services." };
+    const perm = await requirePermission(user, "CRM", "services", "canDelete");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
     }
 
     // Check if referenced in deals or quotations
@@ -590,8 +591,9 @@ export async function deleteCompanyAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-    if (!isSuperAdminUser(user)) {
-      return { success: false, error: "Forbidden: Only Super Admin can delete companies." };
+    const perm = await requirePermission(user, "CRM", "companies", "canDelete");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
     }
 
     const existing = await db.company.findUnique({
@@ -985,8 +987,9 @@ export async function deleteClientAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-    if (!isSuperAdminUser(user)) {
-      return { success: false, error: "Forbidden: Only Super Admin can delete clients." };
+    const perm = await requirePermission(user, "CRM", "clients", "canDelete");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
     }
 
     const existing = await db.client.findUnique({
@@ -1313,8 +1316,9 @@ export async function deleteLeadAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-    if (!isSuperAdminUser(user)) {
-      return { success: false, error: "Forbidden: Only Super Admin can delete leads." };
+    const perm = await requirePermission(user, "CRM", "leads", "canDelete");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
     }
 
     const existing = await db.lead.findUnique({ where: { id }, select: { id: true } });

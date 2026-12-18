@@ -784,10 +784,11 @@ export async function deleteEmployeeAction(id: string): Promise<ActionResult<{ s
       };
     }
 
-    if (!isSuperAdminUser(user)) {
+    const perm = await requirePermission(user, "HRMS", "employees", "canDelete");
+    if (!perm.allowed) {
       return {
         success: false,
-        error: "Forbidden: Only Super Admin can delete employee records.",
+        error: perm.error,
       };
     }
 
@@ -797,6 +798,13 @@ export async function deleteEmployeeAction(id: string): Promise<ActionResult<{ s
 
     if (!employee) {
       return { success: false, error: "Employee record not found." };
+    }
+
+    if (employee.systemRole === SystemRole.SUPER_ADMIN && !isSuperAdminUser(user)) {
+      return {
+        success: false,
+        error: "Forbidden: Only Super Admin can delete a Super Admin account.",
+      };
     }
 
     // Safely delete employee

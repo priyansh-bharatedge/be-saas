@@ -137,7 +137,7 @@ export default function OperationsView({
   const canDeleteOperation = can("CRM", "operations", "canDelete");
   const canImportOperation = can("CRM", "operations", "canImport");
   const canExportOperation = can("CRM", "operations", "canExport");
-  const canBulkDeleteOperation = isSuperAdmin && canDeleteOperation;
+  const canBulkDeleteOperation = canDeleteOperation;
   const allowInlineAssign =
     canAssignStaff || canManageAll || isSuperAdmin || isOperationHod || isOperationTl;
 
@@ -1186,14 +1186,14 @@ export default function OperationsView({
                 </Button>
               )}
 
-              {/* Super Admin Only: Delete Operation */}
-              {isSuperAdmin && (
+              {/* Delete Operation */}
+              {canDeleteOperation && (
                 <Button
                   variant="ghost"
                   size="icon"
                   onClick={() => setDeleteTargetOp(op)}
                   className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50 shrink-0"
-                  title="Delete Operation (Super Admin Only)"
+                  title="Delete Operation"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>

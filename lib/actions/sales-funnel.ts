@@ -2284,10 +2284,11 @@ export async function deleteFunnelEntryAction(entryId: string): Promise<ActionRe
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-    if (!isSuperAdminUser(user)) {
+    const perm = await requirePermission(user, "CRM", "sales_funnel", "canDelete");
+    if (!perm.allowed) {
       return {
         success: false,
-        error: "Forbidden: Only Super Admin can delete funnel entries.",
+        error: perm.error,
       };
     }
 

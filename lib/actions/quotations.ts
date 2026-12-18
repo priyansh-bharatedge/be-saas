@@ -522,8 +522,9 @@ export async function deleteQuotationAction(id: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-    if (!isSuperAdminUser(user)) {
-      return { success: false, error: "Forbidden: Only Super Admin can delete quotations." };
+    const perm = await requirePermission(user, "CRM", "quotations", "canDelete");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
     }
 
     const existing = await db.quotation.findUnique({ where: { id }, select: { id: true } });

@@ -28,17 +28,6 @@ export async function POST(
       );
     }
 
-    // Strict SUPER_ADMIN backend authorization gate
-    if (user.systemRole !== SystemRole.SUPER_ADMIN) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Forbidden: Bulk deletion is strictly restricted to SUPER_ADMIN privileges.",
-        },
-        { status: 403 }
-      );
-    }
-
     const { module: moduleKey } = await context.params;
     const BULK_DELETE_PERM_MAP: Record<string, { product: "CRM" | "HRMS"; moduleKey: string }> = {
       deals: { product: "CRM", moduleKey: "deals" },
@@ -61,17 +50,22 @@ export async function POST(
     };
 
     const permTarget = BULK_DELETE_PERM_MAP[moduleKey];
-    if (permTarget) {
-      const perm = await checkPermission(user, permTarget.product, permTarget.moduleKey, "canDelete");
-      if (!perm.allowed) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: `Forbidden: Delete permission is disabled for ${moduleKey}.`,
-          },
-          { status: 403 }
-        );
-      }
+    if (!permTarget) {
+      return NextResponse.json(
+        { success: false, error: `Unsupported bulk delete module: ${moduleKey}` },
+        { status: 400 }
+      );
+    }
+
+    const perm = await checkPermission(user, permTarget.product, permTarget.moduleKey, "canDelete");
+    if (!perm.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Forbidden: Delete permission is disabled for ${moduleKey}.`,
+        },
+        { status: 403 }
+      );
     }
 
     const rawBody = await req.json().catch(() => ({}));

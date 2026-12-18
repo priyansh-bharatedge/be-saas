@@ -162,6 +162,7 @@ export default function DealFormModal({
       assignedEmployeeId: "",
       partnerBdmId: "",
       panNumber: "",
+      gstNumber: "",
       stage: DealStage.LEAD,
 
       clientId: "",
@@ -261,6 +262,7 @@ export default function DealFormModal({
         assignedEmployeeId: deal.assignedEmployeeId || "",
         partnerBdmId: deal.partnerBdmId || "",
         panNumber: deal.panNumber || "",
+        gstNumber: deal.gstNumber || "",
         stage: deal.stage,
 
         clientId: deal.clientId || "",
@@ -400,6 +402,7 @@ export default function DealFormModal({
         assignedEmployeeId: defaultEmployee,
         partnerBdmId: "",
         panNumber: "",
+        gstNumber: "",
         stage: DealStage.LEAD,
 
         clientId: "",
@@ -480,6 +483,7 @@ export default function DealFormModal({
           address: c.address ?? null,
           companyId: c.companyId ?? null,
           companyName: c.company?.name || c.companyName || null,
+          gstNumber: c.company?.gstNumber || c.gstNumber || null,
         }));
         if (mapped.length > 0) {
           setLiveClients(mapped);
@@ -631,8 +635,14 @@ export default function DealFormModal({
           setValue("companyType", comp.companyType || "Private Limited Company");
           setValue("companyIncorporatedDate", comp.incorporatedDate || "");
           setValue("companyAddress", comp.address || client.address || "");
+          if (comp.gstNumber) {
+            setValue("gstNumber", comp.gstNumber.toUpperCase());
+          }
         }
       }
+    }
+    if (client.gstNumber) {
+      setValue("gstNumber", client.gstNumber.toUpperCase());
     }
     setClientDropdownOpen(false);
     setClientSearchQuery("");
@@ -658,6 +668,9 @@ export default function DealFormModal({
     setValue("companyType", comp.companyType || "Private Limited Company");
     setValue("companyIncorporatedDate", comp.incorporatedDate || "");
     setValue("companyAddress", comp.address || "");
+    if (comp.gstNumber) {
+      setValue("gstNumber", comp.gstNumber.toUpperCase());
+    }
     setCompanyDropdownOpen(false);
     setCompanySearchQuery("");
   };
@@ -1236,7 +1249,9 @@ export default function DealFormModal({
                   <p className="text-[10px] text-rose-500 mt-1">{errors.bookingDate.message}</p>
                 )}
               </div>
+            </div>
 
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <Label className="text-xs font-medium text-slate-700">Primary BDM (Owner) *</Label>
                 <select
@@ -1295,8 +1310,28 @@ export default function DealFormModal({
                 )}
               </div>
 
+              <div>
+                <Label className="text-xs font-medium text-slate-700">
+                  GST Number
+                </Label>
+                <input
+                  type="text"
+                  {...register("gstNumber", {
+                    onChange: (e) => {
+                      e.target.value = e.target.value.toUpperCase().trim();
+                    },
+                  })}
+                  placeholder="e.g. 24ABCDE1234F1Z5"
+                  maxLength={20}
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 uppercase font-mono placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                />
+                {errors.gstNumber && (
+                  <p className="text-[10px] text-rose-500 mt-1">{errors.gstNumber.message}</p>
+                )}
+              </div>
+
               {watchedPartnerBdmId && (
-                <div className="md:col-span-3 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200/70 text-xs text-amber-800 flex items-center gap-2">
+                <div className="md:col-span-2 lg:col-span-4 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200/70 text-xs text-amber-800 flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
                   <span>
                     <strong>50%–50% Revenue Split Active:</strong> Sales achievement (Excl. GST) splits equally —{" "}

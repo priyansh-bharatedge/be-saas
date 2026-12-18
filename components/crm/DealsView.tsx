@@ -213,7 +213,7 @@ export default function DealsView({
   const canImportDeal = can("CRM", "deals", "canImport");
   const canExportDeal = can("CRM", "deals", "canExport");
   const canApproveDeal = can("CRM", "deals", "canApprove");
-  const canBulkDeleteDeal = isSuperAdmin && canDeleteDeal;
+  const canBulkDeleteDeal = canDeleteDeal;
   const {
     selectedIds: selectedDealIds,
     setSelectedIds: setSelectedDealIds,
@@ -1941,8 +1941,8 @@ export default function DealsView({
                                     </Button>
                                   )}
 
-                                  {/* Delete Deal (Super Admin Only) */}
-                                  {isSuperAdmin && (
+                                  {/* Delete Deal */}
+                                  {canDeleteDeal && (
                                     <Button
                                       variant="ghost"
                                       size="icon"

@@ -512,6 +512,7 @@ export async function createDealAction(
               address: parsed.companyAddress || existingComp.address || parsed.clientAddress || null,
               city: parsed.clientCity || existingComp.city || null,
               state: parsed.clientState || existingComp.state || null,
+              gstNumber: parsed.gstNumber || existingComp.gstNumber || null,
               createdById: existingComp.createdById || parsed.assignedEmployeeId || user.id,
             },
           });
@@ -537,6 +538,7 @@ export async function createDealAction(
               address: parsed.companyAddress || existingByName.address || parsed.clientAddress || null,
               city: parsed.clientCity || existingByName.city || null,
               state: parsed.clientState || existingByName.state || null,
+              gstNumber: parsed.gstNumber || existingByName.gstNumber || null,
               createdById: existingByName.createdById || parsed.assignedEmployeeId || user.id,
             },
           });
@@ -551,6 +553,7 @@ export async function createDealAction(
               address: parsed.companyAddress || parsed.clientAddress || null,
               city: parsed.clientCity || null,
               state: parsed.clientState || null,
+              gstNumber: parsed.gstNumber || null,
               createdById: parsed.assignedEmployeeId || user.id,
             },
           });
@@ -642,6 +645,7 @@ export async function createDealAction(
           stage: parsed.stage || DealStage.LEAD,
           accountsStatus: parsed.accountsStatus || "DRAFT",
           panNumber: parsed.panNumber || null,
+          gstNumber: parsed.gstNumber || null,
 
           clientId,
           contactName: parsed.clientName,
@@ -743,6 +747,7 @@ export async function createDealAction(
         accountsStatus: deal.accountsStatus,
         internalLegalStatus: deal.internalLegalStatus,
         panNumber: deal.panNumber,
+        gstNumber: deal.gstNumber,
         clientId: deal.clientId,
         clientName: deal.contactName || deal.client?.name || "",
         clientPhone: deal.contactPhone || deal.client?.phone || "",
@@ -901,6 +906,7 @@ export async function updateDealAction(
               address: parsed.companyAddress || existingComp.address || parsed.clientAddress || null,
               city: parsed.clientCity || existingComp.city || null,
               state: parsed.clientState || existingComp.state || null,
+              gstNumber: parsed.gstNumber || existingComp.gstNumber || null,
               createdById: existingComp.createdById || parsed.assignedEmployeeId || user.id,
             },
           });
@@ -926,6 +932,7 @@ export async function updateDealAction(
               address: parsed.companyAddress || existingByName.address || parsed.clientAddress || null,
               city: parsed.clientCity || existingByName.city || null,
               state: parsed.clientState || existingByName.state || null,
+              gstNumber: parsed.gstNumber || existingByName.gstNumber || null,
               createdById: existingByName.createdById || parsed.assignedEmployeeId || user.id,
             },
           });
@@ -940,6 +947,7 @@ export async function updateDealAction(
               address: parsed.companyAddress || parsed.clientAddress || null,
               city: parsed.clientCity || null,
               state: parsed.clientState || null,
+              gstNumber: parsed.gstNumber || null,
               createdById: parsed.assignedEmployeeId || user.id,
             },
           });
@@ -1046,6 +1054,7 @@ export async function updateDealAction(
             parseIstBusinessDate(new Date())!,
           stage: parsed.stage,
           panNumber: parsed.panNumber || null,
+          gstNumber: parsed.gstNumber || null,
           clientId: parsed.clientId || existing.clientId,
           contactName: parsed.clientName,
           contactPhone: parsed.clientPhone,
@@ -1112,6 +1121,11 @@ export async function updateDealAction(
     revalidatePath("/crm/clients");
     revalidatePath("/crm/companies");
 
+    const gstDiff =
+      (existing.gstNumber || null) !== (updated.gstNumber || null)
+        ? ` | GST: ${existing.gstNumber || "—"} → ${updated.gstNumber || "—"}`
+        : "";
+
     await logUserActivity({
       userId: user.id,
       actorName: user.name,
@@ -1120,11 +1134,17 @@ export async function updateDealAction(
       action: "UPDATED",
       entityId: updated.id,
       entityRef: `${updated.dealNumber || "Deal"} • ${updated.companyName}`,
-      summary: `Updated Deal ${updated.dealNumber || ""} (₹${Number(updated.totalValue || updated.value || 0).toLocaleString("en-IN")}) for ${updated.companyName}`.trim(),
+      summary: `Updated Deal ${updated.dealNumber || ""} (₹${Number(updated.totalValue || updated.value || 0).toLocaleString("en-IN")}) for ${updated.companyName}${gstDiff}`.trim(),
       metadata: {
         amount: Number(updated.totalValue || updated.value || 0),
         clientName: updated.contactName || updated.companyName,
         href: `/crm/deals?dealId=${updated.id}`,
+        ...((existing.gstNumber || null) !== (updated.gstNumber || null)
+          ? {
+              gstNumberBefore: existing.gstNumber || null,
+              gstNumberAfter: updated.gstNumber || null,
+            }
+          : {}),
       },
     });
 
@@ -1146,6 +1166,7 @@ export async function updateDealAction(
         accountsStatus: updated.accountsStatus,
         internalLegalStatus: updated.internalLegalStatus,
         panNumber: updated.panNumber,
+        gstNumber: updated.gstNumber,
         clientId: updated.clientId,
         clientName: updated.contactName || updated.client?.name || "",
         clientPhone: updated.contactPhone || updated.client?.phone || "",
@@ -1596,8 +1617,9 @@ export async function deleteDealAction(dealId: string): Promise<ActionResult> {
   try {
     const user = await getCurrentUser();
     if (!user) return { success: false, error: "Unauthorized." };
-    if (!isSuperAdminUser(user)) {
-      return { success: false, error: "Forbidden: Only Super Admin can delete deals." };
+    const perm = await requirePermission(user, "CRM", "deals", "canDelete");
+    if (!perm.allowed) {
+      return { success: false, error: perm.error };
     }
 
     const deal = await db.deal.findUnique({
@@ -1696,7 +1718,8 @@ export async function getDealMasterDataAction(): Promise<
           address: true,
           companyId: true,
           companyName: true,
-          company: { select: { name: true } },
+          gstNumber: true,
+          company: { select: { name: true, gstNumber: true } },
         },
         orderBy: { name: "asc" },
       }),
@@ -1708,6 +1731,7 @@ export async function getDealMasterDataAction(): Promise<
           companyType: true,
           incorporatedDate: true,
           address: true,
+          gstNumber: true,
         },
         orderBy: { name: "asc" },
       }),
@@ -1751,6 +1775,7 @@ export async function getDealMasterDataAction(): Promise<
           address: c.address,
           companyId: c.companyId,
           companyName: c.company?.name || c.companyName || null,
+          gstNumber: c.company?.gstNumber || c.gstNumber || null,
         })),
         companies: companies.map((comp) => ({
           id: comp.id,
@@ -1760,6 +1785,7 @@ export async function getDealMasterDataAction(): Promise<
             ? comp.incorporatedDate.toISOString().split("T")[0]
             : null,
           address: comp.address,
+          gstNumber: comp.gstNumber ?? null,
         })),
         employees: employees.map((e) => ({
           id: e.id,

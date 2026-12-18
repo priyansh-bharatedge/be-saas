@@ -126,7 +126,7 @@ export default function LeadsView({
   const canDeleteLead = can("CRM", "leads", "canDelete");
   const canImportLead = can("CRM", "leads", "canImport");
   const canExportLead = can("CRM", "leads", "canExport");
-  const canBulkDeleteLead = isSuperAdmin && canDeleteLead;
+  const canBulkDeleteLead = canDeleteLead;
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const {
     selectedIds: selectedLeadIds,
@@ -496,12 +496,12 @@ export default function LeadsView({
                             <Edit2 className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {isSuperAdmin && (
+                        {canDeleteLead && (
                           <button
                             type="button"
                             onClick={() => setDeletingLead(lead)}
                             className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
-                            title="Delete Lead (Super Admin Only)"
+                            title="Delete Lead"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
