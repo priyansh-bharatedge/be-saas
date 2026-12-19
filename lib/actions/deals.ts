@@ -47,7 +47,11 @@ function isStrictLegalOrSuperAdmin(user: {
 }
 
 const DEAL_DETAIL_INCLUDE = {
-  client: true,
+  client: {
+    include: {
+      createdBy: { select: { firstName: true, lastName: true } },
+    },
+  },
   company: true,
   assignedEmployee: {
     select: { firstName: true, lastName: true, branch: true },
@@ -92,8 +96,15 @@ const DEAL_DETAIL_INCLUDE = {
     orderBy: { createdAt: "desc" as const },
   },
   payments: {
-    select: { paymentMode: true, bankType: true },
-    take: 1,
+    select: {
+      receiptNumber: true,
+      paymentMode: true,
+      bankType: true,
+      transactionRef: true,
+      status: true,
+      verifiedAt: true,
+      verifiedBy: { select: { firstName: true, lastName: true } },
+    },
     orderBy: { createdAt: "desc" as const },
   },
 } satisfies Prisma.DealInclude;
@@ -148,6 +159,7 @@ function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
       ? d.company.incorporatedDate.toISOString().split("T")[0]
       : null,
     companyAddress: d.company?.address || null,
+    cinLlpin: (d.company as any)?.cinNumber || (d.company as any)?.llpin || null,
 
     assignedEmployeeId: d.assignedEmployeeId,
     assignedEmployeeName: d.assignedEmployee
@@ -157,6 +169,11 @@ function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
     partnerBdmName: d.partnerBdm
       ? `${d.partnerBdm.firstName} ${d.partnerBdm.lastName}`.trim()
       : null,
+    createdByName: (d.client as any)?.createdBy
+      ? `${(d.client as any).createdBy.firstName} ${(d.client as any).createdBy.lastName}`.trim()
+      : d.assignedEmployee
+        ? `${d.assignedEmployee.firstName} ${d.assignedEmployee.lastName}`.trim()
+        : null,
     branch: d.assignedEmployee?.branch || d.partnerBdm?.branch || null,
     expectedCloseDate: d.expectedCloseDate
       ? d.expectedCloseDate.toISOString().split("T")[0]
@@ -164,12 +181,14 @@ function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
     source: d.importRefCode
       ? "Excel Import"
       : d.externalRefId
-      ? "Zoho Sync"
-      : "Manual",
+        ? "Zoho Sync"
+        : "Manual",
 
     paymentScreenshotUrl: proofUrls[0] || null,
     paymentScreenshotKey: proofUrls[0] ? d.paymentScreenshotKey : null,
     paymentScreenshotUrls: proofUrls,
+    // Legal Tracking Fields
+    legalDocType: d.legalDocType || null,
     agreementTerms: d.agreementTerms,
     legalRemarks: d.legalRemarks,
     legalDocSenderName: d.legalDocSenderName,
@@ -217,19 +236,19 @@ function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
       legalRemarks: s.legalRemarks,
       operation: (s as any).internalOperation
         ? {
-            id: (s as any).internalOperation.id,
-            operationNumber: (s as any).internalOperation.operationNumber,
-            stage: (s as any).internalOperation.stage,
-            internalStage: (s as any).internalOperation.internalStage,
-            status: (s as any).internalOperation.status,
-            assignedTlName: (s as any).internalOperation.assignedTl
-              ? `${(s as any).internalOperation.assignedTl.firstName} ${(s as any).internalOperation.assignedTl.lastName}`.trim()
-              : null,
-            assignedTmName: (s as any).internalOperation.assignedTm
-              ? `${(s as any).internalOperation.assignedTm.firstName} ${(s as any).internalOperation.assignedTm.lastName}`.trim()
-              : null,
-            updatedAt: (s as any).internalOperation.updatedAt.toISOString(),
-          }
+          id: (s as any).internalOperation.id,
+          operationNumber: (s as any).internalOperation.operationNumber,
+          stage: (s as any).internalOperation.stage,
+          internalStage: (s as any).internalOperation.internalStage,
+          status: (s as any).internalOperation.status,
+          assignedTlName: (s as any).internalOperation.assignedTl
+            ? `${(s as any).internalOperation.assignedTl.firstName} ${(s as any).internalOperation.assignedTl.lastName}`.trim()
+            : null,
+          assignedTmName: (s as any).internalOperation.assignedTm
+            ? `${(s as any).internalOperation.assignedTm.firstName} ${(s as any).internalOperation.assignedTm.lastName}`.trim()
+            : null,
+          updatedAt: (s as any).internalOperation.updatedAt.toISOString(),
+        }
         : null,
     })),
 
@@ -267,10 +286,23 @@ function serializeDealDetailRecord(d: DealWithDetailRelations): SerializedDeal {
     teamType: d.teamType || d.services[0]?.teamType || null,
     quotationNumber: (d as any).quotations?.[0]?.quotationNumber || null,
     paymentModeSummary: (d as any).payments?.[0]
-      ? `${(d as any).payments[0].paymentMode || ""}${
-          (d as any).payments[0].bankType ? ` (${(d as any).payments[0].bankType})` : ""
+      ? `${(d as any).payments[0].paymentMode || ""}${(d as any).payments[0].bankType ? ` (${(d as any).payments[0].bankType})` : ""
         }`.trim()
       : d.bankEntity || null,
+    paymentTransactionRefs:
+      ((d as any).payments || [])
+        .map((p: any) => p.transactionRef)
+        .filter(Boolean)
+        .join(", ") || null,
+    paymentVerificationStatus: (d as any).payments?.[0]?.status || d.paymentStatus || null,
+    paymentVerifiedBy: (d as any).payments?.[0]?.verifiedBy
+      ? `${(d as any).payments[0].verifiedBy.firstName} ${(d as any).payments[0].verifiedBy.lastName}`.trim()
+      : null,
+    paymentVerifiedDate: (d as any).payments?.[0]?.verifiedAt
+      ? new Date((d as any).payments[0].verifiedAt).toISOString().split("T")[0]
+      : d.accountsVerifiedAt
+        ? d.accountsVerifiedAt.toISOString().split("T")[0]
+        : null,
     createdAt: d.createdAt.toISOString(),
     updatedAt: d.updatedAt.toISOString(),
   };
@@ -334,6 +366,408 @@ export async function getSingleDealForCrossModuleLookupAction(
   }
 }
 
+interface DealDynamicFilterCondition {
+  field: string;
+  operator: string;
+  value?: string | number | string[] | null;
+  valueTo?: string | number | null;
+}
+
+function buildTextStringFilter(
+  operator: string,
+  val: string
+): Prisma.StringFilter | null {
+  switch (operator) {
+    case "contains":
+      return { contains: val, mode: "insensitive" };
+    case "is":
+    case "equals":
+      return { equals: val, mode: "insensitive" };
+    case "starts_with":
+      return { startsWith: val, mode: "insensitive" };
+    default:
+      return null;
+  }
+}
+
+function buildNumberFilter(
+  operator: string,
+  v1: number,
+  v2?: number | null
+): Prisma.DecimalFilter | Prisma.DecimalNullableFilter | null {
+  switch (operator) {
+    case "eq":
+      return { equals: v1 };
+    case "neq":
+      return { not: v1 };
+    case "gt":
+      return { gt: v1 };
+    case "gte":
+      return { gte: v1 };
+    case "lt":
+      return { lt: v1 };
+    case "lte":
+      return { lte: v1 };
+    case "between":
+      if (v2 !== null && v2 !== undefined && !Number.isNaN(v2)) {
+        return { gte: Math.min(v1, v2), lte: Math.max(v1, v2) };
+      }
+      return { gte: v1 };
+    default:
+      return null;
+  }
+}
+
+function buildDateFilter(
+  operator: string,
+  val?: string | null,
+  valTo?: string | null
+): Prisma.DateTimeFilter | Prisma.DateTimeNullableFilter | null {
+  const parseIstStart = (s: string) => new Date(`${s.slice(0, 10)}T00:00:00.000+05:30`);
+  const parseIstEnd = (s: string) => new Date(`${s.slice(0, 10)}T23:59:59.999+05:30`);
+  const todayKey = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+
+  if (operator === "today") {
+    return { gte: parseIstStart(todayKey), lte: parseIstEnd(todayKey) };
+  }
+  if (operator === "yesterday") {
+    const yKey = new Date(Date.now() - 24 * 60 * 60 * 1000).toLocaleDateString("en-CA", {
+      timeZone: "Asia/Kolkata",
+    });
+    return { gte: parseIstStart(yKey), lte: parseIstEnd(yKey) };
+  }
+  if (!val) return null;
+  const start = parseIstStart(val);
+  const end = parseIstEnd(val);
+  if (Number.isNaN(start.getTime())) return null;
+
+  switch (operator) {
+    case "on":
+    case "is":
+      return { gte: start, lte: end };
+    case "before":
+      return { lt: start };
+    case "after":
+      return { gt: end };
+    case "between": {
+      const end2 = valTo ? parseIstEnd(valTo) : end;
+      return { gte: start, lte: Number.isNaN(end2.getTime()) ? end : end2 };
+    }
+    default:
+      return null;
+  }
+}
+
+function buildEmployeeNameOrIdWhere(val: string): Prisma.EmployeeWhereInput {
+  const parts = val.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    const first = parts[0];
+    const rest = parts.slice(1).join(" ");
+    return {
+      OR: [
+        { id: val },
+        {
+          AND: [
+            { firstName: { contains: first, mode: "insensitive" } },
+            { lastName: { contains: rest, mode: "insensitive" } },
+          ],
+        },
+      ],
+    };
+  }
+  return {
+    OR: [
+      { id: val },
+      { firstName: { contains: val, mode: "insensitive" } },
+      { lastName: { contains: val, mode: "insensitive" } },
+    ],
+  };
+}
+
+function buildDealConditionWhere(cond: DealDynamicFilterCondition): Prisma.DealWhereInput | null {
+  const op = (cond.operator || "contains").toLowerCase();
+  const strVal = cond.value !== undefined && cond.value !== null ? String(cond.value).trim() : "";
+  const isEmptyOp = op === "is_empty";
+  const isNotEmptyOp = op === "is_not_empty";
+  const strFilter = buildTextStringFilter(op, strVal);
+
+  switch (cond.field) {
+    case "dealNumber":
+      if (isEmptyOp) return { OR: [{ dealNumber: null }, { dealNumber: "" }] };
+      if (isNotEmptyOp) return { AND: [{ dealNumber: { not: null } }, { dealNumber: { not: "" } }] };
+      if (op === "not_contains") return { NOT: { dealNumber: { contains: strVal, mode: "insensitive" } } };
+      if (op === "is_not") return { NOT: { dealNumber: { equals: strVal, mode: "insensitive" } } };
+      return strFilter ? { dealNumber: strFilter } : null;
+
+    case "title":
+      if (isEmptyOp) return { title: "" };
+      if (isNotEmptyOp) return { title: { not: "" } };
+      if (op === "not_contains") return { NOT: { title: { contains: strVal, mode: "insensitive" } } };
+      if (op === "is_not") return { NOT: { title: { equals: strVal, mode: "insensitive" } } };
+      return strFilter ? { title: strFilter } : null;
+
+    case "stage":
+      if (op === "is_any_of" && Array.isArray(cond.value)) {
+        return { stage: { in: cond.value as DealStage[] } };
+      }
+      if (op === "is_not") return { stage: { not: strVal as DealStage } };
+      return strVal ? { stage: strVal as DealStage } : null;
+
+    case "accountsStatus":
+      if (op === "is_any_of" && Array.isArray(cond.value)) {
+        return { accountsStatus: { in: cond.value } };
+      }
+      if (op === "is_not") return { accountsStatus: { not: strVal } };
+      return strVal ? { accountsStatus: strVal } : null;
+
+    case "internalLegalStatus":
+      if (op === "is_any_of" && Array.isArray(cond.value)) {
+        return { internalLegalStatus: { in: cond.value as LegalStatus[] } };
+      }
+      if (op === "is_not") return { internalLegalStatus: { not: strVal as LegalStatus } };
+      return strVal ? { internalLegalStatus: strVal as LegalStatus } : null;
+
+    case "legalDocSenderName":
+      if (isEmptyOp) return { OR: [{ legalDocSenderName: null }, { legalDocSenderName: "" }] };
+      if (isNotEmptyOp) return { AND: [{ legalDocSenderName: { not: null } }, { legalDocSenderName: { not: "" } }] };
+      if (op === "is_any_of" && Array.isArray(cond.value)) {
+        return { legalDocSenderName: { in: cond.value.map(String) } };
+      }
+      if (op === "not_contains") return { NOT: { legalDocSenderName: { contains: strVal, mode: "insensitive" } } };
+      if (op === "is_not") return { NOT: { legalDocSenderName: { equals: strVal, mode: "insensitive" } } };
+      return strFilter ? { legalDocSenderName: strFilter } : null;
+
+    case "legalDocReceiverName":
+      if (isEmptyOp) return { OR: [{ legalDocReceiverName: null }, { legalDocReceiverName: "" }] };
+      if (isNotEmptyOp) return { AND: [{ legalDocReceiverName: { not: null } }, { legalDocReceiverName: { not: "" } }] };
+      if (op === "is_any_of" && Array.isArray(cond.value)) {
+        return { legalDocReceiverName: { in: cond.value.map(String) } };
+      }
+      if (op === "not_contains") return { NOT: { legalDocReceiverName: { contains: strVal, mode: "insensitive" } } };
+      if (op === "is_not") return { NOT: { legalDocReceiverName: { equals: strVal, mode: "insensitive" } } };
+      return strFilter ? { legalDocReceiverName: strFilter } : null;
+
+    case "legalDocType":
+      if (isEmptyOp) return { OR: [{ legalDocType: null }, { legalDocType: "" }] };
+      if (isNotEmptyOp) return { AND: [{ legalDocType: { not: null } }, { legalDocType: { not: "" } }] };
+      return strFilter ? { legalDocType: strFilter } : null;
+
+    case "notes":
+      if (isEmptyOp) return { AND: [{ notes: null }, { legalRemarks: null }, { qualityRemarks: null }] };
+      if (isNotEmptyOp) return { OR: [{ notes: { not: null } }, { legalRemarks: { not: null } }, { qualityRemarks: { not: null } }] };
+      if (strFilter) {
+        return {
+          OR: [{ notes: strFilter }, { legalRemarks: strFilter }, { qualityRemarks: strFilter }],
+        };
+      }
+      return null;
+
+    case "quotationNumber":
+      if (isEmptyOp) return { quotations: { none: {} } };
+      if (isNotEmptyOp) return { quotations: { some: {} } };
+      return strFilter ? { quotations: { some: { quotationNumber: strFilter } } } : null;
+
+    case "clientName":
+      if (strFilter) {
+        return { OR: [{ contactName: strFilter }, { client: { name: strFilter } }] };
+      }
+      return null;
+
+    case "clientEmail":
+      if (isEmptyOp) return { AND: [{ contactEmail: null }, { client: { email: null } }] };
+      if (isNotEmptyOp) return { OR: [{ contactEmail: { not: null } }, { client: { email: { not: null } } }] };
+      return strFilter ? { OR: [{ contactEmail: strFilter }, { client: { email: strFilter } }] } : null;
+
+    case "clientPhone":
+      return strFilter ? { OR: [{ contactPhone: strFilter }, { client: { phone: strFilter } }] } : null;
+
+    case "clientAlternatePhone":
+      return strFilter ? { client: { alternatePhone: strFilter } } : null;
+
+    case "clientGender":
+      return strVal ? { client: { gender: { equals: strVal, mode: "insensitive" } } } : null;
+
+    case "companyName":
+      return strFilter ? { OR: [{ companyName: strFilter }, { company: { name: strFilter } }] } : null;
+
+    case "companyType":
+      return strVal ? { company: { companyType: { equals: strVal, mode: "insensitive" } } } : null;
+
+    case "panNumber":
+      if (isEmptyOp) return { OR: [{ panNumber: null }, { panNumber: "" }] };
+      if (isNotEmptyOp) return { AND: [{ panNumber: { not: null } }, { panNumber: { not: "" } }] };
+      return strFilter ? { panNumber: strFilter } : null;
+
+    case "gstNumber":
+      if (isEmptyOp) return { OR: [{ gstNumber: null }, { gstNumber: "" }] };
+      if (isNotEmptyOp) return { AND: [{ gstNumber: { not: null } }, { gstNumber: { not: "" } }] };
+      return strFilter ? { gstNumber: strFilter } : null;
+
+    case "paymentUtr":
+      if (isEmptyOp) return { payments: { none: { transactionRef: { not: null } } } };
+      if (isNotEmptyOp) return { payments: { some: { transactionRef: { not: null } } } };
+      return strFilter ? { payments: { some: { transactionRef: strFilter } } } : null;
+
+    case "paymentModeSummary":
+      return strFilter
+        ? { OR: [{ bankEntity: strFilter }, { payments: { some: { paymentMode: strFilter } } }] }
+        : null;
+
+    case "paymentVerificationStatus":
+      return strVal ? { payments: { some: { status: strVal as any } } } : null;
+
+    case "services":
+      return strVal ? { services: { some: { serviceName: { equals: strVal, mode: "insensitive" } } } } : null;
+
+    case "operationsStatus":
+      return strVal ? { internalOperations: { some: { status: { equals: strVal, mode: "insensitive" } } } } : null;
+
+    case "qualityStatus":
+      if (strVal.toLowerCase() === "passed") return { isQualityPassed: true };
+      if (strVal.toLowerCase() === "pending") return { isQualityPassed: false };
+      return null;
+
+    case "source":
+      if (strVal.toLowerCase() === "excel import") return { importRefCode: { not: null } };
+      if (strVal.toLowerCase() === "zoho sync") {
+        return { AND: [{ importRefCode: null }, { externalRefId: { not: null } }] };
+      }
+      if (strVal.toLowerCase() === "manual") {
+        return { AND: [{ importRefCode: null }, { externalRefId: null }] };
+      }
+      return null;
+
+    case "companyIncorporatedDate": {
+      if (isEmptyOp) return { company: { incorporatedDate: null } };
+      if (isNotEmptyOp) return { company: { incorporatedDate: { not: null } } };
+      const df = buildDateFilter(op, strVal, cond.valueTo ? String(cond.valueTo) : null);
+      return df ? { company: { incorporatedDate: df } } : null;
+    }
+
+    case "address":
+      if (isEmptyOp) return { AND: [{ client: { address: null } }, { company: { address: null } }] };
+      if (isNotEmptyOp) return { OR: [{ client: { address: { not: null } } }, { company: { address: { not: null } } }] };
+      return strFilter ? { OR: [{ client: { address: strFilter } }, { company: { address: strFilter } }] } : null;
+
+    case "clientCity":
+      if (isEmptyOp) return { AND: [{ client: { city: null } }, { company: { city: null } }] };
+      if (isNotEmptyOp) return { OR: [{ client: { city: { not: null } } }, { company: { city: { not: null } } }] };
+      return strFilter ? { OR: [{ client: { city: strFilter } }, { company: { city: strFilter } }] } : null;
+
+    case "state":
+      if (isEmptyOp) return { AND: [{ state: null }, { client: { state: null } }, { company: { state: null } }] };
+      if (isNotEmptyOp) return { OR: [{ state: { not: null } }, { client: { state: { not: null } } }, { company: { state: { not: null } } }] };
+      return strFilter ? { OR: [{ state: strFilter }, { client: { state: strFilter } }, { company: { state: strFilter } }] } : null;
+
+    case "legalDocSenderDate":
+    case "legalDocReceiverDate": {
+      if (isEmptyOp) return { [cond.field]: null } as Prisma.DealWhereInput;
+      if (isNotEmptyOp) return { [cond.field]: { not: null } } as Prisma.DealWhereInput;
+      const df = buildDateFilter(op, strVal, cond.valueTo ? String(cond.valueTo) : null);
+      return df ? ({ [cond.field]: df } as Prisma.DealWhereInput) : null;
+    }
+
+    case "paymentVerifiedBy":
+      return strVal ? { payments: { some: { verifiedBy: buildEmployeeNameOrIdWhere(strVal) } } } : null;
+
+    case "paymentVerifiedDate": {
+      if (isEmptyOp) return { AND: [{ accountsVerifiedAt: null }, { payments: { none: { verifiedAt: { not: null } } } }] };
+      if (isNotEmptyOp) return { OR: [{ accountsVerifiedAt: { not: null } }, { payments: { some: { verifiedAt: { not: null } } } }] };
+      const df = buildDateFilter(op, strVal, cond.valueTo ? String(cond.valueTo) : null);
+      return df ? { OR: [{ accountsVerifiedAt: df }, { payments: { some: { verifiedAt: df } } }] } : null;
+    }
+
+    case "assignedEmployeeName":
+      if (isEmptyOp) return { assignedEmployeeId: null };
+      if (isNotEmptyOp) return { assignedEmployeeId: { not: null } };
+      if (op === "is_any_of" && Array.isArray(cond.value)) {
+        return { OR: cond.value.map((v) => ({ assignedEmployee: buildEmployeeNameOrIdWhere(String(v)) })) };
+      }
+      if (op === "is_not") return { NOT: { assignedEmployee: buildEmployeeNameOrIdWhere(strVal) } };
+      return strVal ? { assignedEmployee: buildEmployeeNameOrIdWhere(strVal) } : null;
+
+    case "partnerBdmName":
+      if (isEmptyOp) return { partnerBdmId: null };
+      if (isNotEmptyOp) return { partnerBdmId: { not: null } };
+      if (op === "is_any_of" && Array.isArray(cond.value)) {
+        return { OR: cond.value.map((v) => ({ partnerBdm: buildEmployeeNameOrIdWhere(String(v)) })) };
+      }
+      if (op === "is_not") return { NOT: { partnerBdm: buildEmployeeNameOrIdWhere(strVal) } };
+      return strVal ? { partnerBdm: buildEmployeeNameOrIdWhere(strVal) } : null;
+
+    case "branch":
+      if (op === "is_any_of" && Array.isArray(cond.value)) {
+        return {
+          OR: [
+            { assignedEmployee: { branch: { in: cond.value.map(String) } } },
+            { partnerBdm: { branch: { in: cond.value.map(String) } } },
+          ],
+        };
+      }
+      if (op === "is_not") {
+        return {
+          AND: [
+            { NOT: { assignedEmployee: { branch: { equals: strVal, mode: "insensitive" } } } },
+            { NOT: { partnerBdm: { branch: { equals: strVal, mode: "insensitive" } } } },
+          ],
+        };
+      }
+      return strFilter
+        ? { OR: [{ assignedEmployee: { branch: strFilter } }, { partnerBdm: { branch: strFilter } }] }
+        : null;
+
+    case "teamType":
+      return strFilter
+        ? { OR: [{ teamType: strFilter }, { services: { some: { teamType: strFilter } } }] }
+        : null;
+
+    case "createdByName":
+      return strVal
+        ? {
+            OR: [
+              { client: { createdBy: buildEmployeeNameOrIdWhere(strVal) } },
+              { assignedEmployee: buildEmployeeNameOrIdWhere(strVal) },
+            ],
+          }
+        : null;
+
+    case "opFilesCount": {
+      const n1 = Number(cond.value);
+      if (op === "is_empty" || (op === "eq" && n1 === 0)) return { internalOperations: { none: {} } };
+      if (op === "is_not_empty" || ((op === "gt" || op === "neq") && n1 === 0) || (op === "gte" && n1 === 1)) {
+        return { internalOperations: { some: {} } };
+      }
+      return null;
+    }
+
+    case "totalValue":
+    case "subTotal":
+    case "gstAmount":
+    case "amountReceived":
+    case "amountPending": {
+      const n1 = Number(cond.value);
+      if (Number.isNaN(n1)) return null;
+      const n2 = cond.valueTo !== undefined && cond.valueTo !== null ? Number(cond.valueTo) : null;
+      const nf = buildNumberFilter(op, n1, n2);
+      if (!nf) return null;
+      return { [cond.field]: nf } as Prisma.DealWhereInput;
+    }
+
+    case "bookingDate":
+    case "expectedCloseDate":
+    case "createdAt":
+    case "updatedAt": {
+      if (isEmptyOp) return { [cond.field]: null } as Prisma.DealWhereInput;
+      if (isNotEmptyOp) return { [cond.field]: { not: null } } as Prisma.DealWhereInput;
+      const df = buildDateFilter(op, strVal, cond.valueTo ? String(cond.valueTo) : null);
+      return df ? ({ [cond.field]: df } as Prisma.DealWhereInput) : null;
+    }
+
+    default:
+      return null;
+  }
+}
+
 /**
  * Retrieves deals scoped by RBAC rules and filtered by stage / accountsStatus
  */
@@ -341,6 +775,8 @@ export async function getDealsAction(params: {
   stage?: string;
   accountsStatus?: string;
   search?: string;
+  dynamicLogic?: "AND" | "OR";
+  dynamicConditions?: DealDynamicFilterCondition[];
 } = {}): Promise<
   ActionResult<{
     deals: SerializedDeal[];
@@ -369,9 +805,16 @@ export async function getDealsAction(params: {
       user.systemRole !== SystemRole.SUPER_ADMIN &&
       (userDept === "sales" || userDept.includes("sales"));
 
-    const { stage = "ALL", accountsStatus = "ALL", search = "" } = params;
+    const {
+      stage = "ALL",
+      accountsStatus = "ALL",
+      search = "",
+      dynamicLogic = "AND",
+      dynamicConditions = [],
+    } = params;
 
     const where: Prisma.DealWhereInput = {};
+    const andClauses: Prisma.DealWhereInput[] = [];
 
     if (stage && stage !== "ALL") {
       where.stage = stage as DealStage;
@@ -400,12 +843,24 @@ export async function getDealsAction(params: {
         { companyName: { contains: q, mode: "insensitive" } },
         { panNumber: { contains: q, mode: "insensitive" } },
       ];
+      andClauses.push({ OR: conditions });
+    }
 
-      if (where.OR) {
-        where.AND = [{ OR: conditions }];
-      } else {
-        where.OR = conditions;
+    if (Array.isArray(dynamicConditions) && dynamicConditions.length > 0) {
+      const mapped = dynamicConditions
+        .map(buildDealConditionWhere)
+        .filter((c): c is Prisma.DealWhereInput => Boolean(c));
+      if (mapped.length > 0) {
+        if (dynamicLogic === "OR") {
+          andClauses.push({ OR: mapped });
+        } else {
+          andClauses.push(...mapped);
+        }
       }
+    }
+
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
     }
 
     const [deals, empPrefs] = await Promise.all([
@@ -478,234 +933,234 @@ export async function createDealAction(
       maxRetries: 5,
       run: async (attempt) =>
         db.$transaction(async (tx) => {
-      // 1. Synchronize / Update Client Master Record
-      let clientId = parsed.clientId;
-      if (clientId) {
-        await tx.client.update({
-          where: { id: clientId },
-          data: {
-            name: parsed.clientName,
-            phone: parsed.clientPhone,
-            email: parsed.clientEmail || null,
-            alternatePhone: parsed.clientAlternatePhone || null,
-            gender: parsed.clientGender || null,
-            state: parsed.clientState || null,
-            city: parsed.clientCity || null,
-            address: parsed.clientAddress || null,
-          },
-        });
-      }
+          // 1. Synchronize / Update Client Master Record
+          let clientId = parsed.clientId;
+          if (clientId) {
+            await tx.client.update({
+              where: { id: clientId },
+              data: {
+                name: parsed.clientName,
+                phone: parsed.clientPhone,
+                email: parsed.clientEmail || null,
+                alternatePhone: parsed.clientAlternatePhone || null,
+                gender: parsed.clientGender || null,
+                state: parsed.clientState || null,
+                city: parsed.clientCity || null,
+                address: parsed.clientAddress || null,
+              },
+            });
+          }
 
-      // 2. Synchronize / Create / Update Company Master Record
-      let companyId: string | null = parsed.companyId?.trim() || null;
-      if (companyId) {
-        const existingComp = await tx.company.findUnique({ where: { id: companyId } });
-        if (existingComp) {
-          await tx.company.update({
-            where: { id: companyId },
-            data: {
-              name: parsed.companyName.trim(),
-              companyType: parsed.companyType || existingComp.companyType,
-              incorporatedDate: parsed.companyIncorporatedDate
-                ? new Date(parsed.companyIncorporatedDate)
-                : existingComp.incorporatedDate,
-              address: parsed.companyAddress || existingComp.address || parsed.clientAddress || null,
-              city: parsed.clientCity || existingComp.city || null,
-              state: parsed.clientState || existingComp.state || null,
-              gstNumber: parsed.gstNumber || existingComp.gstNumber || null,
-              createdById: existingComp.createdById || parsed.assignedEmployeeId || user.id,
-            },
+          // 2. Synchronize / Create / Update Company Master Record
+          let companyId: string | null = parsed.companyId?.trim() || null;
+          if (companyId) {
+            const existingComp = await tx.company.findUnique({ where: { id: companyId } });
+            if (existingComp) {
+              await tx.company.update({
+                where: { id: companyId },
+                data: {
+                  name: parsed.companyName.trim(),
+                  companyType: parsed.companyType || existingComp.companyType,
+                  incorporatedDate: parsed.companyIncorporatedDate
+                    ? new Date(parsed.companyIncorporatedDate)
+                    : existingComp.incorporatedDate,
+                  address: parsed.companyAddress || existingComp.address || parsed.clientAddress || null,
+                  city: parsed.clientCity || existingComp.city || null,
+                  state: parsed.clientState || existingComp.state || null,
+                  gstNumber: parsed.gstNumber || existingComp.gstNumber || null,
+                  createdById: existingComp.createdById || parsed.assignedEmployeeId || user.id,
+                },
+              });
+            } else {
+              companyId = null;
+            }
+          }
+
+          if (!companyId && parsed.companyName && parsed.companyName.trim()) {
+            const existingByName = await tx.company.findFirst({
+              where: { name: { equals: parsed.companyName.trim(), mode: "insensitive" } },
+            });
+
+            if (existingByName) {
+              companyId = existingByName.id;
+              await tx.company.update({
+                where: { id: existingByName.id },
+                data: {
+                  companyType: parsed.companyType || existingByName.companyType,
+                  incorporatedDate: parsed.companyIncorporatedDate
+                    ? new Date(parsed.companyIncorporatedDate)
+                    : existingByName.incorporatedDate,
+                  address: parsed.companyAddress || existingByName.address || parsed.clientAddress || null,
+                  city: parsed.clientCity || existingByName.city || null,
+                  state: parsed.clientState || existingByName.state || null,
+                  gstNumber: parsed.gstNumber || existingByName.gstNumber || null,
+                  createdById: existingByName.createdById || parsed.assignedEmployeeId || user.id,
+                },
+              });
+            } else {
+              const newCompany = await tx.company.create({
+                data: {
+                  name: parsed.companyName.trim(),
+                  companyType: parsed.companyType || "Private Limited Company",
+                  incorporatedDate: parsed.companyIncorporatedDate
+                    ? new Date(parsed.companyIncorporatedDate)
+                    : null,
+                  address: parsed.companyAddress || parsed.clientAddress || null,
+                  city: parsed.clientCity || null,
+                  state: parsed.clientState || null,
+                  gstNumber: parsed.gstNumber || null,
+                  createdById: parsed.assignedEmployeeId || user.id,
+                },
+              });
+              companyId = newCompany.id;
+            }
+          }
+
+          // Link company to client if client exists
+          if (clientId && companyId) {
+            await tx.client.update({
+              where: { id: clientId },
+              data: {
+                companyId,
+                companyName: parsed.companyName.trim(),
+              },
+            });
+          }
+
+          // 3. Compute Financial Totals (Create)
+          let subTotal = 0;
+          let gstAmount = 0;
+          let totalValue = 0;
+          let amountReceived = 0;
+
+          const sanitizedServices = parsed.services.map((s) => {
+            const tot = Number(s.totalAmount) || 0;
+            const wGst = Number(s.withoutGstAmount) || Math.round((tot / 1.18) * 100) / 100;
+            const gst = Number(s.gstAmount) || Math.round((tot - wGst) * 100) / 100;
+
+            const rec = Number(s.amountReceived) || 0;
+            const recWGst = Number(s.receivedWithoutGst) || Math.round((rec / 1.18) * 100) / 100;
+            const recGst = Number(s.receivedGst) || Math.round((rec - recWGst) * 100) / 100;
+            const pend = Math.max(0, tot - rec);
+
+            subTotal += wGst;
+            gstAmount += gst;
+            totalValue += tot;
+            amountReceived += rec;
+
+            const teamType = isLegalOrAdmin ? (s.teamType || "Team Incorporation") : "Team Incorporation";
+            const legalStatus = isLegalOrAdmin ? (s.legalStatus || LegalStatus.PENDING) : LegalStatus.PENDING;
+            const legalDocType = isLegalOrAdmin ? (s.legalDocType || null) : null;
+            const agreementTerms = isLegalOrAdmin ? (s.agreementTerms || null) : null;
+            const legalRemarks = isLegalOrAdmin ? (s.legalRemarks || null) : null;
+
+            return {
+              serviceId: s.serviceId || null,
+              serviceName: s.serviceName,
+              minimumPrice: new Prisma.Decimal(Number(s.minimumPrice) || 0),
+              outsourceCost: new Prisma.Decimal(Number(s.outsourceCost) || 0),
+              unitPrice: new Prisma.Decimal(tot),
+              totalPrice: new Prisma.Decimal(tot),
+              withoutGstAmount: new Prisma.Decimal(wGst),
+              gstAmount: new Prisma.Decimal(gst),
+              gstRate: 18,
+              amountReceived: new Prisma.Decimal(rec),
+              receivedWithoutGst: new Prisma.Decimal(recWGst),
+              receivedGst: new Prisma.Decimal(recGst),
+              amountPending: new Prisma.Decimal(pend),
+              remarks: s.remarks || null,
+              teamType,
+              legalStatus,
+              legalDocType,
+              agreementTerms,
+              legalRemarks,
+            };
           });
-        } else {
-          companyId = null;
-        }
-      }
 
-      if (!companyId && parsed.companyName && parsed.companyName.trim()) {
-        const existingByName = await tx.company.findFirst({
-          where: { name: { equals: parsed.companyName.trim(), mode: "insensitive" } },
-        });
+          const amountPending = Math.max(0, totalValue - amountReceived);
 
-        if (existingByName) {
-          companyId = existingByName.id;
-          await tx.company.update({
-            where: { id: existingByName.id },
+          // 4. Generate collision-proof sequential deal number: DL-YYYY-XXXX
+          const dealNumber = await generateNextDealNumber(tx, istYear, attempt);
+
+          const normalizedProofUrls = normalizePaymentScreenshots(
+            parsed.paymentScreenshotUrls?.length
+              ? parsed.paymentScreenshotUrls
+              : parsed.paymentProofUrls,
+            parsed.paymentScreenshotUrl
+          );
+
+          const parsedBookingDate =
+            parseIstBusinessDate(parsed.bookingDate) || parseIstBusinessDate(new Date())!;
+
+          const createdDeal = await tx.deal.create({
             data: {
-              companyType: parsed.companyType || existingByName.companyType,
-              incorporatedDate: parsed.companyIncorporatedDate
-                ? new Date(parsed.companyIncorporatedDate)
-                : existingByName.incorporatedDate,
-              address: parsed.companyAddress || existingByName.address || parsed.clientAddress || null,
-              city: parsed.clientCity || existingByName.city || null,
-              state: parsed.clientState || existingByName.state || null,
-              gstNumber: parsed.gstNumber || existingByName.gstNumber || null,
-              createdById: existingByName.createdById || parsed.assignedEmployeeId || user.id,
-            },
-          });
-        } else {
-          const newCompany = await tx.company.create({
-            data: {
-              name: parsed.companyName.trim(),
-              companyType: parsed.companyType || "Private Limited Company",
-              incorporatedDate: parsed.companyIncorporatedDate
-                ? new Date(parsed.companyIncorporatedDate)
-                : null,
-              address: parsed.companyAddress || parsed.clientAddress || null,
-              city: parsed.clientCity || null,
-              state: parsed.clientState || null,
+              dealNumber,
+              title: parsed.title,
+              bookingDate: parsedBookingDate,
+              stage: parsed.stage || DealStage.LEAD,
+              accountsStatus: parsed.accountsStatus || "DRAFT",
+              panNumber: parsed.panNumber || null,
               gstNumber: parsed.gstNumber || null,
-              createdById: parsed.assignedEmployeeId || user.id,
+
+              clientId,
+              contactName: parsed.clientName,
+              contactPhone: parsed.clientPhone,
+              contactEmail: parsed.clientEmail || null,
+
+              companyId,
+              companyName: parsed.companyName.trim(),
+
+              assignedEmployeeId: parsed.assignedEmployeeId,
+              partnerBdmId: parsed.partnerBdmId || null,
+
+              subTotal: new Prisma.Decimal(subTotal),
+              gstAmount: new Prisma.Decimal(gstAmount),
+              gstRate: 18,
+              totalValue: new Prisma.Decimal(totalValue),
+              value: new Prisma.Decimal(totalValue),
+              amountReceived: new Prisma.Decimal(amountReceived),
+              amountPending: new Prisma.Decimal(amountPending),
+
+              paymentScreenshotUrl: normalizedProofUrls[0] || null,
+              paymentScreenshotKey: normalizedProofUrls[0] ? parsed.paymentScreenshotKey || null : null,
+              paymentScreenshotUrls: normalizedProofUrls,
+              agreementTerms: isLegalOrAdmin ? (parsed.agreementTerms || null) : null,
+              legalRemarks: isLegalOrAdmin ? (parsed.legalRemarks || null) : null,
+              legalDocSenderName: canEditLegalDocTracking ? (parsed.legalDocSenderName || null) : null,
+              legalDocSenderDate: canEditLegalDocTracking && parsed.legalDocSenderDate ? new Date(parsed.legalDocSenderDate) : null,
+              legalDocReceiverName: canEditLegalDocTracking ? (parsed.legalDocReceiverName || null) : null,
+              legalDocReceiverDate: canEditLegalDocTracking && parsed.legalDocReceiverDate ? new Date(parsed.legalDocReceiverDate) : null,
+              isQualityPassed: parsed.isQualityPassed || false,
+              qualityRemarks: parsed.qualityRemarks || null,
+              notes: parsed.notes || null,
+
+              services: {
+                create: sanitizedServices,
+              },
+
+              documents: {
+                create: parsed.documents.map((doc) => ({
+                  title: doc.title,
+                  docType: doc.docType || "CLIENT_KYC",
+                  fileUrl: doc.fileUrl,
+                  fileKey: doc.fileKey || doc.fileUrl,
+                  uploadedById: user.id,
+                })),
+              },
+            },
+            include: {
+              client: true,
+              company: true,
+              assignedEmployee: { select: { firstName: true, lastName: true } },
+              partnerBdm: { select: { firstName: true, lastName: true } },
+              services: true,
+              documents: {
+                include: { uploadedBy: { select: { firstName: true, lastName: true } } },
+              },
             },
           });
-          companyId = newCompany.id;
-        }
-      }
 
-      // Link company to client if client exists
-      if (clientId && companyId) {
-        await tx.client.update({
-          where: { id: clientId },
-          data: {
-            companyId,
-            companyName: parsed.companyName.trim(),
-          },
-        });
-      }
-
-      // 3. Compute Financial Totals (Create)
-      let subTotal = 0;
-      let gstAmount = 0;
-      let totalValue = 0;
-      let amountReceived = 0;
-
-      const sanitizedServices = parsed.services.map((s) => {
-        const tot = Number(s.totalAmount) || 0;
-        const wGst = Number(s.withoutGstAmount) || Math.round((tot / 1.18) * 100) / 100;
-        const gst = Number(s.gstAmount) || Math.round((tot - wGst) * 100) / 100;
-
-        const rec = Number(s.amountReceived) || 0;
-        const recWGst = Number(s.receivedWithoutGst) || Math.round((rec / 1.18) * 100) / 100;
-        const recGst = Number(s.receivedGst) || Math.round((rec - recWGst) * 100) / 100;
-        const pend = Math.max(0, tot - rec);
-
-        subTotal += wGst;
-        gstAmount += gst;
-        totalValue += tot;
-        amountReceived += rec;
-
-        const teamType = isLegalOrAdmin ? (s.teamType || "Team Incorporation") : "Team Incorporation";
-        const legalStatus = isLegalOrAdmin ? (s.legalStatus || LegalStatus.PENDING) : LegalStatus.PENDING;
-        const legalDocType = isLegalOrAdmin ? (s.legalDocType || null) : null;
-        const agreementTerms = isLegalOrAdmin ? (s.agreementTerms || null) : null;
-        const legalRemarks = isLegalOrAdmin ? (s.legalRemarks || null) : null;
-
-        return {
-          serviceId: s.serviceId || null,
-          serviceName: s.serviceName,
-          minimumPrice: new Prisma.Decimal(Number(s.minimumPrice) || 0),
-          outsourceCost: new Prisma.Decimal(Number(s.outsourceCost) || 0),
-          unitPrice: new Prisma.Decimal(tot),
-          totalPrice: new Prisma.Decimal(tot),
-          withoutGstAmount: new Prisma.Decimal(wGst),
-          gstAmount: new Prisma.Decimal(gst),
-          gstRate: 18,
-          amountReceived: new Prisma.Decimal(rec),
-          receivedWithoutGst: new Prisma.Decimal(recWGst),
-          receivedGst: new Prisma.Decimal(recGst),
-          amountPending: new Prisma.Decimal(pend),
-          remarks: s.remarks || null,
-          teamType,
-          legalStatus,
-          legalDocType,
-          agreementTerms,
-          legalRemarks,
-        };
-      });
-
-      const amountPending = Math.max(0, totalValue - amountReceived);
-
-      // 4. Generate collision-proof sequential deal number: DL-YYYY-XXXX
-      const dealNumber = await generateNextDealNumber(tx, istYear, attempt);
-
-      const normalizedProofUrls = normalizePaymentScreenshots(
-        parsed.paymentScreenshotUrls?.length
-          ? parsed.paymentScreenshotUrls
-          : parsed.paymentProofUrls,
-        parsed.paymentScreenshotUrl
-      );
-
-      const parsedBookingDate =
-        parseIstBusinessDate(parsed.bookingDate) || parseIstBusinessDate(new Date())!;
-
-      const createdDeal = await tx.deal.create({
-        data: {
-          dealNumber,
-          title: parsed.title,
-          bookingDate: parsedBookingDate,
-          stage: parsed.stage || DealStage.LEAD,
-          accountsStatus: parsed.accountsStatus || "DRAFT",
-          panNumber: parsed.panNumber || null,
-          gstNumber: parsed.gstNumber || null,
-
-          clientId,
-          contactName: parsed.clientName,
-          contactPhone: parsed.clientPhone,
-          contactEmail: parsed.clientEmail || null,
-
-          companyId,
-          companyName: parsed.companyName.trim(),
-
-          assignedEmployeeId: parsed.assignedEmployeeId,
-          partnerBdmId: parsed.partnerBdmId || null,
-
-          subTotal: new Prisma.Decimal(subTotal),
-          gstAmount: new Prisma.Decimal(gstAmount),
-          gstRate: 18,
-          totalValue: new Prisma.Decimal(totalValue),
-          value: new Prisma.Decimal(totalValue),
-          amountReceived: new Prisma.Decimal(amountReceived),
-          amountPending: new Prisma.Decimal(amountPending),
-
-          paymentScreenshotUrl: normalizedProofUrls[0] || null,
-          paymentScreenshotKey: normalizedProofUrls[0] ? parsed.paymentScreenshotKey || null : null,
-          paymentScreenshotUrls: normalizedProofUrls,
-          agreementTerms: isLegalOrAdmin ? (parsed.agreementTerms || null) : null,
-          legalRemarks: isLegalOrAdmin ? (parsed.legalRemarks || null) : null,
-          legalDocSenderName: canEditLegalDocTracking ? (parsed.legalDocSenderName || null) : null,
-          legalDocSenderDate: canEditLegalDocTracking && parsed.legalDocSenderDate ? new Date(parsed.legalDocSenderDate) : null,
-          legalDocReceiverName: canEditLegalDocTracking ? (parsed.legalDocReceiverName || null) : null,
-          legalDocReceiverDate: canEditLegalDocTracking && parsed.legalDocReceiverDate ? new Date(parsed.legalDocReceiverDate) : null,
-          isQualityPassed: parsed.isQualityPassed || false,
-          qualityRemarks: parsed.qualityRemarks || null,
-          notes: parsed.notes || null,
-
-          services: {
-            create: sanitizedServices,
-          },
-
-          documents: {
-            create: parsed.documents.map((doc) => ({
-              title: doc.title,
-              docType: doc.docType || "CLIENT_KYC",
-              fileUrl: doc.fileUrl,
-              fileKey: doc.fileKey || doc.fileUrl,
-              uploadedById: user.id,
-            })),
-          },
-        },
-        include: {
-          client: true,
-          company: true,
-          assignedEmployee: { select: { firstName: true, lastName: true } },
-          partnerBdm: { select: { firstName: true, lastName: true } },
-          services: true,
-          documents: {
-            include: { uploadedBy: { select: { firstName: true, lastName: true } } },
-          },
-        },
-      });
-
-      return createdDeal;
+          return createdDeal;
         }),
     });
 
@@ -1141,9 +1596,9 @@ export async function updateDealAction(
         href: `/crm/deals?dealId=${updated.id}`,
         ...((existing.gstNumber || null) !== (updated.gstNumber || null)
           ? {
-              gstNumberBefore: existing.gstNumber || null,
-              gstNumberAfter: updated.gstNumber || null,
-            }
+            gstNumberBefore: existing.gstNumber || null,
+            gstNumberAfter: updated.gstNumber || null,
+          }
           : {}),
       },
     });
@@ -1742,6 +2197,7 @@ export async function getDealMasterDataAction(): Promise<
           firstName: true,
           lastName: true,
           department: true,
+          branch: true,
           systemRole: true,
         },
         orderBy: { firstName: "asc" },
@@ -1791,6 +2247,7 @@ export async function getDealMasterDataAction(): Promise<
           id: e.id,
           name: `${e.firstName} ${e.lastName}`.trim(),
           department: e.department,
+          branch: e.branch ?? null,
           systemRole: e.systemRole,
         })),
       },

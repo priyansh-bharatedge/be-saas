@@ -345,11 +345,13 @@ export interface SerializedDeal {
   companyType: string | null;
   companyIncorporatedDate: string | null;
   companyAddress: string | null;
+  cinLlpin?: string | null;
 
   assignedEmployeeId: string | null;
   assignedEmployeeName?: string | null;
   partnerBdmId: string | null;
   partnerBdmName?: string | null;
+  createdByName?: string | null;
   branch?: string | null;
   expectedCloseDate?: string | null;
   source?: string | null;
@@ -359,6 +361,7 @@ export interface SerializedDeal {
   paymentScreenshotUrls: string[];
 
   // Legal Tracking Fields
+  legalDocType?: string | null;
   agreementTerms: string | null;
   legalRemarks: string | null;
   legalDocSenderName: string | null;
@@ -377,6 +380,10 @@ export interface SerializedDeal {
   teamType?: string | null;
   quotationNumber?: string | null;
   paymentModeSummary?: string | null;
+  paymentTransactionRefs?: string | null;
+  paymentVerificationStatus?: string | null;
+  paymentVerifiedBy?: string | null;
+  paymentVerifiedDate?: string | null;
 
   createdAt: string;
   updatedAt: string;
@@ -422,6 +429,7 @@ export interface DealMasterData {
     id: string;
     name: string;
     department: string;
+    branch?: string | null;
     systemRole: string;
   }[];
 }

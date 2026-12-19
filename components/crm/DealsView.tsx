@@ -461,17 +461,90 @@ export default function DealsView({
     setDateTo("");
   };
 
+  const filterOptions = useMemo(() => {
+    const toOpts = (values: Iterable<string | null | undefined>) => {
+      const seen = new Map<string, string>();
+      for (const raw of values) {
+        const v = (raw || "").trim();
+        if (!v) continue;
+        const lower = v.toLowerCase();
+        if (!seen.has(lower)) seen.set(lower, v);
+      }
+      return Array.from(seen.values())
+        .sort((a, b) => a.localeCompare(b))
+        .map((v) => ({ label: v, value: v }));
+    };
+
+    const salesEmployees = (masterData?.employees || []).filter((emp) => {
+      const dept = (emp.department || "").trim().toLowerCase();
+      return dept === "sales" || dept.includes("sales") || dept === "bdm";
+    });
+    const bdmPool = salesEmployees.length > 0 ? salesEmployees : masterData?.employees || [];
+
+    const legalEmps = (masterData?.employees || []).filter(
+      (emp) => (emp.department || "").trim().toLowerCase() === "legal"
+    );
+
+    return {
+      primaryBdm: toOpts([
+        ...bdmPool.map((e) => e.name),
+        ...deals.map((d) => d.assignedEmployeeName),
+      ]),
+      partnerBdm: toOpts([
+        ...bdmPool.map((e) => e.name),
+        ...deals.map((d) => d.partnerBdmName),
+      ]),
+      legalEmployees: toOpts([
+        ...legalEmps.map((e) => e.name),
+        ...deals.map((d) => d.legalDocSenderName),
+        ...deals.map((d) => d.legalDocReceiverName),
+      ]),
+      branches: toOpts([
+        ...(masterData?.employees || []).map((e) => e.branch),
+        ...deals.map((d) => d.branch),
+      ]),
+      services: toOpts([
+        ...(masterData?.services || []).map((s) => s.name),
+        ...deals.flatMap((d) => d.services?.map((s) => s.serviceName) || []),
+      ]),
+      stages: Object.values(DealStage).map((s) => ({
+        label: s.replace(/_/g, " "),
+        value: s,
+      })),
+      legalStatuses: Object.values(LegalStatus).map((s) => ({
+        label: s.replace(/_/g, " "),
+        value: s,
+      })),
+      companyTypes: toOpts([
+        ...(masterData?.companies || []).map((c) => c.companyType),
+        ...deals.map((d) => d.companyType),
+      ]),
+      genders: toOpts([
+        ...(masterData?.clients || []).map((c) => c.gender),
+        ...deals.map((d) => d.clientGender),
+      ]),
+      teamTypes: toOpts([
+        ...deals.map((d) => d.teamType),
+        ...deals.flatMap((d) => d.services?.map((s) => s.teamType) || []),
+      ]),
+      createdBy: toOpts([
+        ...(masterData?.employees || []).map((e) => e.name),
+        ...deals.map((d) => d.createdByName),
+      ]),
+    };
+  }, [masterData, deals]);
+
   const dealFilterFields = useMemo<FilterFieldDef<SerializedDeal>[]>(
     () => [
-      // Core & Pipeline
-      { key: "dealNumber", label: "Deal Number", type: "text", group: "Core & Pipeline", accessor: (d) => d.dealNumber || "" },
-      { key: "title", label: "Deal Title", type: "text", group: "Core & Pipeline", accessor: (d) => d.title },
-      { key: "stage", label: "Stage", type: "select", group: "Core & Pipeline", accessor: (d) => d.stage },
+      // 1. Deal Basics & Status
+      { key: "dealNumber", label: "Deal Number", type: "text", group: "Deal Basics & Status", accessor: (d) => d.dealNumber || "" },
+      { key: "title", label: "Deal Title / Engagement Name", type: "text", group: "Deal Basics & Status", accessor: (d) => d.title },
+      { key: "stage", label: "Stage", type: "select", group: "Deal Basics & Status", options: filterOptions.stages, accessor: (d) => d.stage },
       {
         key: "accountsStatus",
         label: "Accounts Status",
         type: "select",
-        group: "Core & Pipeline",
+        group: "Deal Basics & Status",
         options: [
           { label: "Draft", value: "DRAFT" },
           { label: "Pending Accounts", value: "PENDING_ACCOUNTS" },
@@ -481,32 +554,23 @@ export default function DealsView({
         ],
         accessor: (d) => d.accountsStatus || "",
       },
-      {
-        key: "internalLegalStatus",
-        label: "Legal Status",
-        type: "select",
-        group: "Core & Pipeline",
-        accessor: (d) => d.internalLegalStatus || "",
-      },
-      { key: "source", label: "Source / Lead Source", type: "select", group: "Core & Pipeline", accessor: (d) => d.source || "" },
-      { key: "quotationNumber", label: "Quotation #", type: "text", group: "Core & Pipeline", accessor: (d) => d.quotationNumber || "" },
+      { key: "source", label: "Deal Source", type: "select", group: "Deal Basics & Status", accessor: (d) => d.source || "" },
       {
         key: "notes",
         label: "Remarks / Notes",
         type: "text",
-        group: "Core & Pipeline",
+        group: "Deal Basics & Status",
         accessor: (d) => [d.notes, d.legalRemarks, d.qualityRemarks].filter(Boolean).join(" | "),
       },
+      { key: "quotationNumber", label: "Quotation Ref", type: "text", group: "Deal Basics & Status", accessor: (d) => d.quotationNumber || "" },
 
-      // Client & Company Details
-      { key: "clientName", label: "Client Name", type: "text", group: "Client & Company Details", accessor: (d) => d.clientName },
-      { key: "companyName", label: "Company Name", type: "text", group: "Client & Company Details", accessor: (d) => d.companyName },
-      { key: "clientEmail", label: "Email", type: "text", group: "Client & Company Details", accessor: (d) => d.clientEmail || "" },
+      // 2. Client & Entity Details
+      { key: "clientName", label: "Client Name", type: "text", group: "Client & Entity Details", accessor: (d) => d.clientName },
       {
         key: "clientPhone",
-        label: "Phone / Mobile Number",
+        label: "Primary Phone",
         type: "text",
-        group: "Client & Company Details",
+        group: "Client & Entity Details",
         normalizePhone: true,
         accessor: (d) => d.clientPhone || "",
       },
@@ -514,52 +578,113 @@ export default function DealsView({
         key: "clientAlternatePhone",
         label: "Alternate Phone",
         type: "text",
-        group: "Client & Company Details",
+        group: "Client & Entity Details",
         normalizePhone: true,
         accessor: (d) => d.clientAlternatePhone || "",
       },
-      { key: "companyType", label: "Company Type", type: "select", group: "Client & Company Details", accessor: (d) => d.companyType || "" },
-      { key: "panNumber", label: "PAN Number", type: "text", group: "Client & Company Details", accessor: (d) => d.panNumber || "" },
-      { key: "gstNumber", label: "GST Number", type: "text", group: "Client & Company Details", accessor: (d) => d.gstNumber || "" },
+      { key: "clientEmail", label: "Email Address", type: "text", group: "Client & Entity Details", accessor: (d) => d.clientEmail || "" },
+      { key: "clientGender", label: "Gender", type: "select", group: "Client & Entity Details", options: filterOptions.genders, accessor: (d) => d.clientGender || "" },
+      { key: "companyName", label: "Company Name", type: "text", group: "Client & Entity Details", accessor: (d) => d.companyName },
+      { key: "companyType", label: "Company Type", type: "select", group: "Client & Entity Details", options: filterOptions.companyTypes, accessor: (d) => d.companyType || "" },
+      { key: "companyIncorporatedDate", label: "Incorporation Date", type: "date", group: "Client & Entity Details", accessor: (d) => d.companyIncorporatedDate },
+      { key: "panNumber", label: "PAN Card Number", type: "text", group: "Client & Entity Details", accessor: (d) => d.panNumber || "" },
+      { key: "gstNumber", label: "GST Number", type: "text", group: "Client & Entity Details", accessor: (d) => d.gstNumber || "" },
       {
-        key: "cinLlpin",
-        label: "CIN / LLPIN",
+        key: "address",
+        label: "Client Address",
         type: "text",
-        group: "Client & Company Details",
-        accessor: (d) => (d as any).cinNumber || (d as any).llpin || "",
+        group: "Client & Entity Details",
+        accessor: (d) => [d.clientAddress, d.companyAddress].filter(Boolean).join(", "),
       },
-      {
-        key: "addressCityState",
-        label: "Address / City / State",
-        type: "text",
-        group: "Client & Company Details",
-        accessor: (d) =>
-          [d.clientAddress, d.companyAddress, d.clientCity, d.clientState, d.state]
-            .filter(Boolean)
-            .join(", "),
-      },
+      { key: "clientCity", label: "City", type: "text", group: "Client & Entity Details", accessor: (d) => d.clientCity || "" },
+      { key: "state", label: "State", type: "text", group: "Client & Entity Details", accessor: (d) => d.clientState || d.state || "" },
 
-      // Team & Services
-      { key: "assignedEmployeeName", label: "Primary BDM", type: "select", group: "Team & Services", accessor: (d) => d.assignedEmployeeName || "" },
-      { key: "partnerBdmName", label: "Partner BDM", type: "select", group: "Team & Services", accessor: (d) => d.partnerBdmName || "" },
-      { key: "branch", label: "Branch", type: "select", group: "Team & Services", accessor: (d) => d.branch || "" },
-      { key: "teamType", label: "Team Type", type: "select", group: "Team & Services", accessor: (d) => d.teamType || "" },
+      // 3. Payment & Handover Details
+      {
+        key: "legalDocSenderName",
+        label: "Legal Doc Sender Name",
+        type: "select",
+        group: "Payment & Handover Details",
+        options: filterOptions.legalEmployees,
+        accessor: (d) => d.legalDocSenderName || "",
+      },
+      {
+        key: "legalDocReceiverName",
+        label: "Legal Doc Receiver Name",
+        type: "select",
+        group: "Payment & Handover Details",
+        options: filterOptions.legalEmployees,
+        accessor: (d) => d.legalDocReceiverName || "",
+      },
+      { key: "legalDocSenderDate", label: "Sender Dispatch Date", type: "date", group: "Payment & Handover Details", accessor: (d) => d.legalDocSenderDate },
+      { key: "legalDocReceiverDate", label: "Receiver Signed Date", type: "date", group: "Payment & Handover Details", accessor: (d) => d.legalDocReceiverDate },
+      { key: "paymentModeSummary", label: "Payment Mode", type: "select", group: "Payment & Handover Details", accessor: (d) => d.paymentModeSummary || d.bankEntity || "" },
+      { key: "paymentUtr", label: "UTR / Reference Number", type: "text", group: "Payment & Handover Details", accessor: (d) => d.paymentTransactionRefs || "" },
+      {
+        key: "paymentVerificationStatus",
+        label: "Payment Verification Status",
+        type: "select",
+        group: "Payment & Handover Details",
+        options: [
+          { label: "Verified", value: "VERIFIED" },
+          { label: "Unverified", value: "UNVERIFIED" },
+          { label: "Rejected", value: "REJECTED" },
+        ],
+        accessor: (d) => d.paymentVerificationStatus || d.paymentStatus || "",
+      },
+      { key: "paymentVerifiedBy", label: "Verified By", type: "text", group: "Payment & Handover Details", accessor: (d) => d.paymentVerifiedBy || "" },
+      { key: "paymentVerifiedDate", label: "Verified Date", type: "date", group: "Payment & Handover Details", accessor: (d) => d.paymentVerifiedDate },
+
+      // 4. Team, Legal & Operations
+      { key: "assignedEmployeeName", label: "Primary BDM (Owner)", type: "select", group: "Team, Legal & Operations", options: filterOptions.primaryBdm, accessor: (d) => d.assignedEmployeeName || "" },
+      { key: "partnerBdmName", label: "Partner BDM", type: "select", group: "Team, Legal & Operations", options: filterOptions.partnerBdm, accessor: (d) => d.partnerBdmName || "" },
+      { key: "branch", label: "Branch", type: "select", group: "Team, Legal & Operations", options: filterOptions.branches, accessor: (d) => d.branch || "" },
+      { key: "teamType", label: "Team Type", type: "select", group: "Team, Legal & Operations", options: filterOptions.teamTypes, accessor: (d) => d.teamType || "" },
       {
         key: "services",
         label: "Services",
         type: "select",
-        group: "Team & Services",
+        group: "Team, Legal & Operations",
+        options: filterOptions.services,
         accessor: (d) => d.services?.map((s) => s.serviceName) || [],
       },
       {
         key: "opFilesCount",
         label: "Op Files Count",
         type: "number",
-        group: "Team & Services",
+        group: "Team, Legal & Operations",
         accessor: (d) => d.internalOperations?.length ?? 0,
       },
+      {
+        key: "internalLegalStatus",
+        label: "Internal Legal Status",
+        type: "select",
+        group: "Team, Legal & Operations",
+        options: filterOptions.legalStatuses,
+        accessor: (d) => d.internalLegalStatus || "",
+      },
+      { key: "legalDocType", label: "Types of Legal Documents", type: "text", group: "Team, Legal & Operations", accessor: (d) => d.legalDocType || "" },
+      {
+        key: "operationsStatus",
+        label: "Operations Status",
+        type: "select",
+        group: "Team, Legal & Operations",
+        accessor: (d) => d.internalOperations?.map((op) => op.status).filter(Boolean) || [],
+      },
+      {
+        key: "qualityStatus",
+        label: "Quality Status",
+        type: "select",
+        group: "Team, Legal & Operations",
+        options: [
+          { label: "Passed", value: "Passed" },
+          { label: "Pending", value: "Pending" },
+        ],
+        accessor: (d) => (d.isQualityPassed ? "Passed" : "Pending"),
+      },
+      { key: "createdByName", label: "Created By", type: "select", group: "Team, Legal & Operations", options: filterOptions.createdBy, accessor: (d) => d.createdByName || d.assignedEmployeeName || "" },
 
-      // Financials & Dates
+      // 5. Financials & Dates
       { key: "totalValue", label: "Total Deal Value (₹)", type: "number", group: "Financials & Dates", accessor: (d) => d.totalValue },
       { key: "subTotal", label: "Subtotal (Excl. GST)", type: "number", group: "Financials & Dates", accessor: (d) => d.subTotal },
       { key: "gstAmount", label: "GST Amount (₹)", type: "number", group: "Financials & Dates", accessor: (d) => d.gstAmount },
@@ -582,7 +707,7 @@ export default function DealsView({
       { key: "createdAt", label: "Created Date", type: "date", group: "Financials & Dates", accessor: (d) => d.createdAt },
       { key: "updatedAt", label: "Last Updated Date", type: "date", group: "Financials & Dates", accessor: (d) => d.updatedAt },
     ],
-    []
+    [filterOptions]
   );
 
   // Filtered List

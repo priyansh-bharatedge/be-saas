@@ -67,8 +67,24 @@ export async function GET(req: NextRequest) {
 
     const search = searchParams.get("search") || "";
     const stage = searchParams.get("stage") || "ALL";
+    const logicParam = searchParams.get("logic") === "OR" ? "OR" : "AND";
+    let dynamicConditions: any[] = [];
+    const filtersRaw = searchParams.get("filters");
+    if (filtersRaw) {
+      try {
+        const parsed = JSON.parse(filtersRaw);
+        if (Array.isArray(parsed)) dynamicConditions = parsed;
+      } catch {
+        // Ignore malformed JSON filter param
+      }
+    }
 
-    const result = await getDealsAction({ search, stage });
+    const result = await getDealsAction({
+      search,
+      stage,
+      dynamicLogic: logicParam,
+      dynamicConditions,
+    });
     if (!result.success) {
       return NextResponse.json({ success: false, error: result.error }, { status: 400 });
     }
